@@ -1,0 +1,227 @@
+import Foundation
+
+public struct GoogleAccountConfig: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { email.lowercased() }
+    public let email: String
+    public var displayName: String?
+    public var selectedCalendarIds: [String]
+    public var needsReauth: Bool
+
+    public init(
+        email: String,
+        displayName: String? = nil,
+        selectedCalendarIds: [String] = ["primary"],
+        needsReauth: Bool = false
+    ) {
+        self.email = email
+        self.displayName = displayName
+        self.selectedCalendarIds = selectedCalendarIds
+        self.needsReauth = needsReauth
+    }
+}
+
+public struct RoutingRule: Codable, Sendable, Equatable, Identifiable {
+    public let id: UUID
+    public var name: String
+    public var accountEmail: String?
+    public var calendarId: String?
+    public var titleRegex: String?
+    public var outputFolder: String
+    public var filenameTemplate: String
+    public var audioSubfolder: String?
+    public var generateSummary: Bool?
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        accountEmail: String? = nil,
+        calendarId: String? = nil,
+        titleRegex: String? = nil,
+        outputFolder: String,
+        filenameTemplate: String = "{{date}}-{{slug}}.md",
+        audioSubfolder: String? = nil,
+        generateSummary: Bool? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.accountEmail = accountEmail
+        self.calendarId = calendarId
+        self.titleRegex = titleRegex
+        self.outputFolder = outputFolder
+        self.filenameTemplate = filenameTemplate
+        self.audioSubfolder = audioSubfolder
+        self.generateSummary = generateSummary
+    }
+}
+
+public enum AudioRetentionMode: Codable, Sendable, Equatable {
+    case nextToTranscript
+    case appSupport(retentionDays: Int?)
+    case deleteAfterTranscription
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+        case retentionDays
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try container.decode(String.self, forKey: .kind)
+        switch kind {
+        case "nextToTranscript":
+            self = .nextToTranscript
+        case "appSupport":
+            let days = try container.decodeIfPresent(Int.self, forKey: .retentionDays)
+            self = .appSupport(retentionDays: days)
+        case "deleteAfterTranscription":
+            self = .deleteAfterTranscription
+        default:
+            self = .nextToTranscript
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .nextToTranscript:
+            try container.encode("nextToTranscript", forKey: .kind)
+        case .appSupport(let days):
+            try container.encode("appSupport", forKey: .kind)
+            try container.encodeIfPresent(days, forKey: .retentionDays)
+        case .deleteAfterTranscription:
+            try container.encode("deleteAfterTranscription", forKey: .kind)
+        }
+    }
+}
+
+public enum STTProviderKind: String, Codable, Sendable, Equatable, CaseIterable {
+    case elevenLabsScribeV2 = "elevenlabs_scribe_v2"
+}
+
+public struct STTSettings: Codable, Sendable, Equatable {
+    public var provider: STTProviderKind
+    public var modelId: String
+    public var forceLanguageCode: String?
+
+    public init(
+        provider: STTProviderKind = .elevenLabsScribeV2,
+        modelId: String = "scribe_v2",
+        forceLanguageCode: String? = nil
+    ) {
+        self.provider = provider
+        self.modelId = modelId
+        self.forceLanguageCode = forceLanguageCode
+    }
+}
+
+public enum LLMProviderKind: String, Codable, Sendable, Equatable, CaseIterable {
+    case anthropic
+    case openAI
+    case gemini
+}
+
+public struct LLMSettings: Codable, Sendable, Equatable {
+    public var provider: LLMProviderKind
+    public var model: String
+    public var baseURL: String?
+    public var enableSummaryByDefault: Bool
+
+    public init(
+        provider: LLMProviderKind = .anthropic,
+        model: String = "claude-sonnet-4-5",
+        baseURL: String? = nil,
+        enableSummaryByDefault: Bool = false
+    ) {
+        self.provider = provider
+        self.model = model
+        self.baseURL = baseURL
+        self.enableSummaryByDefault = enableSummaryByDefault
+    }
+}
+
+public struct SedaConfig: Codable, Sendable, Equatable {
+    public var userDisplayName: String
+    public var defaultOutputFolder: String
+    public var defaultFilenameTemplate: String
+    public var routingRules: [RoutingRule]
+    public var audioRetentionMode: AudioRetentionMode
+    public var voiceProcessingEnabled: Bool
+    public var googleClientId: String
+    public var googleAccounts: [GoogleAccountConfig]
+    public var stt: STTSettings
+    public var llm: LLMSettings
+    public var postExportHookCommand: String?
+    public var autoStartScheduledMeetings: Bool
+    public var promptAdHocCalls: Bool
+    public var hangupSilenceTimeoutSeconds: TimeInterval
+
+    public init(
+        userDisplayName: String = NSFullUserName().isEmpty ? "Me" : NSFullUserName(),
+        defaultOutputFolder: String = "",
+        defaultFilenameTemplate: String = "{{date}}-{{slug}}.md",
+        routingRules: [RoutingRule] = [],
+        audioRetentionMode: AudioRetentionMode = .nextToTranscript,
+        voiceProcessingEnabled: Bool = true,
+        googleClientId: String = "",
+        googleAccounts: [GoogleAccountConfig] = [],
+        stt: STTSettings = STTSettings(),
+        llm: LLMSettings = LLMSettings(),
+        postExportHookCommand: String? = nil,
+        autoStartScheduledMeetings: Bool = true,
+        promptAdHocCalls: Bool = true,
+        hangupSilenceTimeoutSeconds: TimeInterval = 20
+    ) {
+        self.userDisplayName = userDisplayName
+        self.defaultOutputFolder = defaultOutputFolder
+        self.defaultFilenameTemplate = defaultFilenameTemplate
+        self.routingRules = routingRules
+        self.audioRetentionMode = audioRetentionMode
+        self.voiceProcessingEnabled = voiceProcessingEnabled
+        self.googleClientId = googleClientId
+        self.googleAccounts = googleAccounts
+        self.stt = stt
+        self.llm = llm
+        self.postExportHookCommand = postExportHookCommand
+        self.autoStartScheduledMeetings = autoStartScheduledMeetings
+        self.promptAdHocCalls = promptAdHocCalls
+        self.hangupSilenceTimeoutSeconds = hangupSilenceTimeoutSeconds
+    }
+}
+
+public actor ConfigManager {
+    public let configURL: URL
+    private var cached: SedaConfig?
+
+    public init(configURL: URL? = nil) {
+        if let configURL {
+            self.configURL = configURL
+        } else {
+            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+            self.configURL = appSupport.appendingPathComponent("Seda/config.json")
+        }
+    }
+
+    public func load() throws -> SedaConfig {
+        if let cached { return cached }
+        guard FileManager.default.fileExists(atPath: configURL.path) else {
+            let config = SedaConfig()
+            cached = config
+            return config
+        }
+        let data = try Data(contentsOf: configURL)
+        let decoder = JSONDecoder()
+        let config = try decoder.decode(SedaConfig.self, from: data)
+        cached = config
+        return config
+    }
+
+    public func save(_ config: SedaConfig) throws {
+        let dir = configURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(config)
+        try data.write(to: configURL, options: .atomic)
+        cached = config
+    }
+}
