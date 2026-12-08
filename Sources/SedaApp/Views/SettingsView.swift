@@ -1,0 +1,267 @@
+import AppKit
+import SedaCore
+import ServiceManagement
+import SwiftUI
+
+struct SettingsView: View {
+    @Bindable var appState: AppState
+
+    @State private var elevenLabsKey: String = ""
+    @State private var llmKey: String = ""
+    @State private var googleClientSecret: String = ""
+    @State private var launchAtLogin: Bool = false
+
+    @State private var newRuleName: String = ""
+    @State private var newRuleAccount: String = ""
+    @State private var newRuleRegex: String = ""
+    @State private var newRuleFolder: String = ""
+
+    var body: some View {
+        TabView {
+            generalTab
+                .tabItem { Label("General", systemImage: "gearshape") }
+            calendarsTab
+                .tabItem { Label("Calendars", systemImage: "calendar") }
+            vaultRoutingTab
+                .tabItem { Label("Vault & Routing", systemImage: "folder") }
+            transcriptionTab
+                .tabItem { Label("Transcription & AI", systemImage: "waveform.and.magnifyingglass") }
+        }
+        .frame(width: 560, height: 420)
+        .onAppear {
+            elevenLabsKey = appState.loadSecret(.elevenLabsAPIKey)
+            llmKey = appState.loadSecret(.llmAPIKey(appState.config.llm.provider))
+            googleClientSecret = appState.loadSecret(.googleClientSecret)
+            if isBundledApp {
+                launchAtLogin = SMAppService.mainApp.status == .enabled
+            }
+        }
+        .onDisappear {
+            appState.restoreAccessoryPolicyIfNoWindows()
+        }
+    }
+
+    private var generalTab: some View {
+        Form {
+            TextField("Your Display Name (Channel 0 / Mic)", text: $appState.config.userDisplayName)
+                .onChange(of: appState.config.userDisplayName) { _, _ in appState.saveConfig() }
+
+            Toggle("Auto-start recording on scheduled calendar meetings", isOn: $appState.config.autoStartScheduledMeetings)
+                .onChange(of: appState.config.autoStartScheduledMeetings) { _, _ in appState.saveConfig() }
+
+            Toggle("Show 1-click prompt for ad-hoc calls", isOn: $appState.config.promptAdHocCalls)
+                .onChange(of: appState.config.promptAdHocCalls) { _, _ in appState.saveConfig() }
+
+            Toggle("Enable macOS VoiceProcessing echo cancellation on mic", isOn: $appState.config.voiceProcessingEnabled)
+                .onChange(of: appState.config.voiceProcessingEnabled) { _, _ in appState.saveConfig() }
+                .help("Prevents speaker bleed when not wearing headphones. Turn off if using Bluetooth headphones and you want raw mic capture.")
+
+            if isBundledApp {
+                Toggle("Launch Seda at login", isOn: $launchAtLogin)
+                    .onChange(of: launchAtLogin) { _, enabled in
+                        try? enabled ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
+                    }
+            }
+        }
+        .formStyle(.grouped)
+        .padding()
+    }
+
+    private var calendarsTab: some View {
+        Form {
+            Section("Google OAuth Desktop Credentials (BYO)") {
+                TextField("Client ID", text: $appState.config.googleClientId)
+                    .onChange(of: appState.config.googleClientId) { _, _ in appState.saveConfig() }
+
+                SecureField("Client Secret", text: $googleClientSecret)
+                    .onChange(of: googleClientSecret) { _, val in
+                        appState.saveSecret(val, for: .googleClientSecret)
+                    }
+
+                Text("Set Google Cloud OAuth consent screen to \"In production\" to avoid 7-day Testing token expiration.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Connected Google Accounts") {
+                if appState.config.googleAccounts.isEmpty {
+                    Text("No accounts connected.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(appState.config.googleAccounts) { account in
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(account.email)
+                                if account.needsReauth {
+                                    Text("Re-auth needed (refresh token expired)")
+                                        .font(.caption)
+                                        .foregroundStyle(.orange)
+                                }
+                            }
+                            Spacer()
+                            Button("Disconnect", role: .destructive) {
+                                appState.disconnectGoogleAccount(account)
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+                }
+
+                Button("+ Connect Google Account") {
+                    appState.connectGoogleAccount()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(appState.config.googleClientId.isEmpty || googleClientSecret.isEmpty)
+            }
+        }
+        .formStyle(.grouped)
+        .padding()
+    }
+
+    private var vaultRoutingTab: some View {
+        Form {
+            Section("Default Vault Folder") {
+                HStack {
+                    TextField("Output folder path", text: $appState.config.defaultOutputFolder)
+                        .onChange(of: appState.config.defaultOutputFolder) { _, _ in appState.saveConfig() }
+                    Button("Choose…") {
+                        if let path = pickFolder() {
+                            appState.config.defaultOutputFolder = path
+                            appState.saveConfig()
+                        }
+                    }
+                }
+
+                Picker("Audio Retention", selection: audioRetentionBinding) {
+                    Text("Store .m4a next to transcript (Default)").tag(0)
+                    Text("Store .m4a in App Support (30 days)").tag(1)
+                    Text("Delete .m4a after transcription").tag(2)
+                }
+
+                TextField("Post-export shell hook (optional)", text: Binding(
+                    get: { appState.config.postExportHookCommand ?? "" },
+                    set: { appState.config.postExportHookCommand = $0.isEmpty ? nil : $0; appState.saveConfig() }
+                ))
+                .help("Receives SEDA_MARKDOWN_PATH, SEDA_AUDIO_PATH, SEDA_MEETING_ID, SEDA_CALENDAR, SEDA_TITLE.")
+            }
+
+            Section("Calendar / Title Routing Rules") {
+                ForEach(appState.config.routingRules) { rule in
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(rule.name).fontWeight(.medium)
+                            Text(rule.outputFolder).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button(role: .destructive) {
+                            appState.config.routingRules.removeAll { $0.id == rule.id }
+                            appState.saveConfig()
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        TextField("Rule name (e.g. OVOU)", text: $newRuleName)
+                        TextField("Account email", text: $newRuleAccount)
+                    }
+                    HStack {
+                        TextField("Title regex (optional)", text: $newRuleRegex)
+                        TextField("Target folder", text: $newRuleFolder)
+                        Button("Add") {
+                            guard !newRuleName.isEmpty, !newRuleFolder.isEmpty else { return }
+                            appState.config.routingRules.append(
+                                RoutingRule(
+                                    name: newRuleName,
+                                    accountEmail: newRuleAccount.isEmpty ? nil : newRuleAccount,
+                                    titleRegex: newRuleRegex.isEmpty ? nil : newRuleRegex,
+                                    outputFolder: newRuleFolder
+                                )
+                            )
+                            newRuleName = ""
+                            newRuleAccount = ""
+                            newRuleRegex = ""
+                            newRuleFolder = ""
+                            appState.saveConfig()
+                        }
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .padding()
+    }
+
+    private var transcriptionTab: some View {
+        Form {
+            Section("Speech-to-Text (ElevenLabs Scribe v2)") {
+                SecureField("ElevenLabs API Key", text: $elevenLabsKey)
+                    .onChange(of: elevenLabsKey) { _, val in
+                        appState.saveSecret(val, for: .elevenLabsAPIKey)
+                    }
+                TextField("Model ID", text: $appState.config.stt.modelId)
+                    .onChange(of: appState.config.stt.modelId) { _, _ in appState.saveConfig() }
+            }
+
+            Section("Speaker Attribution & Optional Summary LLM") {
+                Picker("Provider", selection: $appState.config.llm.provider) {
+                    Text("Anthropic").tag(LLMProviderKind.anthropic)
+                    Text("OpenAI-compatible").tag(LLMProviderKind.openAI)
+                    Text("Gemini").tag(LLMProviderKind.gemini)
+                }
+                .onChange(of: appState.config.llm.provider) { _, kind in
+                    llmKey = appState.loadSecret(.llmAPIKey(kind))
+                    appState.saveConfig()
+                }
+
+                TextField("Model", text: $appState.config.llm.model)
+                    .onChange(of: appState.config.llm.model) { _, _ in appState.saveConfig() }
+
+                SecureField("LLM API Key", text: $llmKey)
+                    .onChange(of: llmKey) { _, val in
+                        appState.saveSecret(val, for: .llmAPIKey(appState.config.llm.provider))
+                    }
+
+                Toggle("Generate AI summary in Obsidian note by default", isOn: $appState.config.llm.enableSummaryByDefault)
+                    .onChange(of: appState.config.llm.enableSummaryByDefault) { _, _ in appState.saveConfig() }
+            }
+        }
+        .formStyle(.grouped)
+        .padding()
+    }
+
+    private var audioRetentionBinding: Binding<Int> {
+        Binding(
+            get: {
+                switch appState.config.audioRetentionMode {
+                case .nextToTranscript: return 0
+                case .appSupport: return 1
+                case .deleteAfterTranscription: return 2
+                }
+            },
+            set: { idx in
+                switch idx {
+                case 0: appState.config.audioRetentionMode = .nextToTranscript
+                case 1: appState.config.audioRetentionMode = .appSupport(retentionDays: 30)
+                default: appState.config.audioRetentionMode = .deleteAfterTranscription
+                }
+                appState.saveConfig()
+            }
+        )
+    }
+
+    private var isBundledApp: Bool {
+        Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
+    }
+
+    private func pickFolder() -> String? {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        return panel.runModal() == .OK ? panel.url?.path : nil
+    }
+}
