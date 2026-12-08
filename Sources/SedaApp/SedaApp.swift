@@ -64,6 +64,7 @@ struct SedaApp: App {
     var body: some Scene {
         MenuBarExtra("Seda", systemImage: appState.isRecording ? "record.circle.fill" : "waveform.circle") {
             MenuBarPopoverView(appState: appState)
+                .preferredColorScheme(.dark)
         }
         .menuBarExtraStyle(.window)
 

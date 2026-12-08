@@ -21,21 +21,30 @@ public enum SedaSnapshotRenderer {
         renderView(ReviewWindowView(appState: appState), size: NSSize(width: 960, height: 620), to: dir.appendingPathComponent("review-after.png"))
 
         renderView(SettingsView(appState: appState), size: NSSize(width: 560, height: 420), to: dir.appendingPathComponent("settings.png"))
+
+        // Light-mode host regression check (idle empty popover)
+        let idleState = AppState(isDemoMode: true)
+        idleState.meetings = []
+        renderView(MenuBarPopoverView(appState: idleState), size: NSSize(width: 296, height: 196), to: dir.appendingPathComponent("popover-idle-after.png"), windowAppearance: .aqua)
     }
 
-    public static func renderView<V: View>(_ view: V, size: NSSize, to url: URL) {
+    public static func renderView<V: View>(
+        _ view: V,
+        size: NSSize,
+        to url: URL,
+        windowAppearance: NSAppearance.Name = .darkAqua
+    ) {
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
         )
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = NSAppearance(named: windowAppearance)
         let hosting = NSHostingView(
             rootView: view
                 .frame(width: size.width, height: size.height)
                 .background(Color(nsColor: .windowBackgroundColor))
-                .preferredColorScheme(.dark)
         )
         hosting.frame = NSRect(origin: .zero, size: size)
         window.contentView = hosting
