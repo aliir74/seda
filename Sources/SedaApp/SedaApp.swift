@@ -18,14 +18,28 @@ final class SedaAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         guard args.contains("--demo"), let appState else { return }
-        appState.activateAppForWindow()
         let hosting = NSHostingController(rootView: ReviewWindowView(appState: appState))
         let window = NSWindow(contentViewController: hosting)
         window.title = "Seda — Demo Preview"
         window.setContentSize(NSSize(width: 920, height: 620))
+        window.isReleasedWhenClosed = false
         window.center()
-        window.makeKeyAndOrderFront(nil)
         self.demoWindow = window
+
+        let host = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
+        print("Seda --demo running on \(host). Window: \"Seda — Demo Preview\" (press Ctrl+C to quit)")
+        fflush(stdout)
+
+        appState.activateAppForWindow()
+        window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            NSApp.setActivationPolicy(.regular)
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+            window.orderFrontRegardless()
+        }
     }
 
     private func renderSnapshots(appState: AppState, to dir: URL) {
