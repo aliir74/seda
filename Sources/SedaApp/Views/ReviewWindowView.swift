@@ -23,115 +23,179 @@ struct ReviewWindowView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
-                    TextField("Search meetings or speakers", text: $searchText)
-                        .textFieldStyle(.plain)
-                }
-                .padding(8)
-                .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 7))
-                .padding(10)
-
-                Divider()
-
-                ScrollView {
-                    LazyVStack(spacing: 4) {
-                        ForEach(filteredMeetings) { meeting in
-                            Button {
-                                appState.selectedMeetingId = meeting.id
-                            } label: {
-                                sidebarRow(meeting)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 6)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(
-                                        appState.selectedMeetingId == meeting.id
-                                            ? Color.accentColor.opacity(0.22)
-                                            : Color.clear,
-                                        in: RoundedRectangle(cornerRadius: 7)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(8)
-                }
-            }
-            .frame(width: 235)
-            .background(Color.secondary.opacity(0.06))
-
-            Divider()
-
-            Group {
-                if let meeting = appState.selectedMeeting {
-                    detailPane(meeting)
-                } else {
-                    ContentUnavailableView(
-                        "No Meeting Selected",
-                        systemImage: "waveform",
-                        description: Text("Record a meeting from the menu bar or connect Google Calendar in Settings.")
-                    )
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            sidebar
+            Rectangle()
+                .fill(SedaTheme.hairline)
+                .frame(width: 1)
+            detailArea
         }
-        .frame(minWidth: 780, minHeight: 520)
+        .background(Color(red: 0.085, green: 0.088, blue: 0.098))
+        .frame(minWidth: 820, minHeight: 560)
         .onDisappear {
             audioPlayer.stop()
             appState.restoreAccessoryPolicyIfNoWindows()
         }
     }
 
-    private func sidebarRow(_ meeting: MeetingRecord) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack {
-                Text(meeting.title)
-                    .font(.subheadline.weight(.medium))
-                    .lineLimit(1)
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Room for unified macOS traffic lights + subtle brand header
+            HStack(spacing: 6) {
+                Image(systemName: "waveform.circle.fill")
+                    .font(.system(size: 15))
+                    .foregroundStyle(SedaTheme.indigo)
+                Text("Seda")
+                    .font(.system(size: 13.5, weight: .semibold))
                 Spacer()
-                if meeting.status == .needsReview {
-                    Text("\(meeting.unconfirmedSpeakerCount) guess")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.orange)
-                } else if meeting.status == .synced {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.caption2)
-                        .foregroundStyle(.green)
-                } else if meeting.status == .failed {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.caption2)
-                        .foregroundStyle(.red)
-                }
+                Text("\(appState.meetings.count)")
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.white.opacity(0.06), in: Capsule())
             }
-            HStack(spacing: 4) {
-                Text(meeting.startedAt, style: .date)
+            .padding(.top, 36)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 10)
+
+            // Search pill
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.tertiary)
+                TextField("Search meetings or speakers", text: $searchText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12.5))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(SedaTheme.hairline, lineWidth: 1)
+            )
+            .padding(.horizontal, 12)
+            .padding(.bottom, 10)
+
+            ScrollView {
+                LazyVStack(spacing: 4) {
+                    ForEach(filteredMeetings) { meeting in
+                        let isSelected = appState.selectedMeetingId == meeting.id
+                        Button {
+                            appState.selectedMeetingId = meeting.id
+                        } label: {
+                            sidebarRow(meeting, isSelected: isSelected)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+            }
+        }
+        .frame(width: 248)
+        .background(VisualEffectBackground(material: .sidebar, blendingMode: .behindWindow))
+    }
+
+    private func sidebarRow(_ meeting: MeetingRecord, isSelected: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .center, spacing: 6) {
+                Text(meeting.title)
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(Color.primary.opacity(isSelected ? 1.0 : 0.86))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                statusIndicator(meeting)
+            }
+
+            HStack(spacing: 5) {
+                if let cal = meeting.calendarEvent?.calendarName {
+                    Text(cal)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(cal == "OVOU" ? SedaTheme.indigo : SedaTheme.mint)
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1.5)
+                        .background((cal == "OVOU" ? SedaTheme.indigo : SedaTheme.mint).opacity(0.14), in: Capsule())
+                }
+                Text(meeting.startedAt, format: .dateTime.month(.abbreviated).day())
                 Text("·")
                 Text("\(max(1, Int((meeting.durationSeconds / 60).rounded())))m")
-                if let cal = meeting.calendarEvent?.calendarName {
-                    Text("·")
-                    Text(cal)
-                }
             }
-            .font(.caption2)
+            .font(.system(size: 11))
             .foregroundStyle(.secondary)
             .lineLimit(1)
         }
-        .padding(.vertical, 3)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            isSelected ? SedaTheme.indigo.opacity(0.18) : Color.clear,
+            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(isSelected ? SedaTheme.indigo.opacity(0.42) : Color.clear, lineWidth: 1)
+        )
+    }
+
+    @ViewBuilder
+    private func statusIndicator(_ meeting: MeetingRecord) -> some View {
+        switch meeting.status {
+        case .needsReview:
+            Text("\(meeting.unconfirmedSpeakerCount) guess")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(SedaTheme.amber)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(SedaTheme.amber.opacity(0.14), in: Capsule())
+        case .synced:
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(SedaTheme.mint)
+        case .failed:
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(.red)
+        case .recording:
+            Circle().fill(.red).frame(width: 7, height: 7)
+        case .transcribing:
+            ProgressView().controlSize(.mini)
+        }
+    }
+
+    private var detailArea: some View {
+        Group {
+            if let meeting = appState.selectedMeeting {
+                detailPane(meeting)
+            } else {
+                VStack(spacing: 10) {
+                    Image(systemName: "waveform")
+                        .font(.system(size: 36, weight: .ultraLight))
+                        .foregroundStyle(.tertiary)
+                    Text("No Meeting Selected")
+                        .font(.headline)
+                    Text("Record from the menu bar or connect Google Calendar in Settings.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func detailPane(_ meeting: MeetingRecord) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             // Header
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(meeting.title)
-                        .font(.title3.weight(.semibold))
+                        .font(.system(size: 20, weight: .semibold, design: .default))
+                        .tracking(-0.3)
+
                     HStack(spacing: 6) {
-                        Text(meeting.startedAt, format: .dateTime.month().day().hour().minute())
+                        Text(meeting.startedAt, format: .dateTime.month(.abbreviated).day().hour().minute())
                         Text("·")
-                        Text("\(max(1, Int((meeting.durationSeconds / 60).rounded())))m")
+                        Text("\(max(1, Int((meeting.durationSeconds / 60).rounded()))) min")
                         if let engine = meeting.transcript?.engineName {
                             Text("·")
                             Text(engine)
@@ -141,32 +205,49 @@ struct ReviewWindowView: View {
                             Text(cal)
                         }
                     }
-                    .font(.caption)
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                 }
 
                 Spacer()
 
                 HStack(spacing: 8) {
-                    Button("Re-transcribe") {
+                    Button {
                         appState.retranscribe(meetingId: meeting.id)
+                    } label: {
+                        Label("Re-transcribe", systemImage: "arrow.clockwise")
+                            .font(.system(size: 12, weight: .medium))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(SedaTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(SedaTheme.hairline, lineWidth: 1)
+                            )
                     }
-                    .controlSize(.small)
+                    .buttonStyle(.plain)
+                    .opacity((meeting.audioPath == nil || appState.isDemoMode) ? 0.55 : 1)
                     .disabled(meeting.audioPath == nil || appState.isDemoMode)
 
                     Button {
                         appState.openInObsidian(meeting)
                     } label: {
-                        Label("Obsidian", systemImage: "arrow.up.right.square")
+                        Label("Obsidian", systemImage: "arrow.up.right")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(SedaTheme.indigo, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                    .buttonStyle(.plain)
+                    .opacity(meeting.markdownPath == nil ? 0.6 : 1)
                     .disabled(meeting.markdownPath == nil)
                 }
             }
+            .padding(.top, 10)
 
-            // Sticky Audio Scrubber
-            AudioScrubberView(player: audioPlayer)
+            // Waveform Scrubber
+            AudioScrubberView(player: audioPlayer, seed: meeting.id)
                 .onAppear {
                     audioPlayer.load(audioPath: meeting.audioPath, fallbackDuration: meeting.durationSeconds)
                 }
@@ -174,25 +255,48 @@ struct ReviewWindowView: View {
                     audioPlayer.load(audioPath: meeting.audioPath, fallbackDuration: meeting.durationSeconds)
                 }
 
-            // Persistent Speaker Chips Bar
+            // Speaker Chips Bar
             if !meeting.speakerMappings.isEmpty {
                 speakerChipsBar(meeting)
             }
 
-            // Optional collapsible AI Summary
+            // Modern AI Summary Card
             if let summary = meeting.summaryMarkdown, !summary.isEmpty {
-                DisclosureGroup("AI Summary", isExpanded: $showSummary) {
-                    Text(Self.attributedSummary(summary))
-                        .font(.callout)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 4)
-                }
-                .padding(10)
-                .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-            }
+                VStack(alignment: .leading, spacing: 8) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) { showSummary.toggle() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(SedaTheme.indigo)
+                            Text("Summary")
+                                .font(.system(size: 12, weight: .semibold))
+                            Spacer()
+                            Image(systemName: showSummary ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .buttonStyle(.plain)
 
-            Divider()
+                    if showSummary {
+                        Text(Self.attributedSummary(summary))
+                            .font(.system(size: 12.5))
+                            .lineSpacing(4)
+                            .foregroundStyle(.primary.opacity(0.86))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(SedaTheme.indigo.opacity(0.07), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(SedaTheme.indigo.opacity(0.22), lineWidth: 1)
+                )
+            }
 
             // Bilingual Transcript
             ScrollView {
@@ -208,15 +312,18 @@ struct ReviewWindowView: View {
                 .padding(.bottom, 20)
             }
         }
-        .padding(16)
+        .padding(.horizontal, 22)
+        .padding(.vertical, 14)
     }
 
     private func speakerChipsBar(_ meeting: MeetingRecord) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                Text("Speakers:")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            HStack(spacing: 7) {
+                Text("SPEAKERS")
+                    .font(.system(size: 10, weight: .semibold))
+                    .tracking(0.6)
+                    .foregroundStyle(.tertiary)
+                    .padding(.trailing, 2)
 
                 ForEach(meeting.speakerMappings) { mapping in
                     speakerChip(mapping: mapping, meeting: meeting)
@@ -228,11 +335,12 @@ struct ReviewWindowView: View {
     private func speakerChip(mapping: SpeakerMapping, meeting: MeetingRecord) -> some View {
         let isLocal = mapping.speakerId == "ch0_local"
         let isGuess = mapping.needsConfirmation
+        let color = SedaTheme.speakerColor(for: mapping.speakerId, needsConfirmation: isGuess)
         let label: String = {
-            if isLocal { return "\(mapping.displayName) (Mic)" }
+            if isLocal { return "\(mapping.displayName) · Mic" }
             if isGuess {
                 let pct = Int((mapping.confidence * 100).rounded())
-                return "\(mapping.displayName)? \(pct)% ▾"
+                return "\(mapping.displayName)? \(pct)%"
             }
             return mapping.displayName
         }()
@@ -241,21 +349,31 @@ struct ReviewWindowView: View {
             customSpeakerName = mapping.displayName
             editingSpeaker = mapping
         } label: {
-            Text(label)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(isGuess ? .orange : .primary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(
-                    isGuess ? Color.orange.opacity(0.12) : Color.secondary.opacity(0.12),
-                    in: Capsule()
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(color)
+                    .frame(width: 6, height: 6)
+                Text(label)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(isGuess ? SedaTheme.amber : .primary.opacity(0.9))
+                if isGuess {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(SedaTheme.amber)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                isGuess ? SedaTheme.amber.opacity(0.12) : SedaTheme.surfaceElevated,
+                in: Capsule()
+            )
+            .overlay(
+                Capsule().strokeBorder(
+                    isGuess ? SedaTheme.amber.opacity(0.75) : SedaTheme.hairline,
+                    style: StrokeStyle(lineWidth: 1, dash: isGuess ? [4, 2] : [])
                 )
-                .overlay(
-                    Capsule().strokeBorder(
-                        isGuess ? Color.orange.opacity(0.8) : Color.secondary.opacity(0.25),
-                        style: StrokeStyle(lineWidth: 1, dash: isGuess ? [4, 2] : [])
-                    )
-                )
+            )
         }
         .buttonStyle(.plain)
         .popover(
@@ -291,7 +409,7 @@ struct ReviewWindowView: View {
                             Spacer()
                             if attendee.bestName == mapping.displayName {
                                 Image(systemName: "checkmark")
-                                    .foregroundStyle(.blue)
+                                    .foregroundStyle(SedaTheme.indigo)
                             }
                         }
                     }

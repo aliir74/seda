@@ -7,7 +7,7 @@ struct MenuBarPopoverView: View {
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 11) {
             if appState.isRecording {
                 recordingBanner
             } else if let bundleId = appState.adHocPromptBundleId {
@@ -16,11 +16,14 @@ struct MenuBarPopoverView: View {
                 idleHeader
             }
 
-            Divider()
+            Rectangle()
+                .fill(SedaTheme.hairline)
+                .frame(height: 1)
 
             Text("RECENT")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .font(.system(size: 10, weight: .semibold))
+                .tracking(0.6)
+                .foregroundStyle(.tertiary)
 
             if appState.meetings.isEmpty {
                 Text("No recordings yet.")
@@ -46,18 +49,30 @@ struct MenuBarPopoverView: View {
             if let msg = appState.statusBannerMessage {
                 Text(msg)
                     .font(.caption2)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(SedaTheme.amber)
                     .lineLimit(2)
             }
 
-            Divider()
+            Rectangle()
+                .fill(SedaTheme.hairline)
+                .frame(height: 1)
 
             HStack {
-                Button("Open Window") {
+                Button {
                     appState.activateAppForWindow()
                     openWindow(id: "review")
+                } label: {
+                    Label("Open Inspector", systemImage: "macwindow")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(SedaTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(SedaTheme.hairline, lineWidth: 1)
+                        )
                 }
-                .controlSize(.small)
+                .buttonStyle(.plain)
 
                 Spacer()
 
@@ -65,71 +80,94 @@ struct MenuBarPopoverView: View {
                     appState.activateAppForWindow()
                     openSettings()
                 } label: {
-                    Label("Settings", systemImage: "gearshape")
-                        .font(.caption)
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .padding(6)
+                        .background(SedaTheme.surfaceElevated, in: Circle())
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
             }
         }
-        .padding(12)
-        .frame(width: 280)
+        .padding(14)
+        .frame(width: 296)
+        .background(Color(red: 0.095, green: 0.098, blue: 0.11))
     }
 
     private var recordingBanner: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
+            HStack(spacing: 8) {
                 Circle()
-                    .fill(.red)
+                    .fill(SedaTheme.pink)
                     .frame(width: 8, height: 8)
+                    .shadow(color: SedaTheme.pink.opacity(0.8), radius: 4)
                 Text(appState.activeMeetingTitle ?? "Recording")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
                 Spacer()
                 Text(formatDuration(appState.levelSnapshot.durationSeconds))
-                    .font(.caption.monospacedDigit())
+                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(.secondary)
-                Button("Stop") {
+                Button {
                     appState.stopRecording()
+                } label: {
+                    Text("Stop")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(SedaTheme.pink, in: Capsule())
                 }
-                .controlSize(.small)
-                .tint(.red)
+                .buttonStyle(.plain)
             }
             if appState.levelSnapshot.possibleSystemAudioPermissionDenied {
                 Text("System audio silent — check System Audio Recording permission.")
                     .font(.caption2)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(SedaTheme.amber)
             }
         }
-        .padding(8)
-        .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+        .padding(10)
+        .background(SedaTheme.pink.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(Color.red.opacity(0.45), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(SedaTheme.pink.opacity(0.42), lineWidth: 1)
         )
     }
 
     private func adHocPromptBanner(bundleId: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 7) {
             Text("Ad-hoc call detected")
-                .font(.subheadline.weight(.semibold))
+                .font(.system(size: 12.5, weight: .semibold))
             Text(bundleId)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
-            HStack {
-                Button("Record") {
+            HStack(spacing: 8) {
+                Button {
                     appState.acceptAdHocPrompt()
+                } label: {
+                    Text("Record")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(SedaTheme.indigo, in: Capsule())
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .buttonStyle(.plain)
+
                 Button("Ignore") {
                     appState.dismissAdHocPrompt()
                 }
-                .controlSize(.small)
+                .buttonStyle(.plain)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
             }
         }
-        .padding(8)
-        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+        .padding(10)
+        .background(SedaTheme.amber.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(SedaTheme.amber.opacity(0.35), lineWidth: 1)
+        )
     }
 
     private var idleHeader: some View {
@@ -138,39 +176,44 @@ struct MenuBarPopoverView: View {
                 appState.startManualRecording(event: appState.nextUpcomingEvent)
             } label: {
                 Label("Record", systemImage: "record.circle")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(SedaTheme.indigo, in: Capsule())
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
+            .buttonStyle(.plain)
 
             Spacer()
 
             if let next = appState.nextUpcomingEvent {
                 VStack(alignment: .trailing, spacing: 1) {
                     Text(next.title)
-                        .font(.caption.weight(.medium))
+                        .font(.system(size: 11.5, weight: .medium))
                         .lineLimit(1)
                     Text(next.startDate, style: .time)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
             } else {
-                Text("Idle")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text("Ready")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.tertiary)
             }
         }
     }
 
     private func recentRow(_ meeting: MeetingRecord) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        let isSelected = appState.selectedMeetingId == meeting.id
+        return VStack(alignment: .leading, spacing: 3) {
             HStack {
                 Text(meeting.title)
-                    .font(.subheadline.weight(.medium))
+                    .font(.system(size: 12.5, weight: .medium))
                     .lineLimit(1)
                 Spacer()
                 statusTag(for: meeting)
             }
-            HStack(spacing: 4) {
+            HStack(spacing: 5) {
                 Text(meeting.calendarEvent?.calendarName ?? "Ad-hoc")
                 Text("·")
                 Text("\(max(1, Int((meeting.durationSeconds / 60).rounded())))m")
@@ -179,14 +222,14 @@ struct MenuBarPopoverView: View {
                     Text("\(meeting.speakerMappings.count) speakers")
                 }
             }
-            .font(.caption2)
+            .font(.system(size: 11))
             .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
         .background(
-            appState.selectedMeetingId == meeting.id ? Color.secondary.opacity(0.14) : Color.clear,
-            in: RoundedRectangle(cornerRadius: 6)
+            isSelected ? SedaTheme.indigo.opacity(0.16) : SedaTheme.surfaceElevated,
+            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
         )
     }
 
@@ -194,13 +237,13 @@ struct MenuBarPopoverView: View {
     private func statusTag(for meeting: MeetingRecord) -> some View {
         switch meeting.status {
         case .recording:
-            badge("REC", color: .red)
+            badge("REC", color: SedaTheme.pink)
         case .transcribing:
-            badge("Transcribing", color: .blue)
+            badge("Transcribing", color: SedaTheme.indigo)
         case .needsReview:
-            badge("\(meeting.unconfirmedSpeakerCount) guess", color: .orange)
+            badge("\(meeting.unconfirmedSpeakerCount) guess", color: SedaTheme.amber)
         case .synced:
-            badge("Synced", color: .green)
+            badge("Synced", color: SedaTheme.mint)
         case .failed:
             badge("Failed", color: .red)
         }
@@ -208,11 +251,11 @@ struct MenuBarPopoverView: View {
 
     private func badge(_ text: String, color: Color) -> some View {
         Text(text)
-            .font(.caption2.weight(.medium))
+            .font(.system(size: 10, weight: .semibold))
             .foregroundStyle(color)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 1)
-            .overlay(Capsule().stroke(color.opacity(0.6), lineWidth: 1))
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 2)
+            .background(color.opacity(0.14), in: Capsule())
     }
 
     private func formatDuration(_ seconds: TimeInterval) -> String {

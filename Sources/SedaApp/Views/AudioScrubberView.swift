@@ -67,7 +67,7 @@ final class AudioPlayerController {
 
     private func startTimer() {
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, let player = self.player else { return }
                 self.currentTime = player.currentTime
@@ -80,45 +80,87 @@ final class AudioPlayerController {
     }
 }
 
+/// Modern slim waveform audio scrubber (replaces stock macOS Slider).
 struct AudioScrubberView: View {
     @Bindable var player: AudioPlayerController
+    let seed: UUID
+
+    private var progress: Double {
+        guard player.duration > 0 else { return 0 }
+        return min(max(player.currentTime / player.duration, 0), 1)
+    }
+
+    private var bars: [CGFloat] {
+        // Deterministic pleasing waveform silhouette per meeting
+        var value = UInt64(abs(seed.hashValue)) &+ 0x9e3779b97f4a7c15
+        return (0..<64).map { i in
+            value = value &* 6364136223846793005 &+ 1442695040888963407
+            let norm = Double((value >> 33) & 0xFFFF) / Double(0xFFFF)
+            let wave = 0.25 + 0.75 * (0.45 * norm + 0.55 * abs(sin(Double(i) * 0.31)))
+            return CGFloat(wave)
+        }
+    }
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Button {
                 player.togglePlayPause()
             } label: {
-                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                    .frame(width: 14)
+                ZStack {
+                    Circle()
+                        .fill(player.hasAudioFile ? SedaTheme.indigo : Color.white.opacity(0.1))
+                        .frame(width: 28, height: 28)
+                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(player.hasAudioFile ? .white : .secondary)
+                        .offset(x: player.isPlaying ? 0 : 1)
+                }
             }
             .buttonStyle(.plain)
             .disabled(!player.hasAudioFile)
 
             Text(formatTime(player.currentTime))
-                .font(.caption.monospacedDigit())
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
                 .foregroundStyle(.secondary)
-                .frame(width: 42, alignment: .leading)
+                .frame(width: 38, alignment: .leading)
 
-            Slider(
-                value: Binding(
-                    get: { player.currentTime },
-                    set: { player.seek(to: $0) }
-                ),
-                in: 0...max(player.duration, 1)
-            )
-            .disabled(!player.hasAudioFile)
+            GeometryReader { geo in
+                let barCount = bars.count
+                let spacing: CGFloat = 2.5
+                let barWidth = max(2, (geo.size.width - CGFloat(barCount - 1) * spacing) / CGFloat(barCount))
+                HStack(alignment: .center, spacing: spacing) {
+                    ForEach(Array(bars.enumerated()), id: \.offset) { idx, amp in
+                        let frac = Double(idx) / Double(max(1, barCount - 1))
+                        let isPlayed = frac <= progress && player.currentTime > 0
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(isPlayed ? SedaTheme.indigo : Color.white.opacity(0.18))
+                            .frame(width: barWidth, height: max(4, amp * 24))
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            guard player.hasAudioFile, geo.size.width > 0 else { return }
+                            let ratio = min(max(value.location.x / geo.size.width, 0), 1)
+                            player.seek(to: ratio * player.duration)
+                        }
+                )
+            }
+            .frame(height: 26)
 
             Text(formatTime(player.duration))
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(width: 42, alignment: .trailing)
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundStyle(.tertiary)
+                .frame(width: 38, alignment: .trailing)
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(Color.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.vertical, 9)
+        .background(SedaTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(SedaTheme.hairline, lineWidth: 1)
         )
     }
 

@@ -18,10 +18,15 @@ final class SedaAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         guard args.contains("--demo"), let appState else { return }
-        let hosting = NSHostingController(rootView: ReviewWindowView(appState: appState))
+        let hosting = NSHostingController(rootView: ReviewWindowView(appState: appState).preferredColorScheme(.dark))
         let window = NSWindow(contentViewController: hosting)
-        window.title = "Seda — Demo Preview"
-        window.setContentSize(NSSize(width: 920, height: 620))
+        window.title = "Seda"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.styleMask.insert(.fullSizeContentView)
+        window.isMovableByWindowBackground = true
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.setContentSize(NSSize(width: 960, height: 640))
         window.isReleasedWhenClosed = false
         window.center()
         self.demoWindow = window
@@ -47,17 +52,17 @@ final class SedaAppDelegate: NSObject, NSApplicationDelegate {
         appState.isRecording = true
         appState.activeMeetingTitle = "1-1 Reza"
         appState.levelSnapshot = AudioLevelSnapshot(micRMS: 0.12, systemRMS: 0.08, durationSeconds: 862)
-        renderView(MenuBarPopoverView(appState: appState), size: NSSize(width: 280, height: 340), to: dir.appendingPathComponent("popover.png"))
+        renderView(MenuBarPopoverView(appState: appState), size: NSSize(width: 296, height: 356), to: dir.appendingPathComponent("popover.png"))
         appState.isRecording = false
 
         // 2. Review Window (needsReview state with Payam? 84% dashed amber chip)
-        renderView(ReviewWindowView(appState: appState), size: NSSize(width: 920, height: 580), to: dir.appendingPathComponent("review-before.png"))
+        renderView(ReviewWindowView(appState: appState), size: NSSize(width: 960, height: 620), to: dir.appendingPathComponent("review-before.png"))
 
         // 3. Review Window after confirming Payam -> Synced
         if let first = appState.meetings.first {
             appState.renameSpeaker(meetingId: first.id, speakerId: "ch1_speaker_2", newName: "Payam")
         }
-        renderView(ReviewWindowView(appState: appState), size: NSSize(width: 920, height: 580), to: dir.appendingPathComponent("review-after.png"))
+        renderView(ReviewWindowView(appState: appState), size: NSSize(width: 960, height: 620), to: dir.appendingPathComponent("review-after.png"))
 
         // 4. Settings Window
         renderView(SettingsView(appState: appState), size: NSSize(width: 560, height: 420), to: dir.appendingPathComponent("settings.png"))
@@ -111,8 +116,10 @@ struct SedaApp: App {
 
         Window("Seda", id: "review") {
             ReviewWindowView(appState: appState)
+                .preferredColorScheme(.dark)
         }
-        .defaultSize(width: 920, height: 620)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 960, height: 640)
 
         Settings {
             SettingsView(appState: appState)
