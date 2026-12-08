@@ -1,5 +1,8 @@
 # Seda
 
+[![GitHub Sponsors](https://img.shields.io/badge/sponsor-30363D?style=for-the-badge&logo=GitHub-Sponsors&logoColor=#EA4AAA)](https://github.com/sponsors/aliir74)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://www.buymeacoffee.com/aliir74)
+
 Native macOS (14.2+) menu bar meeting recorder and transcription app built in Swift 6 and SwiftUI.
 
 ## Highlights
@@ -41,3 +44,11 @@ open -n .build/Seda.app --args --demo
 1. Create a **Desktop app** OAuth 2.0 Client ID in Google Cloud Console with the **Google Calendar API** enabled.
 2. In **OAuth consent screen**, publish the app to **In production** (or stay in Testing if you are fine re-authenticating every 7 days).
 3. Open **Seda → Settings → Calendars**, paste your Client ID and Client Secret, and click **Connect Google Account**.
+
+## Support This Project
+
+If you find this project useful, consider supporting its development:
+
+- Star this repo
+- Report bugs and submit PRs
+- [Sponsor on GitHub](https://github.com/sponsors/aliir74) or [Buy me a coffee](https://www.buymeacoffee.com/aliir74)
