@@ -1,0 +1,342 @@
+import AppKit
+import CryptoKit
+import Foundation
+import Network
+
+public enum GoogleOAuthError: Error, LocalizedError, Equatable {
+    case missingClientCredentials
+    case invalidState
+    case missingAuthorizationCode
+    case cancelledOrTimedOut
+    case invalidGrant(accountEmail: String)
+    case tokenExchangeFailed(String)
+    case listenerFailed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .missingClientCredentials:
+            return "Google OAuth Client ID and Client Secret are required in Settings → Calendars."
+        case .invalidState:
+            return "OAuth state mismatch; possible CSRF or stale callback."
+        case .missingAuthorizationCode:
+            return "Google OAuth callback did not contain an authorization code."
+        case .cancelledOrTimedOut:
+            return "Google sign-in timed out before completing."
+        case .invalidGrant(let email):
+            return "Google session for \(email) expired (invalid_grant). Please reconnect in Settings."
+        case .tokenExchangeFailed(let msg):
+            return "Google token exchange failed: \(msg)"
+        case .listenerFailed(let msg):
+            return "Failed to start local OAuth callback listener: \(msg)"
+        }
+    }
+}
+
+public struct OAuthTokenResponse: Codable, Sendable, Equatable {
+    public let accessToken: String
+    public let expiresIn: Int
+    public let refreshToken: String?
+    public let idToken: String?
+    public let tokenType: String?
+
+    enum CodingKeys: String, CodingKey {
+        case accessToken = "access_token"
+        case expiresIn = "expires_in"
+        case refreshToken = "refresh_token"
+        case idToken = "id_token"
+        case tokenType = "token_type"
+    }
+}
+
+public struct PKCEPair: Sendable, Equatable {
+    public let verifier: String
+    public let challenge: String
+
+    public static func generate() -> PKCEPair {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        let verifier = Data(bytes).base64URLEncodedString()
+        let digest = SHA256.hash(data: Data(verifier.utf8))
+        let challenge = Data(digest).base64URLEncodedString()
+        return PKCEPair(verifier: verifier, challenge: challenge)
+    }
+}
+
+public actor GoogleOAuthClient {
+    private static let authEndpoint = "https://accounts.google.com/o/oauth2/v2/auth"
+    private static let tokenEndpoint = "https://oauth2.googleapis.com/token"
+    private static let userInfoEndpoint = "https://www.googleapis.com/oauth2/v2/userinfo"
+    private static let scopes = "https://www.googleapis.com/auth/calendar.readonly openid email"
+
+    private let http: HTTPClient
+    private let secrets: SecretStore
+    private var accessTokenCache: [String: (token: String, expiresAt: Date)] = [:]
+
+    public init(http: HTTPClient = URLSessionHTTPClient(), secrets: SecretStore) {
+        self.http = http
+        self.secrets = secrets
+    }
+
+    public func buildAuthorizationURL(
+        clientId: String,
+        redirectURI: String,
+        state: String,
+        pkce: PKCEPair
+    ) -> URL {
+        var components = URLComponents(string: Self.authEndpoint)!
+        components.queryItems = [
+            URLQueryItem(name: "client_id", value: clientId),
+            URLQueryItem(name: "redirect_uri", value: redirectURI),
+            URLQueryItem(name: "response_type", value: "code"),
+            URLQueryItem(name: "scope", value: Self.scopes),
+            URLQueryItem(name: "access_type", value: "offline"),
+            URLQueryItem(name: "prompt", value: "consent select_account"),
+            URLQueryItem(name: "state", value: state),
+            URLQueryItem(name: "code_challenge", value: pkce.challenge),
+            URLQueryItem(name: "code_challenge_method", value: "S256")
+        ]
+        return components.url!
+    }
+
+    /// Runs RFC 8252 loopback OAuth 2.0 PKCE sign-in on IPv4 `127.0.0.1` ephemeral port.
+    public func signInInteractively(clientId: String, clientSecret: String) async throws -> GoogleAccountConfig {
+        guard !clientId.isEmpty, !clientSecret.isEmpty else {
+            throw GoogleOAuthError.missingClientCredentials
+        }
+
+        let pkce = PKCEPair.generate()
+        let state = UUID().uuidString
+        let server = try LoopbackOAuthServer()
+        let port = try await server.start()
+        defer { server.stop() }
+
+        let redirectURI = "http://127.0.0.1:\(port)/oauth2callback"
+        let authURL = buildAuthorizationURL(clientId: clientId, redirectURI: redirectURI, state: state, pkce: pkce)
+
+        await MainActor.run {
+            _ = NSWorkspace.shared.open(authURL)
+        }
+
+        let callbackQuery = try await server.waitForCallback(timeoutSeconds: 180)
+        guard callbackQuery["state"] == state else {
+            throw GoogleOAuthError.invalidState
+        }
+        guard let code = callbackQuery["code"], !code.isEmpty else {
+            throw GoogleOAuthError.missingAuthorizationCode
+        }
+
+        let tokenResp = try await exchangeAuthorizationCode(
+            code: code,
+            clientId: clientId,
+            clientSecret: clientSecret,
+            redirectURI: redirectURI,
+            codeVerifier: pkce.verifier
+        )
+
+        let email = try await fetchUserEmail(accessToken: tokenResp.accessToken)
+        if let refresh = tokenResp.refreshToken {
+            try secrets.set(refresh, for: .googleRefreshToken(accountEmail: email))
+        }
+        accessTokenCache[email.lowercased()] = (
+            tokenResp.accessToken,
+            Date().addingTimeInterval(TimeInterval(max(60, tokenResp.expiresIn - 60)))
+        )
+        return GoogleAccountConfig(email: email, selectedCalendarIds: ["primary"], needsReauth: false)
+    }
+
+    public func validAccessToken(
+        for accountEmail: String,
+        clientId: String,
+        clientSecret: String,
+        now: Date = Date()
+    ) async throws -> String {
+        let key = accountEmail.lowercased()
+        if let cached = accessTokenCache[key], cached.expiresAt > now {
+            return cached.token
+        }
+        guard !clientId.isEmpty, !clientSecret.isEmpty else {
+            throw GoogleOAuthError.missingClientCredentials
+        }
+        guard let refreshToken = try secrets.get(.googleRefreshToken(accountEmail: accountEmail)), !refreshToken.isEmpty else {
+            throw GoogleOAuthError.invalidGrant(accountEmail: accountEmail)
+        }
+
+        let refreshed = try await refreshAccessToken(
+            refreshToken: refreshToken,
+            clientId: clientId,
+            clientSecret: clientSecret,
+            accountEmail: accountEmail
+        )
+        let expiresAt = now.addingTimeInterval(TimeInterval(max(60, refreshed.expiresIn - 60)))
+        accessTokenCache[key] = (refreshed.accessToken, expiresAt)
+        return refreshed.accessToken
+    }
+
+    public func invalidateCachedToken(for accountEmail: String) {
+        accessTokenCache.removeValue(forKey: accountEmail.lowercased())
+    }
+
+    public func exchangeAuthorizationCode(
+        code: String,
+        clientId: String,
+        clientSecret: String,
+        redirectURI: String,
+        codeVerifier: String
+    ) async throws -> OAuthTokenResponse {
+        var req = URLRequest(url: URL(string: Self.tokenEndpoint)!)
+        req.httpMethod = "POST"
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        req.httpBody = formEncoded([
+            "grant_type": "authorization_code",
+            "code": code,
+            "client_id": clientId,
+            "client_secret": clientSecret,
+            "redirect_uri": redirectURI,
+            "code_verifier": codeVerifier
+        ])
+
+        let (data, response) = try await http.data(for: req)
+        guard (200..<300).contains(response.statusCode) else {
+            let body = String(data: data, encoding: .utf8) ?? ""
+            throw GoogleOAuthError.tokenExchangeFailed("HTTP \(response.statusCode): \(body)")
+        }
+        return try JSONDecoder().decode(OAuthTokenResponse.self, from: data)
+    }
+
+    public func refreshAccessToken(
+        refreshToken: String,
+        clientId: String,
+        clientSecret: String,
+        accountEmail: String
+    ) async throws -> OAuthTokenResponse {
+        var req = URLRequest(url: URL(string: Self.tokenEndpoint)!)
+        req.httpMethod = "POST"
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        req.httpBody = formEncoded([
+            "grant_type": "refresh_token",
+            "refresh_token": refreshToken,
+            "client_id": clientId,
+            "client_secret": clientSecret
+        ])
+
+        let (data, response) = try await http.data(for: req)
+        guard (200..<300).contains(response.statusCode) else {
+            let body = String(data: data, encoding: .utf8) ?? ""
+            if body.contains("invalid_grant") {
+                throw GoogleOAuthError.invalidGrant(accountEmail: accountEmail)
+            }
+            throw GoogleOAuthError.tokenExchangeFailed("HTTP \(response.statusCode): \(body)")
+        }
+        return try JSONDecoder().decode(OAuthTokenResponse.self, from: data)
+    }
+
+    private func fetchUserEmail(accessToken: String) async throws -> String {
+        var req = URLRequest(url: URL(string: Self.userInfoEndpoint)!)
+        req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await http.data(for: req)
+        guard (200..<300).contains(response.statusCode) else {
+            throw GoogleOAuthError.tokenExchangeFailed("userinfo HTTP \(response.statusCode)")
+        }
+        struct UserInfo: Decodable { let email: String }
+        return try JSONDecoder().decode(UserInfo.self, from: data).email
+    }
+
+    private func formEncoded(_ params: [String: String]) -> Data {
+        let encoded = params.map { key, value in
+            let k = key.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? key
+            let v = value.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? value
+            return "\(k)=\(v)"
+        }.joined(separator: "&")
+        return Data(encoded.utf8)
+    }
+}
+
+/// Minimal IPv4-only (`127.0.0.1`) loopback HTTP listener for RFC 8252 OAuth callbacks.
+private final class LoopbackOAuthServer: @unchecked Sendable {
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "com.aliirani.seda.oauth-loopback")
+    private var continuation: CheckedContinuation<[String: String], Error>?
+
+    init() throws {
+        let params = NWParameters.tcp
+        if let ipOptions = params.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options {
+            ipOptions.version = .v4
+        }
+        params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: .any)
+        self.listener = try NWListener(using: params)
+    }
+
+    func start() async throws -> UInt16 {
+        try await withCheckedThrowingContinuation { cont in
+            listener.stateUpdateHandler = { [weak self] state in
+                switch state {
+                case .ready:
+                    if let port = self?.listener.port?.rawValue {
+                        self?.listener.stateUpdateHandler = nil
+                        cont.resume(returning: port)
+                    }
+                case .failed(let error):
+                    self?.listener.stateUpdateHandler = nil
+                    cont.resume(throwing: GoogleOAuthError.listenerFailed(error.localizedDescription))
+                default:
+                    break
+                }
+            }
+            listener.newConnectionHandler = { [weak self] connection in
+                self?.handle(connection)
+            }
+            listener.start(queue: queue)
+        }
+    }
+
+    func waitForCallback(timeoutSeconds: TimeInterval) async throws -> [String: String] {
+        try await withCheckedThrowingContinuation { cont in
+            self.continuation = cont
+            queue.asyncAfter(deadline: .now() + timeoutSeconds) { [weak self] in
+                if let pending = self?.continuation {
+                    self?.continuation = nil
+                    pending.resume(throwing: GoogleOAuthError.cancelledOrTimedOut)
+                }
+            }
+        }
+    }
+
+    func stop() {
+        listener.cancel()
+    }
+
+    private func handle(_ connection: NWConnection) {
+        connection.start(queue: queue)
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] data, _, _, _ in
+            defer { connection.cancel() }
+            guard let self, let data, let requestLine = String(data: data, encoding: .utf8)?.components(separatedBy: "\r\n").first else {
+                return
+            }
+            let parts = requestLine.components(separatedBy: " ")
+            guard parts.count >= 2, let components = URLComponents(string: "http://127.0.0.1\(parts[1])") else {
+                return
+            }
+            var queryMap: [String: String] = [:]
+            for item in components.queryItems ?? [] {
+                queryMap[item.name] = item.value ?? ""
+            }
+            let html = "<html><body style='font-family:-apple-system;padding:32px'><h2>Seda connected</h2><p>You can close this tab and return to Seda.</p></body></html>"
+            let response = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(html.utf8.count)\r\nConnection: close\r\n\r\n\(html)"
+            connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in })
+
+            if let pending = self.continuation {
+                self.continuation = nil
+                pending.resume(returning: queryMap)
+            }
+        }
+    }
+}
+
+private extension Data {
+    func base64URLEncodedString() -> String {
+        base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+}
