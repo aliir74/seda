@@ -22,6 +22,8 @@ public enum SedaSnapshotRenderer {
 
         renderView(SettingsView(appState: appState), size: NSSize(width: 560, height: 420), to: dir.appendingPathComponent("settings.png"))
 
+        renderView(SettingsView(appState: appState, initialTab: 2), size: NSSize(width: 640, height: 460), to: dir.appendingPathComponent("settings-vault-after.png"), windowAppearance: .aqua)
+
         // Light-mode host regression check (idle empty popover)
         let idleState = AppState(isDemoMode: true)
         idleState.meetings = []

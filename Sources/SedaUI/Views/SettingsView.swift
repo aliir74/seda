@@ -37,7 +37,7 @@ public struct SettingsView: View {
                 .tabItem { Label("Transcription & AI", systemImage: "waveform.and.magnifyingglass") }
                 .tag(3)
         }
-        .frame(width: 560, height: 420)
+        .frame(width: 640, height: 460)
         .onAppear {
             elevenLabsKey = appState.loadSecret(.elevenLabsAPIKey)
             llmKey = appState.loadSecret(.llmAPIKey(appState.config.llm.provider))
@@ -131,15 +131,34 @@ public struct SettingsView: View {
     private var vaultRoutingTab: some View {
         Form {
             Section("Default Vault Folder") {
-                HStack {
-                    TextField("Output folder path", text: $appState.config.defaultOutputFolder)
-                        .onChange(of: appState.config.defaultOutputFolder) { _, _ in appState.saveConfig() }
-                    Button("Choose…") {
-                        if let path = pickFolder() {
-                            appState.config.defaultOutputFolder = path
-                            appState.saveConfig()
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Output folder")
+                            .fontWeight(.medium)
+                        Spacer()
+                        Button("Reveal") {
+                            let expanded = (appState.config.defaultOutputFolder as NSString).expandingTildeInPath
+                            NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: expanded)
                         }
+                        .controlSize(.small)
+                        .disabled(appState.config.defaultOutputFolder.isEmpty)
+
+                        Button("Choose…") {
+                            if let path = pickFolder() {
+                                appState.config.defaultOutputFolder = path
+                                appState.saveConfig()
+                            }
+                        }
+                        .controlSize(.small)
                     }
+
+                    TextField("Output folder path", text: $appState.config.defaultOutputFolder, axis: .vertical)
+                        .labelsHidden()
+                        .font(.system(size: 12, design: .monospaced))
+                        .lineLimit(1...3)
+                        .textFieldStyle(.roundedBorder)
+                        .help(appState.config.defaultOutputFolder)
+                        .onChange(of: appState.config.defaultOutputFolder) { _, _ in appState.saveConfig() }
                 }
 
                 Picker("Audio Retention", selection: audioRetentionBinding) {
@@ -157,10 +176,21 @@ public struct SettingsView: View {
 
             Section("Calendar / Title Routing Rules") {
                 ForEach(appState.config.routingRules) { rule in
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text(rule.name).fontWeight(.medium)
-                            Text(rule.outputFolder).font(.caption).foregroundStyle(.secondary)
+                    HStack(alignment: .top, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(rule.name).fontWeight(.medium)
+                                if let acc = rule.accountEmail, !acc.isEmpty {
+                                    Text(acc)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            Text(abbreviateHome(rule.outputFolder))
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer()
                         Button(role: .destructive) {
@@ -265,6 +295,14 @@ public struct SettingsView: View {
 
     private var isBundledApp: Bool {
         Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
+    }
+
+    private func abbreviateHome(_ path: String) -> String {
+        let home = NSHomeDirectory()
+        if path.hasPrefix(home) {
+            return "~" + path.dropFirst(home.count)
+        }
+        return path
     }
 
     private func pickFolder() -> String? {
