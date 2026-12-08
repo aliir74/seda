@@ -203,15 +203,37 @@ public struct SettingsView: View {
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        TextField("Rule name (e.g. OVOU)", text: $newRuleName)
-                        TextField("Account email", text: $newRuleAccount)
+                VStack(alignment: .leading, spacing: 8) {
+                    Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
+                        GridRow {
+                            TextField("", text: $newRuleName, prompt: Text("Rule name (e.g. OVOU)"))
+                                .labelsHidden()
+                                .textFieldStyle(.roundedBorder)
+                            TextField("", text: $newRuleAccount, prompt: Text("Account email (optional)"))
+                                .labelsHidden()
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        GridRow {
+                            TextField("", text: $newRuleRegex, prompt: Text("Title regex (optional)"))
+                                .labelsHidden()
+                                .textFieldStyle(.roundedBorder)
+                            HStack(spacing: 6) {
+                                TextField("", text: $newRuleFolder, prompt: Text("Target folder"))
+                                    .labelsHidden()
+                                    .textFieldStyle(.roundedBorder)
+                                Button("Choose…") {
+                                    if let path = pickFolder() {
+                                        newRuleFolder = path
+                                    }
+                                }
+                                .controlSize(.small)
+                            }
+                        }
                     }
+
                     HStack {
-                        TextField("Title regex (optional)", text: $newRuleRegex)
-                        TextField("Target folder", text: $newRuleFolder)
-                        Button("Add") {
+                        Spacer()
+                        Button("Add Rule") {
                             guard !newRuleName.isEmpty, !newRuleFolder.isEmpty else { return }
                             appState.config.routingRules.append(
                                 RoutingRule(
@@ -227,8 +249,12 @@ public struct SettingsView: View {
                             newRuleFolder = ""
                             appState.saveConfig()
                         }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(newRuleName.isEmpty || newRuleFolder.isEmpty)
                     }
                 }
+                .padding(.top, 4)
             }
         }
         .formStyle(.grouped)
