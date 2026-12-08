@@ -36,7 +36,7 @@ public final class AppState {
     private var calendarTask: Task<Void, Never>?
 
     public convenience init(isDemoMode: Bool = false) {
-        let secrets = KeychainStore()
+        let secrets = FileSecretStore()
         let store = MeetingStore()
         let oauth = GoogleOAuthClient(secrets: secrets)
         let calendar = GoogleCalendarService(oauth: oauth, secrets: secrets)
