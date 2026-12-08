@@ -108,11 +108,11 @@ struct AudioScrubberView: View {
             } label: {
                 ZStack {
                     Circle()
-                        .fill(player.hasAudioFile ? SedaTheme.indigo : Color.white.opacity(0.1))
+                        .fill(player.hasAudioFile ? SedaTheme.indigo : Color.white.opacity(0.14))
                         .frame(width: 28, height: 28)
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(player.hasAudioFile ? .white : .secondary)
+                        .foregroundStyle(player.hasAudioFile ? .white : SedaTheme.textSecondary)
                         .offset(x: player.isPlaying ? 0 : 1)
                 }
             }
@@ -120,9 +120,9 @@ struct AudioScrubberView: View {
             .disabled(!player.hasAudioFile)
 
             Text(formatTime(player.currentTime))
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .frame(width: 38, alignment: .leading)
+                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(SedaTheme.textSecondary)
+                .frame(width: 40, alignment: .leading)
 
             GeometryReader { geo in
                 let barCount = bars.count
@@ -133,7 +133,7 @@ struct AudioScrubberView: View {
                         let frac = Double(idx) / Double(max(1, barCount - 1))
                         let isPlayed = frac <= progress && player.currentTime > 0
                         RoundedRectangle(cornerRadius: 1.5)
-                            .fill(isPlayed ? SedaTheme.indigo : Color.white.opacity(0.18))
+                            .fill(isPlayed ? SedaTheme.indigoText : Color.white.opacity(0.28))
                             .frame(width: barWidth, height: max(4, amp * 24))
                     }
                 }
@@ -151,9 +151,9 @@ struct AudioScrubberView: View {
             .frame(height: 26)
 
             Text(formatTime(player.duration))
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                .foregroundStyle(.tertiary)
-                .frame(width: 38, alignment: .trailing)
+                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(SedaTheme.textSecondary)
+                .frame(width: 40, alignment: .trailing)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)

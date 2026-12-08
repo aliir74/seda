@@ -43,16 +43,17 @@ struct ReviewWindowView: View {
             HStack(spacing: 6) {
                 Image(systemName: "waveform.circle.fill")
                     .font(.system(size: 15))
-                    .foregroundStyle(SedaTheme.indigo)
+                    .foregroundStyle(SedaTheme.indigoText)
                 Text("Seda")
                     .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(SedaTheme.textPrimary)
                 Spacer()
                 Text("\(appState.meetings.count)")
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.tertiary)
-                    .padding(.horizontal, 6)
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(SedaTheme.textSecondary)
+                    .padding(.horizontal, 7)
                     .padding(.vertical, 2)
-                    .background(Color.white.opacity(0.06), in: Capsule())
+                    .background(Color.white.opacity(0.10), in: Capsule())
             }
             .padding(.top, 36)
             .padding(.horizontal, 14)
@@ -62,14 +63,15 @@ struct ReviewWindowView: View {
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 12))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(SedaTheme.textSecondary)
                 TextField("Search meetings or speakers", text: $searchText)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12.5))
+                    .foregroundStyle(SedaTheme.textPrimary)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(SedaTheme.hairline, lineWidth: 1)
@@ -110,19 +112,20 @@ struct ReviewWindowView: View {
 
             HStack(spacing: 5) {
                 if let cal = meeting.calendarEvent?.calendarName {
+                    let isWork = cal == "OVOU"
                     Text(cal)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(cal == "OVOU" ? SedaTheme.indigo : SedaTheme.mint)
-                        .padding(.horizontal, 5.5)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(isWork ? SedaTheme.indigoText : SedaTheme.mintText)
+                        .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
-                        .background((cal == "OVOU" ? SedaTheme.indigo : SedaTheme.mint).opacity(0.14), in: Capsule())
+                        .background((isWork ? SedaTheme.indigo : SedaTheme.mint).opacity(0.24), in: Capsule())
                 }
                 Text(meeting.startedAt, format: .dateTime.month(.abbreviated).day())
                 Text("·")
                 Text("\(max(1, Int((meeting.durationSeconds / 60).rounded())))m")
             }
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
+            .font(.system(size: 11.5))
+            .foregroundStyle(SedaTheme.textSecondary)
             .lineLimit(1)
         }
         .padding(.horizontal, 10)
@@ -143,15 +146,15 @@ struct ReviewWindowView: View {
         switch meeting.status {
         case .needsReview:
             Text("\(meeting.unconfirmedSpeakerCount) guess")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(SedaTheme.amber)
-                .padding(.horizontal, 6)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(SedaTheme.amberText)
+                .padding(.horizontal, 6.5)
                 .padding(.vertical, 2)
-                .background(SedaTheme.amber.opacity(0.14), in: Capsule())
+                .background(SedaTheme.amber.opacity(0.22), in: Capsule())
         case .synced:
             Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 12))
-                .foregroundStyle(SedaTheme.mint)
+                .font(.system(size: 12.5))
+                .foregroundStyle(SedaTheme.mintText)
         case .failed:
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 12))
@@ -205,8 +208,8 @@ struct ReviewWindowView: View {
                             Text(cal)
                         }
                     }
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(SedaTheme.textSecondary)
                 }
 
                 Spacer()
@@ -217,6 +220,7 @@ struct ReviewWindowView: View {
                     } label: {
                         Label("Re-transcribe", systemImage: "arrow.clockwise")
                             .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(SedaTheme.textPrimary)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
                             .background(SedaTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -226,7 +230,7 @@ struct ReviewWindowView: View {
                             )
                     }
                     .buttonStyle(.plain)
-                    .opacity((meeting.audioPath == nil || appState.isDemoMode) ? 0.55 : 1)
+                    .opacity((meeting.audioPath == nil || appState.isDemoMode) ? 0.72 : 1)
                     .disabled(meeting.audioPath == nil || appState.isDemoMode)
 
                     Button {
@@ -240,7 +244,7 @@ struct ReviewWindowView: View {
                             .background(SedaTheme.indigo, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .opacity(meeting.markdownPath == nil ? 0.6 : 1)
+                    .opacity(meeting.markdownPath == nil ? 0.82 : 1)
                     .disabled(meeting.markdownPath == nil)
                 }
             }
@@ -268,33 +272,34 @@ struct ReviewWindowView: View {
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "sparkles")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(SedaTheme.indigo)
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(SedaTheme.indigoText)
                             Text("Summary")
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(SedaTheme.textPrimary)
                             Spacer()
                             Image(systemName: showSummary ? "chevron.up" : "chevron.down")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(.tertiary)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(SedaTheme.textSecondary)
                         }
                     }
                     .buttonStyle(.plain)
 
                     if showSummary {
                         Text(Self.attributedSummary(summary))
-                            .font(.system(size: 12.5))
+                            .font(.system(size: 13))
                             .lineSpacing(4)
-                            .foregroundStyle(.primary.opacity(0.86))
+                            .foregroundStyle(SedaTheme.textPrimary.opacity(0.92))
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 13)
                 .padding(.vertical, 10)
-                .background(SedaTheme.indigo.opacity(0.07), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .background(SedaTheme.indigo.opacity(0.14), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .strokeBorder(SedaTheme.indigo.opacity(0.22), lineWidth: 1)
+                        .strokeBorder(SedaTheme.indigoText.opacity(0.35), lineWidth: 1)
                 )
             }
 
@@ -320,9 +325,9 @@ struct ReviewWindowView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 7) {
                 Text("SPEAKERS")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 10.5, weight: .semibold))
                     .tracking(0.6)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(SedaTheme.textMuted)
                     .padding(.trailing, 2)
 
                 ForEach(meeting.speakerMappings) { mapping in
@@ -352,25 +357,25 @@ struct ReviewWindowView: View {
             HStack(spacing: 6) {
                 Circle()
                     .fill(color)
-                    .frame(width: 6, height: 6)
+                    .frame(width: 7, height: 7)
                 Text(label)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(isGuess ? SedaTheme.amber : .primary.opacity(0.9))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(isGuess ? SedaTheme.amberText : SedaTheme.textPrimary)
                 if isGuess {
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(SedaTheme.amber)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(SedaTheme.amberText)
                 }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
             .background(
-                isGuess ? SedaTheme.amber.opacity(0.12) : SedaTheme.surfaceElevated,
+                isGuess ? SedaTheme.amber.opacity(0.18) : SedaTheme.surfaceElevated,
                 in: Capsule()
             )
             .overlay(
                 Capsule().strokeBorder(
-                    isGuess ? SedaTheme.amber.opacity(0.75) : SedaTheme.hairline,
+                    isGuess ? SedaTheme.amberText.opacity(0.8) : SedaTheme.hairline,
                     style: StrokeStyle(lineWidth: 1, dash: isGuess ? [4, 2] : [])
                 )
             )

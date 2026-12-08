@@ -21,9 +21,9 @@ struct MenuBarPopoverView: View {
                 .frame(height: 1)
 
             Text("RECENT")
-                .font(.system(size: 10, weight: .semibold))
+                .font(.system(size: 10.5, weight: .semibold))
                 .tracking(0.6)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(SedaTheme.textMuted)
 
             if appState.meetings.isEmpty {
                 Text("No recordings yet.")
@@ -222,8 +222,8 @@ struct MenuBarPopoverView: View {
                     Text("\(meeting.speakerMappings.count) speakers")
                 }
             }
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
+            .font(.system(size: 11.5))
+            .foregroundStyle(SedaTheme.textSecondary)
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 7)
@@ -237,25 +237,25 @@ struct MenuBarPopoverView: View {
     private func statusTag(for meeting: MeetingRecord) -> some View {
         switch meeting.status {
         case .recording:
-            badge("REC", color: SedaTheme.pink)
+            badge("REC", color: SedaTheme.pinkText, fill: SedaTheme.pink)
         case .transcribing:
-            badge("Transcribing", color: SedaTheme.indigo)
+            badge("Transcribing", color: SedaTheme.indigoText, fill: SedaTheme.indigo)
         case .needsReview:
-            badge("\(meeting.unconfirmedSpeakerCount) guess", color: SedaTheme.amber)
+            badge("\(meeting.unconfirmedSpeakerCount) guess", color: SedaTheme.amberText, fill: SedaTheme.amber)
         case .synced:
-            badge("Synced", color: SedaTheme.mint)
+            badge("Synced", color: SedaTheme.mintText, fill: SedaTheme.mint)
         case .failed:
-            badge("Failed", color: .red)
+            badge("Failed", color: SedaTheme.pinkText, fill: .red)
         }
     }
 
-    private func badge(_ text: String, color: Color) -> some View {
+    private func badge(_ text: String, color: Color, fill: Color) -> some View {
         Text(text)
-            .font(.system(size: 10, weight: .semibold))
+            .font(.system(size: 10.5, weight: .semibold))
             .foregroundStyle(color)
-            .padding(.horizontal, 6.5)
+            .padding(.horizontal, 7)
             .padding(.vertical, 2)
-            .background(color.opacity(0.14), in: Capsule())
+            .background(fill.opacity(0.22), in: Capsule())
     }
 
     private func formatDuration(_ seconds: TimeInterval) -> String {

@@ -48,16 +48,16 @@ struct TranscriptView: View {
                 SpeakerAvatar(name: speakerName, color: accent, size: 20)
 
                 Text(needsConfirm ? "\(speakerName)?" : speakerName)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(needsConfirm ? SedaTheme.amber : .primary)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(needsConfirm ? SedaTheme.amberText : SedaTheme.textPrimary)
 
                 if needsConfirm {
                     Text("Unconfirmed")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(SedaTheme.amber)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(SedaTheme.amber.opacity(0.14), in: Capsule())
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(SedaTheme.amberText)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(SedaTheme.amber.opacity(0.22), in: Capsule())
                 }
 
                 Spacer()
@@ -66,19 +66,19 @@ struct TranscriptView: View {
                     onSeek(utterance.startTime)
                 } label: {
                     Text(formatTimestamp(utterance.startTime))
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.tertiary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.white.opacity(0.04), in: Capsule())
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(SedaTheme.textSecondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(Color.white.opacity(0.08), in: Capsule())
                 }
                 .buttonStyle(.plain)
             }
 
             Text(utterance.text)
-                .font(.system(size: 14, weight: .regular))
+                .font(.system(size: 14.5, weight: .regular))
                 .lineSpacing(5)
-                .foregroundStyle(.primary.opacity(0.92))
+                .foregroundStyle(SedaTheme.textPrimary)
                 .textSelection(.enabled)
                 .multilineTextAlignment(isRTL ? .trailing : .leading)
                 .environment(\.layoutDirection, isRTL ? .rightToLeft : .leftToRight)
@@ -86,15 +86,15 @@ struct TranscriptView: View {
                 .padding(.leading, isRTL ? 8 : 28)
                 .padding(.trailing, isRTL ? 4 : 8)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 13)
+        .padding(.vertical, 11)
         .background(
-            needsConfirm ? SedaTheme.amber.opacity(0.05) : Color.white.opacity(0.025),
+            needsConfirm ? SedaTheme.amber.opacity(0.08) : Color.white.opacity(0.045),
             in: RoundedRectangle(cornerRadius: 11, style: .continuous)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(needsConfirm ? SedaTheme.amber.opacity(0.25) : Color.white.opacity(0.05), lineWidth: 1)
+                .strokeBorder(needsConfirm ? SedaTheme.amberText.opacity(0.45) : SedaTheme.hairline, lineWidth: 1)
         )
     }
 
