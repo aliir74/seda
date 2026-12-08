@@ -1,0 +1,97 @@
+@preconcurrency import AVFoundation
+import Foundation
+import Testing
+@testable import SedaCore
+
+@Suite("DualChannelWriter stereo AAC encoding")
+struct DualChannelWriterTests {
+    @Test("Writes valid stereo .m4a with isolated 440Hz Left and 880Hz Right channels")
+    func writesIsolatedStereoM4A() async throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let outURL = tmpDir.appendingPathComponent("stereo-test.m4a")
+
+        let writer = try DualChannelWriter(outputURL: outURL)
+        let sampleRate = DualChannelWriter.sampleRate
+        let totalFrames = Int(sampleRate * 1.0) // 1 second
+        let chunk = 2048
+
+        for offset in stride(from: 0, to: totalFrames, by: chunk) {
+            let count = min(chunk, totalFrames - offset)
+            var left = [Float](repeating: 0, count: count)
+            var right = [Float](repeating: 0, count: count)
+            for i in 0..<count {
+                let t = Double(offset + i) / sampleRate
+                left[i] = Float(sin(2.0 * .pi * 440.0 * t) * 0.4)
+                right[i] = Float(sin(2.0 * .pi * 880.0 * t) * 0.4)
+            }
+            writer.appendLeft(left)
+            writer.appendRight(right)
+        }
+
+        let finishedURL = try await writer.finish()
+        #expect(FileManager.default.fileExists(atPath: finishedURL.path))
+
+        // Decode with AVAssetReader and verify 2 channels + frequency separation (zero-crossing rate)
+        let asset = AVURLAsset(url: finishedURL)
+        let duration = try await asset.load(.duration).seconds
+        #expect(duration >= 0.95 && duration <= 1.15) // accounts for AAC priming padding
+
+        let tracks = try await asset.loadTracks(withMediaType: .audio)
+        let track = try #require(tracks.first)
+
+        let reader = try AVAssetReader(asset: asset)
+        let outputSettings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsNonInterleaved: false,
+            AVNumberOfChannelsKey: 2,
+            AVSampleRateKey: sampleRate
+        ]
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: outputSettings)
+        reader.add(output)
+        #expect(reader.startReading())
+
+        var decodedLeft: [Float] = []
+        var decodedRight: [Float] = []
+        while let sb = output.copyNextSampleBuffer() {
+            guard let block = CMSampleBufferGetDataBuffer(sb) else { continue }
+            var length = 0
+            var dataPtr: UnsafeMutablePointer<Int8>?
+            guard CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &length, dataPointerOut: &dataPtr) == kCMBlockBufferNoErr,
+                  let dataPtr else { continue }
+            let floatCount = length / MemoryLayout<Float>.size
+            let floats = dataPtr.withMemoryRebound(to: Float.self, capacity: floatCount) {
+                Array(UnsafeBufferPointer(start: $0, count: floatCount))
+            }
+            for i in stride(from: 0, to: floats.count - 1, by: 2) {
+                decodedLeft.append(floats[i])
+                decodedRight.append(floats[i + 1])
+            }
+        }
+
+        // Trim priming/trailing padding (use middle 0.5s) and verify zero-crossing frequency ratio (~2x)
+        let startIdx = min(decodedLeft.count / 4, decodedLeft.count)
+        let endIdx = min(startIdx + Int(sampleRate * 0.5), decodedLeft.count)
+        let lSlice = Array(decodedLeft[startIdx..<endIdx])
+        let rSlice = Array(decodedRight[startIdx..<endIdx])
+
+        let lFreq = estimateFrequencyHz(samples: lSlice, sampleRate: sampleRate)
+        let rFreq = estimateFrequencyHz(samples: rSlice, sampleRate: sampleRate)
+        #expect(abs(lFreq - 440.0) < 25.0)
+        #expect(abs(rFreq - 880.0) < 35.0)
+    }
+
+    private func estimateFrequencyHz(samples: [Float], sampleRate: Double) -> Double {
+        guard samples.count > 2 else { return 0 }
+        var crossings = 0
+        for i in 1..<samples.count {
+            if (samples[i - 1] <= 0 && samples[i] > 0) || (samples[i - 1] >= 0 && samples[i] < 0) {
+                crossings += 1
+            }
+        }
+        let duration = Double(samples.count) / sampleRate
+        return (Double(crossings) / 2.0) / duration
+    }
+}
