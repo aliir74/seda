@@ -22,23 +22,60 @@ struct ReviewWindowView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
-            List(filteredMeetings, selection: $appState.selectedMeetingId) { meeting in
-                sidebarRow(meeting)
-                    .tag(meeting.id)
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                    TextField("Search meetings or speakers", text: $searchText)
+                        .textFieldStyle(.plain)
+                }
+                .padding(8)
+                .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 7))
+                .padding(10)
+
+                Divider()
+
+                ScrollView {
+                    LazyVStack(spacing: 4) {
+                        ForEach(filteredMeetings) { meeting in
+                            Button {
+                                appState.selectedMeetingId = meeting.id
+                            } label: {
+                                sidebarRow(meeting)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 6)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(
+                                        appState.selectedMeetingId == meeting.id
+                                            ? Color.accentColor.opacity(0.22)
+                                            : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 7)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(8)
+                }
             }
-            .searchable(text: $searchText, prompt: "Search meetings or speakers")
-            .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 280)
-        } detail: {
-            if let meeting = appState.selectedMeeting {
-                detailPane(meeting)
-            } else {
-                ContentUnavailableView(
-                    "No Meeting Selected",
-                    systemImage: "waveform",
-                    description: Text("Record a meeting from the menu bar or connect Google Calendar in Settings.")
-                )
+            .frame(width: 235)
+            .background(Color.secondary.opacity(0.06))
+
+            Divider()
+
+            Group {
+                if let meeting = appState.selectedMeeting {
+                    detailPane(meeting)
+                } else {
+                    ContentUnavailableView(
+                        "No Meeting Selected",
+                        systemImage: "waveform",
+                        description: Text("Record a meeting from the menu bar or connect Google Calendar in Settings.")
+                    )
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minWidth: 780, minHeight: 520)
         .onDisappear {
@@ -145,7 +182,7 @@ struct ReviewWindowView: View {
             // Optional collapsible AI Summary
             if let summary = meeting.summaryMarkdown, !summary.isEmpty {
                 DisclosureGroup("AI Summary", isExpanded: $showSummary) {
-                    Text(summary)
+                    Text(Self.attributedSummary(summary))
                         .font(.callout)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -281,5 +318,10 @@ struct ReviewWindowView: View {
         }
         .padding(12)
         .frame(width: 240)
+    }
+
+    private static func attributedSummary(_ markdown: String) -> AttributedString {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        return (try? AttributedString(markdown: markdown, options: options)) ?? AttributedString(markdown)
     }
 }
