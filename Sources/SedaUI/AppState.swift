@@ -6,56 +6,89 @@ import UserNotifications
 
 @MainActor
 @Observable
-final class AppState {
-    var config: SedaConfig = SedaConfig()
-    var meetings: [MeetingRecord] = []
-    var selectedMeetingId: UUID?
-    var upcomingEvents: [CalendarEventContext] = []
+public final class AppState {
+    public var config: SedaConfig = SedaConfig()
+    public var meetings: [MeetingRecord] = []
+    public var selectedMeetingId: UUID?
+    public var upcomingEvents: [CalendarEventContext] = []
 
-    var isRecording: Bool = false
-    var activeMeetingTitle: String?
-    var activeMeetingRecord: MeetingRecord?
-    var levelSnapshot: AudioLevelSnapshot = AudioLevelSnapshot()
-    var adHocPromptBundleId: String?
-    var statusBannerMessage: String?
+    public var isRecording: Bool = false
+    public var activeMeetingTitle: String?
+    public var activeMeetingRecord: MeetingRecord?
+    public var levelSnapshot: AudioLevelSnapshot = AudioLevelSnapshot()
+    public var adHocPromptBundleId: String?
+    public var statusBannerMessage: String?
 
-    let isDemoMode: Bool
+    public let isDemoMode: Bool
 
     private let configManager: ConfigManager
     private let secrets: SecretStore
     private let store: MeetingStore
-    private let audioEngine: AudioCaptureEngine
+    private let audioEngine: any AudioCapturing
     private let oauthClient: GoogleOAuthClient
     private let calendarService: GoogleCalendarService
     private let callMonitor: CallAudioMonitor
     private let detector: MeetingDetector
     private let pipeline: MeetingPipeline
 
+    private let stagingDirURL: URL
     private var monitorTask: Task<Void, Never>?
     private var calendarTask: Task<Void, Never>?
 
-    init(isDemoMode: Bool = false) {
-        self.isDemoMode = isDemoMode
-        self.configManager = ConfigManager()
+    public convenience init(isDemoMode: Bool = false) {
         let secrets = KeychainStore()
-        self.secrets = secrets
         let store = MeetingStore()
-        self.store = store
-        self.audioEngine = AudioCaptureEngine()
         let oauth = GoogleOAuthClient(secrets: secrets)
-        self.oauthClient = oauth
-        self.calendarService = GoogleCalendarService(oauth: oauth, secrets: secrets)
-        self.callMonitor = CallAudioMonitor()
-        self.detector = MeetingDetector()
-
+        let calendar = GoogleCalendarService(oauth: oauth, secrets: secrets)
         let stt = ElevenLabsScribeClient(secrets: secrets)
-        self.pipeline = MeetingPipeline(
+        let pipeline = MeetingPipeline(
             store: store,
             sttProvider: stt,
             llmProviderFactory: { cfg in
                 try LLMProviderFactory.make(settings: cfg.llm, secrets: secrets)
             }
         )
+        self.init(
+            isDemoMode: isDemoMode,
+            configManager: ConfigManager(),
+            secrets: secrets,
+            store: store,
+            audioEngine: AudioCaptureEngine(),
+            oauthClient: oauth,
+            calendarService: calendar,
+            callMonitor: CallAudioMonitor(),
+            detector: MeetingDetector(),
+            pipeline: pipeline,
+            stagingDirectory: Self.defaultStagingDirectory,
+            autoBootstrap: !isDemoMode
+        )
+    }
+
+    init(
+        isDemoMode: Bool,
+        configManager: ConfigManager,
+        secrets: SecretStore,
+        store: MeetingStore,
+        audioEngine: any AudioCapturing,
+        oauthClient: GoogleOAuthClient,
+        calendarService: GoogleCalendarService,
+        callMonitor: CallAudioMonitor,
+        detector: MeetingDetector,
+        pipeline: MeetingPipeline,
+        stagingDirectory: URL,
+        autoBootstrap: Bool
+    ) {
+        self.isDemoMode = isDemoMode
+        self.configManager = configManager
+        self.secrets = secrets
+        self.store = store
+        self.audioEngine = audioEngine
+        self.oauthClient = oauthClient
+        self.calendarService = calendarService
+        self.callMonitor = callMonitor
+        self.detector = detector
+        self.pipeline = pipeline
+        self.stagingDirURL = stagingDirectory
 
         if isDemoMode {
             let demo = DemoFixtures.makeSampleMeetings()
@@ -78,7 +111,7 @@ final class AppState {
                     GoogleAccountConfig(email: "aliirani74@gmail.com", displayName: "Personal")
                 ]
             )
-        } else {
+        } else if autoBootstrap {
             Task { await bootstrap() }
         }
     }
@@ -98,9 +131,8 @@ final class AppState {
             config = try await configManager.load()
 
             // Recover any interrupted recordings from crash-safe .seda-pcm journals
-            let stagingDir = Self.stagingDirectory
             let recovered = await RecordingRecovery.recoverInterruptedRecordings(
-                stagingDirectory: stagingDir,
+                stagingDirectory: stagingDirURL,
                 store: store
             )
             if !recovered.isEmpty {
@@ -207,7 +239,7 @@ final class AppState {
         }
     }
 
-    func renameSpeaker(meetingId: UUID, speakerId: String, newName: String) {
+    public func renameSpeaker(meetingId: UUID, speakerId: String, newName: String) {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
@@ -268,7 +300,7 @@ final class AppState {
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: mdPath)])
     }
 
-    func activateAppForWindow() {
+    public func activateAppForWindow() {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -280,13 +312,22 @@ final class AppState {
         }
     }
 
-    private static var stagingDirectory: URL {
+    private static var defaultStagingDirectory: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         return appSupport.appendingPathComponent("Seda/staging", isDirectory: true)
     }
 
-    private func beginCapture(title: String, event: CalendarEventContext?) async {
-        let stagingDir = Self.stagingDirectory
+    static func obsidianOpenURL(for markdownPath: String) -> URL? {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        guard let encoded = markdownPath.addingPercentEncoding(withAllowedCharacters: allowed) else {
+            return nil
+        }
+        return URL(string: "obsidian://open?path=\(encoded)")
+    }
+
+    func beginCapture(title: String, event: CalendarEventContext?) async {
+        let stagingDir = stagingDirURL
         var record = MeetingRecord(title: title, startedAt: Date(), status: .recording, calendarEvent: event)
         let tempAudioURL = stagingDir.appendingPathComponent("\(record.id.uuidString).m4a")
         record.audioPath = tempAudioURL.path
@@ -306,7 +347,7 @@ final class AppState {
         }
     }
 
-    private func endCaptureAndProcess() async {
+    func endCaptureAndProcess() async {
         guard var record = activeMeetingRecord else { return }
         isRecording = false
         activeMeetingTitle = nil
@@ -371,7 +412,7 @@ final class AppState {
         }
     }
 
-    private func refreshCalendarEvents() async {
+    func refreshCalendarEvents() async {
         guard !config.googleAccounts.isEmpty else { return }
         let now = Date()
         do {

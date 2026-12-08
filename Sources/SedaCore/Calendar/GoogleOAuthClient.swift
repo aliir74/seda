@@ -70,11 +70,21 @@ public actor GoogleOAuthClient {
 
     private let http: HTTPClient
     private let secrets: SecretStore
+    private let openBrowser: @Sendable (URL) async -> Void
     private var accessTokenCache: [String: (token: String, expiresAt: Date)] = [:]
 
-    public init(http: HTTPClient = URLSessionHTTPClient(), secrets: SecretStore) {
+    public init(
+        http: HTTPClient = URLSessionHTTPClient(),
+        secrets: SecretStore,
+        openBrowser: @escaping @Sendable (URL) async -> Void = { url in
+            await MainActor.run {
+                _ = NSWorkspace.shared.open(url)
+            }
+        }
+    ) {
         self.http = http
         self.secrets = secrets
+        self.openBrowser = openBrowser
     }
 
     public func buildAuthorizationURL(
@@ -113,9 +123,7 @@ public actor GoogleOAuthClient {
         let redirectURI = "http://127.0.0.1:\(port)/oauth2callback"
         let authURL = buildAuthorizationURL(clientId: clientId, redirectURI: redirectURI, state: state, pkce: pkce)
 
-        await MainActor.run {
-            _ = NSWorkspace.shared.open(authURL)
-        }
+        await openBrowser(authURL)
 
         let callbackQuery = try await server.waitForCallback(timeoutSeconds: 180)
         guard callbackQuery["state"] == state else {
@@ -256,6 +264,7 @@ private final class LoopbackOAuthServer: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "com.aliirani.seda.oauth-loopback")
     private var continuation: CheckedContinuation<[String: String], Error>?
+    private var bufferedQuery: [String: String]?
 
     init() throws {
         let params = NWParameters.tcp
@@ -291,11 +300,19 @@ private final class LoopbackOAuthServer: @unchecked Sendable {
 
     func waitForCallback(timeoutSeconds: TimeInterval) async throws -> [String: String] {
         try await withCheckedThrowingContinuation { cont in
-            self.continuation = cont
-            queue.asyncAfter(deadline: .now() + timeoutSeconds) { [weak self] in
-                if let pending = self?.continuation {
-                    self?.continuation = nil
-                    pending.resume(throwing: GoogleOAuthError.cancelledOrTimedOut)
+            queue.async { [weak self] in
+                guard let self else { return }
+                if let buffered = self.bufferedQuery {
+                    self.bufferedQuery = nil
+                    cont.resume(returning: buffered)
+                    return
+                }
+                self.continuation = cont
+                self.queue.asyncAfter(deadline: .now() + timeoutSeconds) { [weak self] in
+                    if let pending = self?.continuation {
+                        self?.continuation = nil
+                        pending.resume(throwing: GoogleOAuthError.cancelledOrTimedOut)
+                    }
                 }
             }
         }
@@ -327,6 +344,8 @@ private final class LoopbackOAuthServer: @unchecked Sendable {
             if let pending = self.continuation {
                 self.continuation = nil
                 pending.resume(returning: queryMap)
+            } else {
+                self.bufferedQuery = queryMap
             }
         }
     }

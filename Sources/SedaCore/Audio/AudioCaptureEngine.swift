@@ -136,8 +136,15 @@ private final class AudioCaptureCoordinator: @unchecked Sendable {
     }
 }
 
+public protocol AudioCapturing: Sendable {
+    var isRecording: Bool { get async }
+    func startRecording(to outputURL: URL, voiceProcessingEnabled: Bool) async throws
+    func currentLevels() async -> AudioLevelSnapshot
+    func stopRecording() async throws -> URL
+}
+
 /// Thin actor control/telemetry facade over the real-time `AudioCaptureCoordinator`.
-public actor AudioCaptureEngine {
+public actor AudioCaptureEngine: AudioCapturing {
     private var coordinator: AudioCaptureCoordinator?
     public private(set) var isRecording: Bool = false
 

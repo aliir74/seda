@@ -1,0 +1,28 @@
+name: Seda CI — Tests, Coverage & Strict Types
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  type-coverage:
+    name: Type Coverage (>= 99%)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Swift 6 strict type coverage (>= 99%)
+        run: python3 scripts/check-type-coverage.py
+      - name: Strict Swift 6 build (warnings as errors)
+        run: swift build -Xswiftc -warnings-as-errors
+
+  test-and-coverage:
+    name: Unit + UI Test Coverage
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Swift Testing suite with coverage and enforce thresholds
+        run: ./scripts/check-coverage.sh
+      - name: Verify Seda.app bundle builds cleanly
+        run: ./scripts/build-app.sh

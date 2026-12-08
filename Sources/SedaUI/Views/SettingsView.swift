@@ -3,9 +3,10 @@ import SedaCore
 import ServiceManagement
 import SwiftUI
 
-struct SettingsView: View {
+public struct SettingsView: View {
     @Bindable var appState: AppState
 
+    @State private var selectedTab: Int
     @State private var elevenLabsKey: String = ""
     @State private var llmKey: String = ""
     @State private var googleClientSecret: String = ""
@@ -16,16 +17,25 @@ struct SettingsView: View {
     @State private var newRuleRegex: String = ""
     @State private var newRuleFolder: String = ""
 
-    var body: some View {
-        TabView {
+    public init(appState: AppState, initialTab: Int = 0) {
+        self.appState = appState
+        _selectedTab = State(initialValue: initialTab)
+    }
+
+    public var body: some View {
+        TabView(selection: $selectedTab) {
             generalTab
                 .tabItem { Label("General", systemImage: "gearshape") }
+                .tag(0)
             calendarsTab
                 .tabItem { Label("Calendars", systemImage: "calendar") }
+                .tag(1)
             vaultRoutingTab
                 .tabItem { Label("Vault & Routing", systemImage: "folder") }
+                .tag(2)
             transcriptionTab
                 .tabItem { Label("Transcription & AI", systemImage: "waveform.and.magnifyingglass") }
+                .tag(3)
         }
         .frame(width: 560, height: 420)
         .onAppear {

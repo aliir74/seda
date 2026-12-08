@@ -8,6 +8,7 @@ let package = Package(
     ],
     products: [
         .library(name: "SedaCore", targets: ["SedaCore"]),
+        .library(name: "SedaUI", targets: ["SedaUI"]),
         .executable(name: "SedaApp", targets: ["SedaApp"])
     ],
     targets: [
@@ -15,15 +16,25 @@ let package = Package(
             name: "SedaCore",
             path: "Sources/SedaCore"
         ),
+        .target(
+            name: "SedaUI",
+            dependencies: ["SedaCore"],
+            path: "Sources/SedaUI"
+        ),
         .executableTarget(
             name: "SedaApp",
-            dependencies: ["SedaCore"],
+            dependencies: ["SedaCore", "SedaUI"],
             path: "Sources/SedaApp"
         ),
         .testTarget(
             name: "SedaCoreTests",
             dependencies: ["SedaCore"],
             path: "Tests/SedaCoreTests"
+        ),
+        .testTarget(
+            name: "SedaUITests",
+            dependencies: ["SedaCore", "SedaUI"],
+            path: "Tests/SedaUITests"
         )
     ]
 )

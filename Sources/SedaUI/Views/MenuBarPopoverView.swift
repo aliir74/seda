@@ -1,12 +1,16 @@
 import SedaCore
 import SwiftUI
 
-struct MenuBarPopoverView: View {
+public struct MenuBarPopoverView: View {
     @Bindable var appState: AppState
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
 
-    var body: some View {
+    public init(appState: AppState) {
+        self.appState = appState
+    }
+
+    public var body: some View {
         VStack(alignment: .leading, spacing: 11) {
             if appState.isRecording {
                 recordingBanner

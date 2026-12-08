@@ -10,17 +10,30 @@ Native macOS (14.2+) menu bar meeting recorder and transcription app built in Sw
 - **Speaker attribution:** Deterministic naming for you (`Ch0`) and 1-1 calls, LLM attendee inference for 3+ speaker calls, and 1-click inline renaming in the Split-Pane Native Inspector.
 - **Surgical Obsidian export:** Routes transcripts by calendar/title rules, co-locates `.m4a` beside the markdown file by default (configurable), and updates frontmatter + fenced transcript blocks in place without touching your manual notes.
 
-## Build & Test
+## Build, Test & Quality Gates
 
 ```bash
-# Run unit tests (works with CommandLineTools, no full Xcode needed)
+# Run unit + UI tests (works with CommandLineTools, no full Xcode needed)
 swift test --disable-xctest --enable-swift-testing
+
+# Run full CI gates locally (type coverage >= 99%, Swift 6 warnings-as-errors, llvm-cov coverage gate)
+python3 scripts/check-type-coverage.py
+swift build -Xswiftc -warnings-as-errors
+./scripts/check-coverage.sh
 
 # Build Seda.app bundle
 ./scripts/build-app.sh
 
 # Launch with sample bilingual fixtures (never touches your vault)
-.build/Seda.app/Contents/MacOS/SedaApp --demo
+open -n .build/Seda.app --args --demo
+```
+
+## GitHub Branch Protection Ruleset
+
+[ci.yml](.github/workflows/ci.yml) enforces both `Type Coverage (>= 99%)` and `Unit + UI Test Coverage` on every PR and push to `main`. Once pushed to GitHub, apply the matching branch ruleset on `main`:
+
+```bash
+./scripts/setup-github-rules.sh <owner/repo>
 ```
 
 ## Google Calendar OAuth Setup

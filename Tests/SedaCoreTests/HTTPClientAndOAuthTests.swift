@@ -1,0 +1,188 @@
+import Foundation
+import Network
+import Testing
+@testable import SedaCore
+
+private final class OAuthMockHTTP: HTTPClient, @unchecked Sendable {
+    let handler: @Sendable (URLRequest) throws -> (Data, Int)
+    init(handler: @escaping @Sendable (URLRequest) throws -> (Data, Int)) { self.handler = handler }
+    func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let (d, c) = try handler(request)
+        return (d, HTTPURLResponse(url: request.url!, statusCode: c, httpVersion: nil, headerFields: nil)!)
+    }
+    func upload(for request: URLRequest, fromFile fileURL: URL) async throws -> (Data, HTTPURLResponse) {
+        try await data(for: request)
+    }
+}
+
+@Suite("URLSessionHTTPClient and GoogleOAuthClient edge cases")
+struct HTTPClientAndOAuthTests {
+    @Test("URLSessionHTTPClient performs real loopback GET and file upload")
+    func realLoopbackHTTP() async throws {
+        let params = NWParameters.tcp
+        if let ip = params.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options { ip.version = .v4 }
+        params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: .any)
+        let listener = try NWListener(using: params)
+        let queue = DispatchQueue(label: "test.http.loopback")
+
+        let port: UInt16 = try await withCheckedThrowingContinuation { cont in
+            listener.stateUpdateHandler = { state in
+                if case .ready = state, let p = listener.port?.rawValue {
+                    listener.stateUpdateHandler = nil
+                    cont.resume(returning: p)
+                }
+            }
+            listener.newConnectionHandler = { conn in
+                conn.start(queue: queue)
+                conn.receive(minimumIncompleteLength: 1, maximumLength: 4096) { _, _, _, _ in
+                    let body = #"{"ok":true}"#
+                    let resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+                    conn.send(content: Data(resp.utf8), completion: .contentProcessed { _ in conn.cancel() })
+                }
+            }
+            listener.start(queue: queue)
+        }
+        defer { listener.cancel() }
+
+        let client = URLSessionHTTPClient(timeoutIntervalForResource: 15)
+        let url = URL(string: "http://127.0.0.1:\(port)/ping")!
+        let (data, resp) = try await client.data(for: URLRequest(url: url))
+        #expect(resp.statusCode == 200)
+        #expect(String(data: data, encoding: .utf8) == #"{"ok":true}"#)
+
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("upload-\(UUID().uuidString).txt")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try Data("hello".utf8).write(to: tmp)
+        var uploadReq = URLRequest(url: url)
+        uploadReq.httpMethod = "POST"
+        let (uData, uResp) = try await client.upload(for: uploadReq, fromFile: tmp)
+        #expect(uResp.statusCode == 200)
+        #expect(String(data: uData, encoding: .utf8) == #"{"ok":true}"#)
+
+        #expect(HTTPClientError.nonHTTPResponse.errorDescription?.isEmpty == false)
+        #expect(HTTPClientError.statusCode(502, "bad gateway").errorDescription?.contains("502") == true)
+    }
+
+    @Test("GoogleOAuthClient builds auth URL, exchanges code, caches tokens, and lists calendars")
+    func oauthFlowsAndCalendarList() async throws {
+        let secrets = InMemorySecretStore(initial: [
+            .googleClientSecret: "sec",
+            .googleRefreshToken(accountEmail: "ali@ovou.com"): "ref_tok"
+        ])
+        let mock = OAuthMockHTTP { req in
+            let url = req.url!.absoluteString
+            if url.contains("oauth2.googleapis.com/token") {
+                let body = String(data: req.httpBody ?? Data(), encoding: .utf8) ?? ""
+                if body.contains("bad_code") { return (Data("bad".utf8), 400) }
+                if body.contains("server_err") { return (Data("err".utf8), 500) }
+                return (Data(#"{"access_token":"at_1","expires_in":3600,"refresh_token":"rt_1"}"#.utf8), 200)
+            }
+            if url.contains("calendarList") {
+                return (Data(#"{"items":[{"id":"primary","summary":"OVOU","primary":true}]}"#.utf8), 200)
+            }
+            if url.contains("/events") {
+                return (Data("unauthorized".utf8), 401)
+            }
+            return (Data(), 404)
+        }
+
+        let oauth = GoogleOAuthClient(http: mock, secrets: secrets)
+        let pkce = PKCEPair.generate()
+        let authURL = await oauth.buildAuthorizationURL(clientId: "cid", redirectURI: "http://127.0.0.1:9999/cb", state: "st", pkce: pkce)
+        #expect(authURL.absoluteString.contains("code_challenge_method=S256"))
+        #expect(authURL.absoluteString.contains("openid"))
+
+        let exchanged = try await oauth.exchangeAuthorizationCode(
+            code: "good_code", clientId: "cid", clientSecret: "sec", redirectURI: "http://127.0.0.1:9999/cb", codeVerifier: pkce.verifier
+        )
+        #expect(exchanged.accessToken == "at_1")
+
+        await #expect(throws: GoogleOAuthError.tokenExchangeFailed("HTTP 400: bad")) {
+            _ = try await oauth.exchangeAuthorizationCode(
+                code: "bad_code", clientId: "cid", clientSecret: "sec", redirectURI: "http://127.0.0.1:9999/cb", codeVerifier: pkce.verifier
+            )
+        }
+
+        // Token caching + invalidation
+        let t1 = try await oauth.validAccessToken(for: "ali@ovou.com", clientId: "cid", clientSecret: "sec")
+        let t2 = try await oauth.validAccessToken(for: "ali@ovou.com", clientId: "cid", clientSecret: "sec")
+        #expect(t1 == "at_1" && t2 == "at_1")
+        await oauth.invalidateCachedToken(for: "ali@ovou.com")
+
+        await #expect(throws: GoogleOAuthError.missingClientCredentials) {
+            _ = try await oauth.validAccessToken(for: "ali@ovou.com", clientId: "", clientSecret: "")
+        }
+
+        await #expect(throws: GoogleOAuthError.invalidGrant(accountEmail: "unknown@ovou.com")) {
+            _ = try await oauth.validAccessToken(for: "unknown@ovou.com", clientId: "cid", clientSecret: "sec")
+        }
+
+        let service = GoogleCalendarService(http: mock, oauth: oauth, secrets: secrets)
+        let cals = try await service.listCalendars(for: "ali@ovou.com", clientId: "cid")
+        #expect(cals.count == 1 && cals[0].summary == "OVOU")
+
+        let cfg = SedaConfig(googleClientId: "cid", googleAccounts: [GoogleAccountConfig(email: "ali@ovou.com")])
+        await #expect(throws: Error.self) {
+            _ = try await service.fetchEvents(from: Date(), to: Date().addingTimeInterval(3600), config: cfg)
+        }
+
+        // Verify all GoogleOAuthError descriptions
+        let errors: [GoogleOAuthError] = [
+            .missingClientCredentials, .invalidState, .missingAuthorizationCode,
+            .cancelledOrTimedOut, .invalidGrant(accountEmail: "a@b.com"),
+            .tokenExchangeFailed("x"), .listenerFailed("y")
+        ]
+        for err in errors {
+            #expect(err.errorDescription?.isEmpty == false)
+        }
+    }
+
+    @Test("Full interactive loopback OAuth signInInteractively exchanges code and stores refresh token")
+    func interactiveLoopbackSignIn() async throws {
+        let secrets = InMemorySecretStore()
+        let mock = OAuthMockHTTP { req in
+            let url = req.url!.absoluteString
+            if url.contains("oauth2.googleapis.com/token") {
+                return (Data(#"{"access_token":"at_live","expires_in":3600,"refresh_token":"rt_live"}"#.utf8), 200)
+            }
+            if url.contains("userinfo") {
+                return (Data(#"{"email":"ali@ovou.com"}"#.utf8), 200)
+            }
+            return (Data(), 404)
+        }
+
+        let oauth = GoogleOAuthClient(http: mock, secrets: secrets) { authURL in
+            guard let comps = URLComponents(url: authURL, resolvingAgainstBaseURL: false),
+                  let redirectURI = comps.queryItems?.first(where: { $0.name == "redirect_uri" })?.value,
+                  let state = comps.queryItems?.first(where: { $0.name == "state" })?.value,
+                  let cbURL = URL(string: "\(redirectURI)?code=auth_code_123&state=\(state)") else {
+                return
+            }
+            _ = try? await URLSession.shared.data(from: cbURL)
+        }
+
+        let account = try await oauth.signInInteractively(clientId: "cid", clientSecret: "csec")
+        #expect(account.email == "ali@ovou.com")
+        #expect(try secrets.get(.googleRefreshToken(accountEmail: "ali@ovou.com")) == "rt_live")
+
+        // Missing credentials throws immediately
+        await #expect(throws: GoogleOAuthError.missingClientCredentials) {
+            _ = try await oauth.signInInteractively(clientId: "", clientSecret: "")
+        }
+    }
+
+    @Test("KeychainStore persists, updates, reads, and deletes isolated test secrets")
+    func keychainStoreLifecycle() throws {
+        let store = KeychainStore(service: "com.aliirani.seda.unit-test.\(UUID().uuidString)")
+        defer { try? store.delete(.elevenLabsAPIKey) }
+
+        #expect(try store.get(.elevenLabsAPIKey) == nil)
+        try store.set("secret_v1", for: .elevenLabsAPIKey)
+        #expect(try store.get(.elevenLabsAPIKey) == "secret_v1")
+        try store.set("secret_v2", for: .elevenLabsAPIKey)
+        #expect(try store.get(.elevenLabsAPIKey) == "secret_v2")
+        try store.delete(.elevenLabsAPIKey)
+        #expect(try store.get(.elevenLabsAPIKey) == nil)
+        try store.delete(.elevenLabsAPIKey) // idempotent delete
+    }
+}

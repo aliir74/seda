@@ -1,0 +1,233 @@
+import Foundation
+import SedaCore
+@testable import SedaUI
+import Testing
+
+private struct StubSTT: STTProvider {
+    let engineName = "stub-scribe"
+    func transcribe(audioURL: URL, hints: TranscriptionHints) async throws -> TranscriptResult {
+        TranscriptResult(
+            engineName: engineName,
+            utterances: [Utterance(speakerId: "ch0_local", startTime: 1, endTime: 4, text: "Test utterance", channel: 0)],
+            durationSeconds: 10
+        )
+    }
+}
+
+private actor MockAudioCapture: AudioCapturing {
+    var isRecording: Bool = false
+    var lastOutputURL: URL?
+    var shouldFailStart: Bool = false
+
+    func startRecording(to outputURL: URL, voiceProcessingEnabled: Bool) async throws {
+        if shouldFailStart { throw AudioCaptureError.engineAlreadyRunning }
+        try FileManager.default.createDirectory(at: outputURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("mock-m4a".utf8).write(to: outputURL)
+        lastOutputURL = outputURL
+        isRecording = true
+    }
+
+    func currentLevels() async -> AudioLevelSnapshot {
+        AudioLevelSnapshot(micRMS: 0.1, systemRMS: 0.1, durationSeconds: 12)
+    }
+
+    func stopRecording() async throws -> URL {
+        isRecording = false
+        guard let lastOutputURL else { throw AudioCaptureError.notRecording }
+        return lastOutputURL
+    }
+}
+
+private final class StubCalHTTP: HTTPClient, @unchecked Sendable {
+    let invalidGrant: Bool
+    init(invalidGrant: Bool) { self.invalidGrant = invalidGrant }
+    func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let url = request.url!.absoluteString
+        if url.contains("oauth2.googleapis.com/token") {
+            if invalidGrant {
+                return (Data(#"{"error":"invalid_grant"}"#.utf8), HTTPURLResponse(url: request.url!, statusCode: 400, httpVersion: nil, headerFields: nil)!)
+            }
+            return (Data(#"{"access_token":"tok","expires_in":3600}"#.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        let body = """
+        {"summary":"OVOU","items":[{"id":"e1","summary":"Live Sync","start":{"dateTime":"2026-12-08T18:00:00Z"},"end":{"dateTime":"2026-12-08T18:30:00Z"}}]}
+        """
+        return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+    }
+    func upload(for request: URLRequest, fromFile fileURL: URL) async throws -> (Data, HTTPURLResponse) {
+        try await data(for: request)
+    }
+}
+
+@Suite("AppState unit and interaction tests")
+struct SedaUIAppStateTests {
+    @MainActor
+    @Test("AppState full recording start/stop -> pipeline -> vault export and calendar refresh / invalidGrant")
+    func appStateRecordingAndCalendar() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let secrets = InMemorySecretStore(initial: [
+            .googleClientSecret: "sec",
+            .googleRefreshToken(accountEmail: "ali@ovou.com"): "ref"
+        ])
+        let store = MeetingStore(baseDirectory: tmp.appendingPathComponent("store"))
+        let cfgMgr = ConfigManager(configURL: tmp.appendingPathComponent("config.json"))
+        let mockAudio = MockAudioCapture()
+        let calHTTP = StubCalHTTP(invalidGrant: false)
+        let oauth = GoogleOAuthClient(http: calHTTP, secrets: secrets)
+        let cal = GoogleCalendarService(http: calHTTP, oauth: oauth, secrets: secrets)
+        let pipeline = MeetingPipeline(store: store, sttProvider: StubSTT(), llmProviderFactory: { _ in nil })
+
+        let state = AppState(
+            isDemoMode: false,
+            configManager: cfgMgr,
+            secrets: secrets,
+            store: store,
+            audioEngine: mockAudio,
+            oauthClient: oauth,
+            calendarService: cal,
+            callMonitor: CallAudioMonitor(),
+            detector: MeetingDetector(),
+            pipeline: pipeline,
+            stagingDirectory: tmp.appendingPathComponent("staging"),
+            autoBootstrap: false
+        )
+        state.config.defaultOutputFolder = tmp.appendingPathComponent("vault").path
+        state.config.googleClientId = "cid"
+        state.config.googleAccounts = [GoogleAccountConfig(email: "ali@ovou.com")]
+        state.saveConfig()
+
+        // Calendar refresh populates upcomingEvents
+        await state.refreshCalendarEvents()
+        #expect(state.upcomingEvents.count == 1)
+
+        // Start recording -> stop -> pipeline exports to vault (deterministic async calls)
+        await state.beginCapture(title: "Live Sync", event: state.upcomingEvents.first)
+        #expect(state.isRecording)
+        await state.endCaptureAndProcess()
+        #expect(!state.isRecording)
+        #expect(state.meetings.first?.status == .synced)
+        #expect(state.meetings.first?.markdownPath != nil)
+
+        // Trigger wrapper methods too
+        state.adHocPromptBundleId = "com.google.Chrome"
+        state.acceptAdHocPrompt()
+        #expect(state.adHocPromptBundleId == nil)
+
+        // invalid_grant marks account needsReauth = true
+        let expiredHTTP = StubCalHTTP(invalidGrant: true)
+        let expiredOAuth = GoogleOAuthClient(http: expiredHTTP, secrets: secrets)
+        let expiredCal = GoogleCalendarService(http: expiredHTTP, oauth: expiredOAuth, secrets: secrets)
+        let state2 = AppState(
+            isDemoMode: false,
+            configManager: cfgMgr,
+            secrets: secrets,
+            store: store,
+            audioEngine: mockAudio,
+            oauthClient: expiredOAuth,
+            calendarService: expiredCal,
+            callMonitor: CallAudioMonitor(),
+            detector: MeetingDetector(),
+            pipeline: pipeline,
+            stagingDirectory: tmp.appendingPathComponent("staging"),
+            autoBootstrap: false
+        )
+        state2.config.googleClientId = "cid"
+        state2.config.googleAccounts = [GoogleAccountConfig(email: "ali@ovou.com")]
+        await state2.refreshCalendarEvents()
+        #expect(state2.config.googleAccounts.first?.needsReauth == true)
+    }
+
+    @MainActor
+    @Test("AppState manages config, secrets, accounts, speaker rename, ad-hoc prompts, and Obsidian URL encoding")
+    func appStateCoreOperations() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let secrets = InMemorySecretStore()
+        let store = MeetingStore(baseDirectory: tmp.appendingPathComponent("store"))
+        let cfgMgr = ConfigManager(configURL: tmp.appendingPathComponent("config.json"))
+        let oauth = GoogleOAuthClient(secrets: secrets)
+        let cal = GoogleCalendarService(oauth: oauth, secrets: secrets)
+        let pipeline = MeetingPipeline(store: store, sttProvider: StubSTT(), llmProviderFactory: { _ in nil })
+
+        let state = AppState(
+            isDemoMode: false,
+            configManager: cfgMgr,
+            secrets: secrets,
+            store: store,
+            audioEngine: AudioCaptureEngine(),
+            oauthClient: oauth,
+            calendarService: cal,
+            callMonitor: CallAudioMonitor(),
+            detector: MeetingDetector(),
+            pipeline: pipeline,
+            stagingDirectory: tmp.appendingPathComponent("staging"),
+            autoBootstrap: false
+        )
+
+        // Secrets save, load, and delete
+        state.saveSecret("el_123", for: .elevenLabsAPIKey)
+        #expect(state.loadSecret(.elevenLabsAPIKey) == "el_123")
+        state.saveSecret("", for: .elevenLabsAPIKey)
+        #expect(state.loadSecret(.elevenLabsAPIKey) == "")
+
+        // Config save + account disconnect
+        let acc = GoogleAccountConfig(email: "ali@ovou.com")
+        state.config.googleAccounts = [acc]
+        state.saveSecret("ref", for: .googleRefreshToken(accountEmail: "ali@ovou.com"))
+        state.disconnectGoogleAccount(acc)
+        #expect(state.config.googleAccounts.isEmpty)
+        #expect(state.loadSecret(.googleRefreshToken(accountEmail: "ali@ovou.com")) == "")
+
+        // Upcoming event selection
+        let now = Date()
+        let past = CalendarEventContext(eventId: "p", accountEmail: "a@b.com", calendarId: "primary", calendarName: "OVOU", title: "Past", startDate: now.addingTimeInterval(-7200), endDate: now.addingTimeInterval(-3600))
+        let future = CalendarEventContext(eventId: "f", accountEmail: "a@b.com", calendarId: "primary", calendarName: "OVOU", title: "Next", startDate: now.addingTimeInterval(600), endDate: now.addingTimeInterval(2400))
+        state.upcomingEvents = [past, future]
+        #expect(state.nextUpcomingEvent?.eventId == "f")
+
+        // Ad-hoc dismiss
+        state.adHocPromptBundleId = "com.google.Chrome"
+        state.dismissAdHocPrompt()
+        #expect(state.adHocPromptBundleId == nil)
+
+        // Obsidian strict percent-encoding (spaces, slashes, Persian)
+        let url = AppState.obsidianOpenURL(for: "/Users/ali/Vault26/Projects/OVOU Meetings/جلسه ۱.md")
+        #expect(url?.absoluteString.hasPrefix("obsidian://open?path=%2FUsers%2Fali%2F") == true)
+        #expect(url?.absoluteString.contains(" ") == false)
+
+        // Bootstrap with a simulated interrupted .seda-pcm journal in staging
+        let stagingDir = tmp.appendingPathComponent("staging")
+        try FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+        let m4a = stagingDir.appendingPathComponent("\(UUID().uuidString).m4a")
+        let writer = try DualChannelWriter(outputURL: m4a, enableCrashJournal: true)
+        let halfSec = [Float](repeating: 0.15, count: Int(DualChannelWriter.sampleRate * 0.4))
+        writer.appendLeft(halfSec)
+        writer.appendRight(halfSec)
+        writer.flushJournalSync()
+
+        await state.bootstrap()
+        #expect(state.statusBannerMessage?.contains("Recovered 1") == true)
+        #expect(state.meetings.count == 1)
+
+        // Rename speaker on persisted meeting
+        let meetingId = try #require(state.meetings.first?.id)
+        state.renameSpeaker(meetingId: meetingId, speakerId: "ch1_speaker_0", newName: "Reza")
+        try await Task.sleep(nanoseconds: 80_000_000)
+        let reloaded = try await store.load(id: meetingId)
+        #expect(reloaded?.resolvedSpeakerName(for: "ch1_speaker_0") == "Reza")
+
+        // Demo mode guards
+        let demo = AppState(isDemoMode: true)
+        demo.connectGoogleAccount()
+        #expect(demo.statusBannerMessage?.contains("--demo") == true)
+        demo.retranscribe(meetingId: demo.meetings[0].id)
+        #expect(demo.statusBannerMessage?.contains("--demo") == true)
+        demo.renameSpeaker(meetingId: demo.meetings[0].id, speakerId: "ch1_speaker_2", newName: "Payam")
+        #expect(demo.meetings[0].status == .synced)
+    }
+}

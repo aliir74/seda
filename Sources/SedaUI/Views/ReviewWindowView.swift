@@ -1,13 +1,18 @@
 import SedaCore
 import SwiftUI
 
-struct ReviewWindowView: View {
+public struct ReviewWindowView: View {
     @Bindable var appState: AppState
     @State private var searchText: String = ""
     @State private var audioPlayer = AudioPlayerController()
     @State private var editingSpeaker: SpeakerMapping?
     @State private var customSpeakerName: String = ""
     @State private var showSummary: Bool = true
+
+    public init(appState: AppState, initialSearchText: String = "") {
+        self.appState = appState
+        _searchText = State(initialValue: initialSearchText)
+    }
 
     private var filteredMeetings: [MeetingRecord] {
         guard !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -21,7 +26,7 @@ struct ReviewWindowView: View {
         }
     }
 
-    var body: some View {
+    public var body: some View {
         HStack(spacing: 0) {
             sidebar
             Rectangle()
@@ -391,7 +396,7 @@ struct ReviewWindowView: View {
         }
     }
 
-    private func speakerRenamePopover(mapping: SpeakerMapping, meeting: MeetingRecord) -> some View {
+    func speakerRenamePopover(mapping: SpeakerMapping, meeting: MeetingRecord) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Assign Speaker (\(mapping.speakerId))")
                 .font(.caption.weight(.semibold))

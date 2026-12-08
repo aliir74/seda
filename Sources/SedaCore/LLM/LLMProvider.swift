@@ -22,6 +22,32 @@ public enum LLMError: Error, LocalizedError, Equatable {
 }
 
 public struct AnthropicLLMProvider: LLMProvider {
+    private struct RequestBody: Encodable {
+        struct Message: Encodable {
+            let role: String
+            let content: String
+        }
+        let model: String
+        let maxTokens: Int
+        let system: String
+        let messages: [Message]
+
+        enum CodingKeys: String, CodingKey {
+            case model
+            case maxTokens = "max_tokens"
+            case system
+            case messages
+        }
+    }
+
+    private struct ResponseBody: Decodable {
+        struct Block: Decodable {
+            let type: String
+            let text: String?
+        }
+        let content: [Block]
+    }
+
     private let http: HTTPClient
     private let apiKey: String
     private let model: String
@@ -46,26 +72,20 @@ public struct AnthropicLLMProvider: LLMProvider {
         req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
-        let payload: [String: Any] = [
-            "model": model,
-            "max_tokens": 1024,
-            "system": systemPrompt,
-            "messages": [
-                ["role": "user", "content": userPrompt]
-            ]
-        ]
-        req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        let payload = RequestBody(
+            model: model,
+            maxTokens: 1024,
+            system: systemPrompt,
+            messages: [.init(role: "user", content: userPrompt)]
+        )
+        req.httpBody = try JSONEncoder().encode(payload)
 
         let (data, response) = try await http.data(for: req)
         guard (200..<300).contains(response.statusCode) else {
             throw LLMError.apiError(response.statusCode, String(data: data, encoding: .utf8) ?? "")
         }
 
-        struct Resp: Decodable {
-            struct Block: Decodable { let type: String; let text: String? }
-            let content: [Block]
-        }
-        let decoded = try JSONDecoder().decode(Resp.self, from: data)
+        let decoded = try JSONDecoder().decode(ResponseBody.self, from: data)
         let text = decoded.content.compactMap(\.text).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw LLMError.emptyResponse }
         return text
@@ -73,6 +93,23 @@ public struct AnthropicLLMProvider: LLMProvider {
 }
 
 public struct OpenAICompatibleLLMProvider: LLMProvider {
+    private struct RequestBody: Encodable {
+        struct Message: Encodable {
+            let role: String
+            let content: String
+        }
+        let model: String
+        let messages: [Message]
+    }
+
+    private struct ResponseBody: Decodable {
+        struct Choice: Decodable {
+            struct Msg: Decodable { let content: String? }
+            let message: Msg
+        }
+        let choices: [Choice]
+    }
+
     private let http: HTTPClient
     private let apiKey: String
     private let model: String
@@ -96,28 +133,21 @@ public struct OpenAICompatibleLLMProvider: LLMProvider {
         req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
-        let payload: [String: Any] = [
-            "model": model,
-            "messages": [
-                ["role": "system", "content": systemPrompt],
-                ["role": "user", "content": userPrompt]
+        let payload = RequestBody(
+            model: model,
+            messages: [
+                .init(role: "system", content: systemPrompt),
+                .init(role: "user", content: userPrompt)
             ]
-        ]
-        req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        )
+        req.httpBody = try JSONEncoder().encode(payload)
 
         let (data, response) = try await http.data(for: req)
         guard (200..<300).contains(response.statusCode) else {
             throw LLMError.apiError(response.statusCode, String(data: data, encoding: .utf8) ?? "")
         }
 
-        struct Resp: Decodable {
-            struct Choice: Decodable {
-                struct Msg: Decodable { let content: String? }
-                let message: Msg
-            }
-            let choices: [Choice]
-        }
-        let decoded = try JSONDecoder().decode(Resp.self, from: data)
+        let decoded = try JSONDecoder().decode(ResponseBody.self, from: data)
         let text = decoded.choices.first?.message.content?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !text.isEmpty else { throw LLMError.emptyResponse }
         return text
@@ -125,6 +155,29 @@ public struct OpenAICompatibleLLMProvider: LLMProvider {
 }
 
 public struct GeminiLLMProvider: LLMProvider {
+    private struct RequestBody: Encodable {
+        struct Part: Encodable { let text: String }
+        struct Content: Encodable { let parts: [Part] }
+        let systemInstruction: Content
+        let contents: [Content]
+
+        enum CodingKeys: String, CodingKey {
+            case systemInstruction = "system_instruction"
+            case contents
+        }
+    }
+
+    private struct ResponseBody: Decodable {
+        struct Candidate: Decodable {
+            struct Content: Decodable {
+                struct Part: Decodable { let text: String? }
+                let parts: [Part]
+            }
+            let content: Content
+        }
+        let candidates: [Candidate]?
+    }
+
     private let http: HTTPClient
     private let apiKey: String
     private let model: String
@@ -141,28 +194,18 @@ public struct GeminiLLMProvider: LLMProvider {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
-        let payload: [String: Any] = [
-            "system_instruction": ["parts": [["text": systemPrompt]]],
-            "contents": [["parts": [["text": userPrompt]]]]
-        ]
-        req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        let payload = RequestBody(
+            systemInstruction: .init(parts: [.init(text: systemPrompt)]),
+            contents: [.init(parts: [.init(text: userPrompt)])]
+        )
+        req.httpBody = try JSONEncoder().encode(payload)
 
         let (data, response) = try await http.data(for: req)
         guard (200..<300).contains(response.statusCode) else {
             throw LLMError.apiError(response.statusCode, String(data: data, encoding: .utf8) ?? "")
         }
 
-        struct Resp: Decodable {
-            struct Candidate: Decodable {
-                struct Content: Decodable {
-                    struct Part: Decodable { let text: String? }
-                    let parts: [Part]
-                }
-                let content: Content
-            }
-            let candidates: [Candidate]?
-        }
-        let decoded = try JSONDecoder().decode(Resp.self, from: data)
+        let decoded = try JSONDecoder().decode(ResponseBody.self, from: data)
         let text = decoded.candidates?.first?.content.parts.compactMap(\.text).joined(separator: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !text.isEmpty else { throw LLMError.emptyResponse }
