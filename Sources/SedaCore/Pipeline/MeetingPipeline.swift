@@ -1,0 +1,169 @@
+import Foundation
+
+public actor MeetingPipeline {
+    private let store: MeetingStore
+    private let router: VaultRouter
+    private let exporter: MarkdownExporter
+    private let sttProvider: STTProvider
+    private let llmProviderFactory: @Sendable (SedaConfig) throws -> LLMProvider?
+    private let attributor: SpeakerAttributor
+    private let summarizer: MeetingSummarizer
+    private let hookRunner: PostExportHookRunning
+
+    public init(
+        store: MeetingStore,
+        router: VaultRouter = VaultRouter(),
+        exporter: MarkdownExporter = MarkdownExporter(),
+        sttProvider: STTProvider,
+        llmProviderFactory: @escaping @Sendable (SedaConfig) throws -> LLMProvider?,
+        attributor: SpeakerAttributor = SpeakerAttributor(),
+        summarizer: MeetingSummarizer = MeetingSummarizer(),
+        hookRunner: PostExportHookRunning = PostExportHookRunner()
+    ) {
+        self.store = store
+        self.router = router
+        self.exporter = exporter
+        self.sttProvider = sttProvider
+        self.llmProviderFactory = llmProviderFactory
+        self.attributor = attributor
+        self.summarizer = summarizer
+        self.hookRunner = hookRunner
+    }
+
+    /// Processes a completed recording end-to-end: STT -> Speaker Attribution -> Optional Summary ->
+    /// Audio retention/co-location -> Obsidian Markdown export -> Optional post-export shell hook.
+    public func processCompletedRecording(
+        meeting: MeetingRecord,
+        recordedAudioURL: URL,
+        config: SedaConfig
+    ) async throws -> MeetingRecord {
+        var record = meeting
+        record.status = .transcribing
+        record.audioPath = recordedAudioURL.path
+        record.lastError = nil
+        try await store.save(record)
+
+        do {
+            let hints = TranscriptionHints(
+                modelId: config.stt.modelId,
+                forceLanguageCode: config.stt.forceLanguageCode,
+                expectedSpeakerCount: record.calendarEvent?.remoteAttendees.count
+            )
+            let transcript = try await sttProvider.transcribe(audioURL: recordedAudioURL, hints: hints)
+            record.transcript = transcript
+            if transcript.durationSeconds > 0 {
+                record.durationSeconds = transcript.durationSeconds
+            }
+
+            let llm = try? llmProviderFactory(config)
+            record.speakerMappings = await attributor.attribute(
+                transcript: transcript,
+                calendarEvent: record.calendarEvent,
+                userDisplayName: config.userDisplayName,
+                llm: llm
+            )
+
+            let target = router.resolve(meeting: record, config: config)
+
+            if target.generateSummary, let llm {
+                record.summaryMarkdown = try? await summarizer.summarize(meeting: record, llm: llm)
+            }
+
+            // Apply audio retention mode (default: move .m4a next to transcript in vault)
+            let finalAudioURL = try applyAudioRetention(
+                sourceAudioURL: recordedAudioURL,
+                target: target,
+                mode: config.audioRetentionMode,
+                pinAudio: record.pinAudio
+            )
+            record.audioPath = finalAudioURL?.path
+            record.markdownPath = target.markdownURL.path
+            record.status = record.unconfirmedSpeakerCount > 0 ? .needsReview : .synced
+
+            try exporter.export(
+                meeting: record,
+                to: target.markdownURL,
+                audioWikilink: finalAudioURL != nil ? target.audioWikilink : nil
+            )
+            try await store.save(record)
+
+            if let hook = config.postExportHookCommand?.trimmingCharacters(in: .whitespacesAndNewlines), !hook.isEmpty {
+                let env: [String: String] = [
+                    "SEDA_MARKDOWN_PATH": target.markdownURL.path,
+                    "SEDA_AUDIO_PATH": finalAudioURL?.path ?? "",
+                    "SEDA_MEETING_ID": record.id.uuidString,
+                    "SEDA_CALENDAR": record.calendarEvent?.calendarName ?? "",
+                    "SEDA_TITLE": record.title
+                ]
+                _ = try? await hookRunner.run(command: hook, environment: env, timeoutSeconds: 30)
+            }
+
+            return record
+        } catch {
+            record.status = .failed
+            record.lastError = error.localizedDescription
+            try? await store.save(record)
+            throw error
+        }
+    }
+
+    /// Renames a speaker in the MeetingStore and surgically updates the Obsidian markdown file in place.
+    public func renameSpeaker(
+        meetingId: UUID,
+        speakerId: String,
+        newName: String,
+        config: SedaConfig
+    ) async throws -> MeetingRecord? {
+        guard let updated = try await store.updateSpeaker(meetingId: meetingId, speakerId: speakerId, newName: newName) else {
+            return nil
+        }
+        if let mdPath = updated.markdownPath {
+            let mdURL = URL(fileURLWithPath: mdPath)
+            let target = router.resolve(meeting: updated, config: config)
+            let wikilink = updated.audioPath != nil ? target.audioWikilink : nil
+            try exporter.export(meeting: updated, to: mdURL, audioWikilink: wikilink)
+        }
+        return updated
+    }
+
+    /// Re-runs STT and attribution on the stored audio file and surgically updates the Obsidian markdown file.
+    public func retranscribe(meetingId: UUID, config: SedaConfig) async throws -> MeetingRecord {
+        guard let existing = try await store.load(id: meetingId),
+              let audioPath = existing.audioPath else {
+            throw STTError.emptyAudio
+        }
+        let audioURL = URL(fileURLWithPath: audioPath)
+        return try await processCompletedRecording(meeting: existing, recordedAudioURL: audioURL, config: config)
+    }
+
+    private func applyAudioRetention(
+        sourceAudioURL: URL,
+        target: ResolvedExportTarget,
+        mode: AudioRetentionMode,
+        pinAudio: Bool
+    ) throws -> URL? {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: sourceAudioURL.path) else { return nil }
+
+        switch mode {
+        case .nextToTranscript, .appSupport:
+            guard let dest = target.audioTargetURL else { return sourceAudioURL }
+            if sourceAudioURL.standardizedFileURL == dest.standardizedFileURL {
+                return dest
+            }
+            try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if fm.fileExists(atPath: dest.path) {
+                try fm.removeItem(at: dest)
+            }
+            try fm.moveItem(at: sourceAudioURL, to: dest)
+            return dest
+
+        case .deleteAfterTranscription:
+            if pinAudio {
+                return sourceAudioURL
+            }
+            try? fm.removeItem(at: sourceAudioURL)
+            return nil
+        }
+    }
+}
