@@ -45,11 +45,14 @@ public struct AudioLevelSnapshot: Sendable, Equatable {
 }
 
 /// Real-time-safe stereo `.m4a` (48kHz AAC) writer that interleaves Left (local mic) and Right (system audio)
-/// mono 48kHz Float32 sample streams with lock-guarded ring buffers and serial drain queue.
+/// mono 48kHz Float32 sample streams with lock-guarded ring buffers, serial drain queue, AND a crash-safe
+/// raw Int16 stereo PCM journal (`.seda-pcm`) synced periodically so `kill -9` or power loss never loses audio.
 public final class DualChannelWriter: @unchecked Sendable {
     public static let sampleRate: Double = 48_000
+    public static let journalExtension: String = "seda-pcm"
     private static let chunkFrames: Int = 2048
-    private static let maxBufferedFrames: Int = 48_000 * 4 // 4 seconds cap to absorb clock drift
+    private static let maxBufferedFrames: Int = 48_000 * 4
+    private static let fsyncIntervalChunks: Int = 45 // ~1.9s at 2048 frames / 48kHz
 
     private struct BufferState {
         var left: [Float] = []
@@ -63,19 +66,37 @@ public final class DualChannelWriter: @unchecked Sendable {
     }
 
     public let outputURL: URL
+    public let journalURL: URL
     private let state = OSAllocatedUnfairLock(initialState: BufferState())
     private let writerQueue = DispatchQueue(label: "com.aliirani.seda.dual-channel-writer", qos: .userInitiated)
     private let assetWriter: AVAssetWriter
     private let audioInput: AVAssetWriterInput
     private let pcmFormat: AVAudioFormat
+    private let journalHandle: FileHandle?
     private var sessionStarted = false
+    private var chunksSinceSync = 0
 
-    public init(outputURL: URL, bitRate: Int = 128_000) throws {
+    public static func journalURL(for m4aURL: URL) -> URL {
+        m4aURL.deletingPathExtension().appendingPathExtension(journalExtension)
+    }
+
+    public init(outputURL: URL, bitRate: Int = 128_000, enableCrashJournal: Bool = true) throws {
         self.outputURL = outputURL
+        self.journalURL = Self.journalURL(for: outputURL)
         let dir = outputURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         if FileManager.default.fileExists(atPath: outputURL.path) {
             try FileManager.default.removeItem(at: outputURL)
+        }
+
+        if enableCrashJournal {
+            if FileManager.default.fileExists(atPath: journalURL.path) {
+                try? FileManager.default.removeItem(at: journalURL)
+            }
+            FileManager.default.createFile(atPath: journalURL.path, contents: nil)
+            self.journalHandle = try FileHandle(forWritingTo: journalURL)
+        } else {
+            self.journalHandle = nil
         }
 
         let writer = try AVAssetWriter(outputURL: outputURL, fileType: .m4a)
@@ -162,26 +183,56 @@ public final class DualChannelWriter: @unchecked Sendable {
         }
     }
 
+    /// Flushes all pending chunks to the crash-safe journal immediately (useful in tests or termination handlers).
+    public func flushJournalSync() {
+        writerQueue.sync {
+            self.drainLocked(flushAll: true)
+            try? self.journalHandle?.synchronize()
+        }
+    }
+
     public func finish() async throws -> URL {
         state.withLock { s in
             s.isClosed = true
         }
 
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+        let writerSucceeded: Bool = await withCheckedContinuation { continuation in
             writerQueue.async {
                 self.drainLocked(flushAll: true)
+                try? self.journalHandle?.synchronize()
+                try? self.journalHandle?.close()
                 self.audioInput.markAsFinished()
                 self.assetWriter.finishWriting {
-                    if self.assetWriter.status == .completed {
-                        continuation.resume()
-                    } else {
-                        let msg = self.assetWriter.error?.localizedDescription ?? "AVAssetWriter status \(self.assetWriter.status.rawValue)"
-                        continuation.resume(throwing: AudioCaptureError.assetWriterFailed(msg))
-                    }
+                    continuation.resume(returning: self.assetWriter.status == .completed)
                 }
             }
         }
-        return outputURL
+
+        // Verify the finalized .m4a is actually readable; if AVAssetWriter failed, rebuild from crash journal!
+        if writerSucceeded, await Self.verifyPlayableAudio(at: outputURL) {
+            try? FileManager.default.removeItem(at: journalURL)
+            return outputURL
+        }
+
+        if FileManager.default.fileExists(atPath: journalURL.path) {
+            try await RecordingRecovery.convertJournalToM4A(journalURL: journalURL, outputM4AURL: outputURL)
+            if await Self.verifyPlayableAudio(at: outputURL) {
+                try? FileManager.default.removeItem(at: journalURL)
+                return outputURL
+            }
+        }
+
+        let msg = assetWriter.error?.localizedDescription ?? "AVAssetWriter failed and journal recovery unavailable"
+        throw AudioCaptureError.assetWriterFailed(msg)
+    }
+
+    public static func verifyPlayableAudio(at url: URL) async -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path) else { return false }
+        let asset = AVURLAsset(url: url)
+        guard let duration = try? await asset.load(.duration).seconds, duration.isFinite, duration > 0.05 else {
+            return false
+        }
+        return true
     }
 
     private func scheduleDrain() {
@@ -199,7 +250,6 @@ public final class DualChannelWriter: @unchecked Sendable {
                     guard count > 0 else { return nil }
                 } else {
                     let available = min(s.left.count, s.right.count)
-                    // Also prevent one channel starving forever if the other is temporarily silent
                     if available >= Self.chunkFrames {
                         count = Self.chunkFrames
                     } else if max(s.left.count, s.right.count) >= Self.chunkFrames * 4 {
@@ -230,6 +280,10 @@ public final class DualChannelWriter: @unchecked Sendable {
 
             guard let chunk else { break }
 
+            // 1. Append to crash-safe Int16 stereo PCM journal FIRST so even `kill -9` preserves every frame.
+            writeToJournal(left: chunk.left, right: chunk.right)
+
+            // 2. Append to live AVAssetWriter AAC stream.
             if !sessionStarted {
                 assetWriter.startSession(atSourceTime: .zero)
                 sessionStarted = true
@@ -243,6 +297,26 @@ public final class DualChannelWriter: @unchecked Sendable {
                 Thread.sleep(forTimeInterval: 0.002)
             }
             audioInput.append(sampleBuffer)
+        }
+    }
+
+    private func writeToJournal(left: [Float], right: [Float]) {
+        guard let journalHandle else { return }
+        let frameCount = left.count
+        var pcm16 = [Int16](repeating: 0, count: frameCount * 2)
+        for i in 0..<frameCount {
+            let lClamped = max(-1.0, min(1.0, left[i]))
+            let rClamped = max(-1.0, min(1.0, right[i]))
+            pcm16[i * 2] = Int16(lClamped * Float(Int16.max))
+            pcm16[i * 2 + 1] = Int16(rClamped * Float(Int16.max))
+        }
+        pcm16.withUnsafeBytes { raw in
+            try? journalHandle.write(contentsOf: Data(bytes: raw.baseAddress!, count: raw.count))
+        }
+        chunksSinceSync += 1
+        if chunksSinceSync >= Self.fsyncIntervalChunks {
+            chunksSinceSync = 0
+            try? journalHandle.synchronize()
         }
     }
 

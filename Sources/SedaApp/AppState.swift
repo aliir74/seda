@@ -96,6 +96,17 @@ final class AppState {
     func bootstrap() async {
         do {
             config = try await configManager.load()
+
+            // Recover any interrupted recordings from crash-safe .seda-pcm journals
+            let stagingDir = Self.stagingDirectory
+            let recovered = await RecordingRecovery.recoverInterruptedRecordings(
+                stagingDirectory: stagingDir,
+                store: store
+            )
+            if !recovered.isEmpty {
+                statusBannerMessage = "Recovered \(recovered.count) interrupted recording(s) from crash journal."
+            }
+
             meetings = try await store.listAll()
             selectedMeetingId = meetings.first?.id
         } catch {
@@ -269,13 +280,20 @@ final class AppState {
         }
     }
 
-    private func beginCapture(title: String, event: CalendarEventContext?) async {
+    private static var stagingDirectory: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let stagingDir = appSupport.appendingPathComponent("Seda/staging", isDirectory: true)
-        let record = MeetingRecord(title: title, startedAt: Date(), status: .recording, calendarEvent: event)
+        return appSupport.appendingPathComponent("Seda/staging", isDirectory: true)
+    }
+
+    private func beginCapture(title: String, event: CalendarEventContext?) async {
+        let stagingDir = Self.stagingDirectory
+        var record = MeetingRecord(title: title, startedAt: Date(), status: .recording, calendarEvent: event)
         let tempAudioURL = stagingDir.appendingPathComponent("\(record.id.uuidString).m4a")
+        record.audioPath = tempAudioURL.path
 
         do {
+            // Persist the .recording metadata to disk immediately so crash recovery knows its title & calendar
+            try? await store.save(record)
             try await audioEngine.startRecording(to: tempAudioURL, voiceProcessingEnabled: config.voiceProcessingEnabled)
             isRecording = true
             activeMeetingTitle = title

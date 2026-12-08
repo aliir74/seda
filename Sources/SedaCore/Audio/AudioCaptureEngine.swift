@@ -8,6 +8,8 @@ private final class AudioCaptureCoordinator: @unchecked Sendable {
     private let systemTap = CoreAudioTapCapture()
     private var writer: DualChannelWriter?
     private var micConverter: AVAudioConverter?
+    private var configObserver: NSObjectProtocol?
+    private var isVoiceProcessingEnabled: Bool = true
     private let targetMonoFormat = AVAudioFormat(
         commonFormat: .pcmFormatFloat32,
         sampleRate: DualChannelWriter.sampleRate,
@@ -16,13 +18,37 @@ private final class AudioCaptureCoordinator: @unchecked Sendable {
     )!
 
     func start(outputURL: URL, voiceProcessingEnabled: Bool) throws {
+        self.isVoiceProcessingEnabled = voiceProcessingEnabled
         let writer = try DualChannelWriter(outputURL: outputURL)
         self.writer = writer
 
+        try configureAndStartMicEngine(voiceProcessingEnabled: voiceProcessingEnabled)
+
+        // Automatically recover mic capture if audio hardware changes mid-call (e.g. AirPods connect/disconnect)
+        configObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: audioEngine,
+            queue: nil
+        ) { [weak self] _ in
+            guard let self, self.writer != nil else { return }
+            self.audioEngine.inputNode.removeTap(onBus: 0)
+            self.audioEngine.stop()
+            try? self.configureAndStartMicEngine(voiceProcessingEnabled: self.isVoiceProcessingEnabled)
+        }
+
+        do {
+            try systemTap.start { monoSamples in
+                writer.appendRight(monoSamples)
+            }
+        } catch {
+            teardownMicEngine()
+            throw error
+        }
+    }
+
+    private func configureAndStartMicEngine(voiceProcessingEnabled: Bool) throws {
         let inputNode = audioEngine.inputNode
         if voiceProcessingEnabled {
-            // Connecting inputNode -> mainMixerNode -> outputNode with output volume = 0 prevents
-            // macOS AUVoiceIO -10876 failures and disables unwanted ducking of Chrome/Meet audio.
             let mixer = audioEngine.mainMixerNode
             let inputFormat = inputNode.outputFormat(forBus: 0)
             audioEngine.connect(inputNode, to: mixer, format: inputFormat)
@@ -36,7 +62,6 @@ private final class AudioCaptureCoordinator: @unchecked Sendable {
                     duckingLevel: .min
                 )
             } catch {
-                // Fall back gracefully to raw mic capture if hardware rejects VoiceProcessingIO
                 try? inputNode.setVoiceProcessingEnabled(false)
             }
         }
@@ -53,16 +78,16 @@ private final class AudioCaptureCoordinator: @unchecked Sendable {
         }
 
         try audioEngine.start()
+    }
 
-        do {
-            try systemTap.start { monoSamples in
-                writer.appendRight(monoSamples)
-            }
-        } catch {
-            audioEngine.inputNode.removeTap(onBus: 0)
-            audioEngine.stop()
-            throw error
+    private func teardownMicEngine() {
+        if let configObserver {
+            NotificationCenter.default.removeObserver(configObserver)
+            self.configObserver = nil
         }
+        audioEngine.inputNode.removeTap(onBus: 0)
+        audioEngine.stop()
+        micConverter = nil
     }
 
     func levelSnapshot() -> AudioLevelSnapshot {
@@ -71,9 +96,7 @@ private final class AudioCaptureCoordinator: @unchecked Sendable {
 
     func stop() async throws -> URL {
         systemTap.stop()
-        audioEngine.inputNode.removeTap(onBus: 0)
-        audioEngine.stop()
-        micConverter = nil
+        teardownMicEngine()
 
         guard let writer else {
             throw AudioCaptureError.notRecording
