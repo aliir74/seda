@@ -85,6 +85,11 @@ struct RecordingIndicatorTests {
         try await Task.sleep(nanoseconds: 250_000_000)
         #expect(state.levelSnapshot.micRMS == 0.15)
 
+        // A stop pinned to another recording id is a no-op (stale stop must not end this one).
+        await state.endCaptureAndProcess(expectedRecordingId: UUID())
+        #expect(state.isRecording)
+        #expect(spy.stopCount == 0)
+
         await state.endCaptureAndProcess()
         #expect(spy.stopCount == 1)
         #expect(!state.isRecording)

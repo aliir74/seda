@@ -116,6 +116,10 @@ public actor MeetingDetector {
                 return []
             }
             if let inactiveAt = micInactiveSince, now.timeIntervalSince(inactiveAt) >= config.hangupSilenceTimeoutSeconds {
+                // The call hung up, so any earlier manual-stop suppression is over too.
+                suppressedUntilCallEnds = false
+                suppressedEventIds.removeAll()
+                suppressionQuietSince = nil
                 micInactiveSince = nil
                 adHocMicStartedAt = nil
                 state = .idle

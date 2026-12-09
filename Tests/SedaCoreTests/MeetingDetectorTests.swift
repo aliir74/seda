@@ -120,6 +120,37 @@ struct MeetingDetectorTests {
         #expect(r == [.startScheduledRecording(b)])
     }
 
+    @Test("A hang-up that auto-stops a later recording also clears earlier manual-stop suppression")
+    func hangupDuringRecordingClearsSuppression() async {
+        let detector = MeetingDetector(adHocPromptDelaySeconds: 5, eventGraceSeconds: 300)
+        let config = SedaConfig(autoStartScheduledMeetings: true, promptAdHocCalls: true, hangupSilenceTimeoutSeconds: 20)
+        let t0 = Date(timeIntervalSince1970: 1_765_200_000)
+        let a = CalendarEventContext(eventId: "a", accountEmail: "a@b.com", calendarId: "primary", calendarName: "Work", title: "A", startDate: t0, endDate: t0.addingTimeInterval(3600))
+        let chrome = [ActiveCallProcess(pid: 1, bundleId: "com.google.Chrome")]
+
+        #expect(await detector.tick(now: t0.addingTimeInterval(10), activeProcesses: chrome, calendarEvents: [a], config: config) == [.startScheduledRecording(a)])
+        await detector.manualStop()
+        await detector.acceptAdHocRecording(title: "B")
+        #expect(await detector.tick(now: t0.addingTimeInterval(20), activeProcesses: [], calendarEvents: [a], config: config).isEmpty)
+        #expect(await detector.tick(now: t0.addingTimeInterval(41), activeProcesses: [], calendarEvents: [a], config: config) == [.stopRecording])
+        #expect(await detector.suppressedEventIds.isEmpty)
+        #expect(await !detector.suppressedUntilCallEnds)
+        // Rejoin A right away: it auto-starts.
+        #expect(await detector.tick(now: t0.addingTimeInterval(45), activeProcesses: chrome, calendarEvents: [a], config: config) == [.startScheduledRecording(a)])
+    }
+
+    @Test("activeEvent prefers the meeting in progress over one only inside its grace window")
+    func activeEventPrefersInProgress() {
+        let t0 = Date(timeIntervalSince1970: 1_765_200_000)
+        let ended = CalendarEventContext(eventId: "a", accountEmail: "a@b.com", calendarId: "primary", calendarName: "Work", title: "A", startDate: t0.addingTimeInterval(-1800), endDate: t0.addingTimeInterval(-60))
+        let current = CalendarEventContext(eventId: "b", accountEmail: "a@b.com", calendarId: "primary", calendarName: "Work", title: "B", startDate: t0, endDate: t0.addingTimeInterval(1800))
+        let upcoming = CalendarEventContext(eventId: "c", accountEmail: "a@b.com", calendarId: "primary", calendarName: "Work", title: "C", startDate: t0.addingTimeInterval(240), endDate: t0.addingTimeInterval(2000))
+        #expect(GoogleCalendarService.activeEvent(in: [ended, current], at: t0.addingTimeInterval(1), graceSeconds: 300)?.eventId == "b")
+        #expect(GoogleCalendarService.activeEvent(in: [ended, upcoming], at: t0, graceSeconds: 300)?.eventId == "a") // 60 s past vs 240 s ahead
+        #expect(GoogleCalendarService.activeEvent(in: [current, current], at: t0.addingTimeInterval(1), graceSeconds: 300)?.eventId == "b")
+        #expect(GoogleCalendarService.activeEvent(in: [ended], at: t0.addingTimeInterval(400), graceSeconds: 300) == nil)
+    }
+
     @Test("After a stop (or failed start), rejoining the same meeting auto-starts again once the call ended")
     func rejoinAfterCallEndsAutoStarts() async {
         let detector = MeetingDetector(adHocPromptDelaySeconds: 5, eventGraceSeconds: 300)

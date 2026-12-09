@@ -241,9 +241,12 @@ public final class AppState {
             endDemoRecording()
             return
         }
+        // Pin the recording now: the stop is async, and a new recording may start before it runs.
+        let recordingId = activeMeetingRecord?.id
         Task {
+            guard activeMeetingRecord?.id == recordingId else { return }
             await detector.manualStop()
-            await endCaptureAndProcess()
+            await endCaptureAndProcess(expectedRecordingId: recordingId)
         }
     }
 
@@ -368,8 +371,9 @@ public final class AppState {
         }
     }
 
-    func endCaptureAndProcess() async {
+    func endCaptureAndProcess(expectedRecordingId: UUID? = nil) async {
         guard var record = activeMeetingRecord else { return }
+        if let expectedRecordingId, record.id != expectedRecordingId { return }
         isRecording = false
         activeMeetingTitle = nil
         activeMeetingRecord = nil
