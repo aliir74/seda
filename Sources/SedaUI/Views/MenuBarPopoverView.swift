@@ -97,6 +97,7 @@ public struct MenuBarPopoverView: View {
         .padding(14)
         .frame(width: 296)
         .background(Color(red: 0.095, green: 0.098, blue: 0.11))
+        .foregroundStyle(SedaTheme.textPrimary)
         .preferredColorScheme(.dark)
     }
 
@@ -109,11 +110,12 @@ public struct MenuBarPopoverView: View {
                     .shadow(color: SedaTheme.pink.opacity(0.8), radius: 4)
                 Text(appState.activeMeetingTitle ?? "Recording")
                     .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(SedaTheme.textPrimary)
                     .lineLimit(1)
                 Spacer()
                 Text(formatDuration(appState.levelSnapshot.durationSeconds))
                     .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SedaTheme.textSecondary)
                 Button {
                     appState.stopRecording()
                 } label: {
@@ -144,9 +146,10 @@ public struct MenuBarPopoverView: View {
         VStack(alignment: .leading, spacing: 7) {
             Text("Ad-hoc call detected")
                 .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(SedaTheme.textPrimary)
             Text(bundleId)
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SedaTheme.textSecondary)
             HStack(spacing: 8) {
                 Button {
                     appState.acceptAdHocPrompt()
@@ -165,7 +168,7 @@ public struct MenuBarPopoverView: View {
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SedaTheme.textSecondary)
             }
         }
         .padding(10)

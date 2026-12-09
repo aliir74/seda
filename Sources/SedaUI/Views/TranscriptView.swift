@@ -12,10 +12,10 @@ struct TranscriptView: View {
             VStack(spacing: 10) {
                 Image(systemName: "waveform")
                     .font(.system(size: 28, weight: .light))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(SedaTheme.textMuted)
                 Text(emptyMessage)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SedaTheme.textSecondary)
             }
             .frame(maxWidth: .infinity, minHeight: 180)
         } else {

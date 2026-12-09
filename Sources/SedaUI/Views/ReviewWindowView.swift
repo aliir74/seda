@@ -110,7 +110,7 @@ public struct ReviewWindowView: View {
             HStack(alignment: .center, spacing: 6) {
                 Text(meeting.title)
                     .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(Color.primary.opacity(isSelected ? 1.0 : 0.86))
+                    .foregroundStyle(SedaTheme.textPrimary.opacity(isSelected ? 1.0 : 0.86))
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 statusIndicator(meeting)
@@ -180,12 +180,12 @@ public struct ReviewWindowView: View {
                 VStack(spacing: 10) {
                     Image(systemName: "waveform")
                         .font(.system(size: 36, weight: .ultraLight))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(SedaTheme.textMuted)
                     Text("No Meeting Selected")
                         .font(.headline)
                     Text("Record from the menu bar or connect Google Calendar in Settings.")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SedaTheme.textSecondary)
                 }
             }
         }
@@ -401,12 +401,12 @@ public struct ReviewWindowView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Assign Speaker (\(mapping.speakerId))")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SedaTheme.textSecondary)
 
             if let reason = mapping.reason, !reason.isEmpty {
                 Text("Hint: \(reason)")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SedaTheme.textSecondary)
             }
 
             if let attendees = meeting.calendarEvent?.attendees, !attendees.isEmpty {
