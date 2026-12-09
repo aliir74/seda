@@ -93,6 +93,8 @@ public final class AppState {
         self.pipeline = pipeline
         self.stagingDirURL = stagingDirectory
         self.recordingIndicator = recordingIndicator
+        // At launch, not after bootstrap: the foreground-banner delegate must exist before the first recording.
+        requestNotificationPermissionIfBundled()
 
         if isDemoMode {
             let demo = DemoFixtures.makeSampleMeetings()
@@ -115,7 +117,6 @@ public final class AppState {
                     GoogleAccountConfig(email: "aliirani74@gmail.com", displayName: "Personal")
                 ]
             )
-            requestNotificationPermissionIfBundled()
         } else if autoBootstrap {
             Task { await bootstrap() }
         }
@@ -149,7 +150,6 @@ public final class AppState {
         } catch {
             statusBannerMessage = error.localizedDescription
         }
-        requestNotificationPermissionIfBundled()
         startBackgroundLoops()
     }
 
@@ -392,7 +392,7 @@ public final class AppState {
         levelTask = Task { [weak self] in
             while !Task.isCancelled {
                 let snapshot = await engine.currentLevels()
-                guard let self, self.isRecording else { return }
+                guard !Task.isCancelled, let self, self.isRecording else { return }
                 self.levelSnapshot = snapshot
                 try? await Task.sleep(nanoseconds: 150_000_000)
             }
