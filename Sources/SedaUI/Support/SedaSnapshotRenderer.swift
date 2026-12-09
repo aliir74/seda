@@ -11,6 +11,19 @@ public enum SedaSnapshotRenderer {
         appState.activeMeetingTitle = "1-1 Reza"
         appState.levelSnapshot = AudioLevelSnapshot(micRMS: 0.12, systemRMS: 0.08, durationSeconds: 862)
         renderView(MenuBarPopoverView(appState: appState), size: NSSize(width: 296, height: 356), to: dir.appendingPathComponent("popover.png"))
+
+        renderView(
+            RecordingPanelView(appState: appState, animatesPulse: false).padding(14),
+            size: NSSize(width: 340, height: 72),
+            to: dir.appendingPathComponent("recording-panel.png")
+        )
+        appState.scheduledEndPassed = true
+        renderView(
+            RecordingPanelView(appState: appState, animatesPulse: false).padding(14),
+            size: NSSize(width: 420, height: 72),
+            to: dir.appendingPathComponent("recording-panel-meeting-over.png")
+        )
+        appState.scheduledEndPassed = false
         appState.isRecording = false
 
         renderView(ReviewWindowView(appState: appState), size: NSSize(width: 960, height: 620), to: dir.appendingPathComponent("review-before.png"))

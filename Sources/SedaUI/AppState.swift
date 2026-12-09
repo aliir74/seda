@@ -2,7 +2,6 @@ import AppKit
 import Foundation
 import Observation
 import SedaCore
-import UserNotifications
 
 @MainActor
 @Observable
@@ -13,6 +12,10 @@ public final class AppState {
     public var upcomingEvents: [CalendarEventContext] = []
 
     public var isRecording: Bool = false
+    /// Set once audio capture has actually started; drives the floating panel's timer.
+    public var captureStartedAt: Date?
+    /// True once the recorded calendar event's end time has passed; the pill shows "Meeting over".
+    public var scheduledEndPassed: Bool = false
     public var activeMeetingTitle: String?
     public var activeMeetingRecord: MeetingRecord?
     public var levelSnapshot: AudioLevelSnapshot = AudioLevelSnapshot()
@@ -30,10 +33,12 @@ public final class AppState {
     private let callMonitor: CallAudioMonitor
     private let detector: MeetingDetector
     private let pipeline: MeetingPipeline
+    private let recordingIndicator: any RecordingIndicatorPresenting
 
     private let stagingDirURL: URL
     private var monitorTask: Task<Void, Never>?
     private var calendarTask: Task<Void, Never>?
+    private var levelTask: Task<Void, Never>?
 
     public convenience init(isDemoMode: Bool = false) {
         let secrets = FileSecretStore()
@@ -60,7 +65,8 @@ public final class AppState {
             detector: MeetingDetector(),
             pipeline: pipeline,
             stagingDirectory: Self.defaultStagingDirectory,
-            autoBootstrap: !isDemoMode
+            autoBootstrap: !isDemoMode,
+            recordingIndicator: RecordingIndicatorController()
         )
     }
 
@@ -76,7 +82,8 @@ public final class AppState {
         detector: MeetingDetector,
         pipeline: MeetingPipeline,
         stagingDirectory: URL,
-        autoBootstrap: Bool
+        autoBootstrap: Bool,
+        recordingIndicator: any RecordingIndicatorPresenting = NoopRecordingIndicator()
     ) {
         self.isDemoMode = isDemoMode
         self.configManager = configManager
@@ -89,6 +96,9 @@ public final class AppState {
         self.detector = detector
         self.pipeline = pipeline
         self.stagingDirURL = stagingDirectory
+        self.recordingIndicator = recordingIndicator
+        // At launch, not after bootstrap: the foreground-banner delegate must exist before the first recording.
+        requestNotificationPermissionIfBundled()
 
         if isDemoMode {
             let demo = DemoFixtures.makeSampleMeetings()
@@ -144,7 +154,6 @@ public final class AppState {
         } catch {
             statusBannerMessage = error.localizedDescription
         }
-        requestNotificationPermissionIfBundled()
         startBackgroundLoops()
     }
 
@@ -207,20 +216,37 @@ public final class AppState {
         saveConfig()
     }
 
-    func startManualRecording(event: CalendarEventContext? = nil) {
+    public func startManualRecording(event: CalendarEventContext? = nil) {
         guard !isRecording else { return }
         let title = event?.title ?? "Ad-hoc Meeting"
+        if isDemoMode {
+            beginDemoRecording(title: title, event: event)
+            return
+        }
         Task {
             await detector.manualStart(title: title, event: event)
             await beginCapture(title: title, event: event)
         }
     }
 
-    func stopRecording() {
+    /// Stops only if `recordingId` is the recording in progress, so a stale banner never stops a newer one.
+    public func stopRecording(ifRecordingId recordingId: String) {
+        guard activeMeetingRecord?.id.uuidString == recordingId else { return }
+        stopRecording()
+    }
+
+    public func stopRecording() {
         guard isRecording else { return }
+        if isDemoMode {
+            endDemoRecording()
+            return
+        }
+        // Pin the recording now: the stop is async, and a new recording may start before it runs.
+        let recordingId = activeMeetingRecord?.id
         Task {
+            guard activeMeetingRecord?.id == recordingId else { return }
             await detector.manualStop()
-            await endCaptureAndProcess()
+            await endCaptureAndProcess(expectedRecordingId: recordingId)
         }
     }
 
@@ -335,17 +361,26 @@ public final class AppState {
             activeMeetingRecord = record
             meetings.insert(record, at: 0)
             selectedMeetingId = record.id
+            captureStartedAt = Date()
+            scheduledEndPassed = false
+            startLevelPolling()
+            recordingIndicator.recordingDidStart(appState: self, title: title)
         } catch {
             statusBannerMessage = "Recording failed: \(error.localizedDescription)"
             await detector.manualStop()
         }
     }
 
-    func endCaptureAndProcess() async {
+    func endCaptureAndProcess(expectedRecordingId: UUID? = nil) async {
         guard var record = activeMeetingRecord else { return }
+        if let expectedRecordingId, record.id != expectedRecordingId { return }
         isRecording = false
         activeMeetingTitle = nil
         activeMeetingRecord = nil
+        captureStartedAt = nil
+        scheduledEndPassed = false
+        stopLevelPolling()
+        recordingIndicator.recordingDidStop()
 
         do {
             let audioURL = try await audioEngine.stopRecording()
@@ -368,6 +403,94 @@ public final class AppState {
         }
     }
 
+    /// Polls mic/system levels ~7x per second so the floating panel's meters feel live.
+    private func startLevelPolling() {
+        levelTask?.cancel()
+        let engine = audioEngine
+        levelTask = Task { [weak self] in
+            while !Task.isCancelled {
+                let snapshot = await engine.currentLevels()
+                guard !Task.isCancelled, let self, self.isRecording else { return }
+                self.levelSnapshot = snapshot
+                self.checkScheduledEnd(now: Date())
+                try? await Task.sleep(nanoseconds: 150_000_000)
+            }
+        }
+    }
+
+    /// Fires the "meeting is over" suggestion once per recording, when the event's end time passes.
+    func checkScheduledEnd(now: Date) {
+        guard isRecording, !scheduledEndPassed,
+              let event = activeMeetingRecord?.calendarEvent, now >= event.endDate else { return }
+        // Started inside the grace window after the end: "over" from the first second would only nag.
+        if let started = captureStartedAt, started >= event.endDate { return }
+        scheduledEndPassed = true
+        recordingIndicator.meetingDidReachScheduledEnd(appState: self, title: event.title, endedAt: event.endDate)
+    }
+
+    /// A short fake calendar event for `--demo-record`, so the meeting-over flow can be shown.
+    public static func demoLiveEvent(endingIn seconds: TimeInterval, now: Date = Date()) -> CalendarEventContext {
+        CalendarEventContext(
+            eventId: "demo-live",
+            accountEmail: "demo@example.com",
+            calendarId: "primary",
+            calendarName: "Work",
+            title: "Design Review",
+            startDate: now.addingTimeInterval(-60),
+            endDate: now.addingTimeInterval(seconds)
+        )
+    }
+
+    private func stopLevelPolling() {
+        levelTask?.cancel()
+        levelTask = nil
+        levelSnapshot = AudioLevelSnapshot()
+    }
+
+    /// `--demo` recording: no audio hardware, synthetic levels, same banner + floating panel.
+    func beginDemoRecording(title: String, event: CalendarEventContext?) {
+        let record = MeetingRecord(title: title, startedAt: Date(), status: .recording, calendarEvent: event)
+        isRecording = true
+        activeMeetingTitle = title
+        activeMeetingRecord = record
+        meetings.insert(record, at: 0)
+        selectedMeetingId = record.id
+        captureStartedAt = Date()
+        scheduledEndPassed = false
+        recordingIndicator.recordingDidStart(appState: self, title: title)
+
+        levelTask?.cancel()
+        levelTask = Task { [weak self] in
+            var tick = 0.0
+            while !Task.isCancelled {
+                guard let self, self.isRecording, let started = self.activeMeetingRecord?.startedAt else { return }
+                tick += 1
+                self.levelSnapshot = AudioLevelSnapshot(
+                    micRMS: Float(0.11 + 0.09 * sin(tick * 0.9)),
+                    systemRMS: Float(0.09 + 0.08 * sin(tick * 0.55 + 1.3)),
+                    durationSeconds: Date().timeIntervalSince(started)
+                )
+                self.checkScheduledEnd(now: Date())
+                try? await Task.sleep(nanoseconds: 150_000_000)
+            }
+        }
+    }
+
+    func endDemoRecording() {
+        guard var record = activeMeetingRecord else { return }
+        isRecording = false
+        activeMeetingTitle = nil
+        activeMeetingRecord = nil
+        captureStartedAt = nil
+        scheduledEndPassed = false
+        stopLevelPolling()
+        recordingIndicator.recordingDidStop()
+        record.endedAt = Date()
+        record.durationSeconds = record.endedAt!.timeIntervalSince(record.startedAt)
+        record.status = .synced
+        replaceMeetingInList(record)
+    }
+
     private func startBackgroundLoops() {
         calendarTask?.cancel()
         calendarTask = Task {
@@ -380,9 +503,6 @@ public final class AppState {
         monitorTask?.cancel()
         monitorTask = Task {
             while !Task.isCancelled {
-                if isRecording {
-                    levelSnapshot = await audioEngine.currentLevels()
-                }
                 let activeProcs = callMonitor.activeCallProcesses()
                 let actions = await detector.tick(
                     now: Date(),
@@ -435,25 +555,15 @@ public final class AppState {
         }
     }
 
-    private var isRunningInsideAppBundle: Bool {
-        Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
-    }
-
     private func requestNotificationPermissionIfBundled() {
-        guard isRunningInsideAppBundle else { return }
-        Task.detached {
-            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
-        }
+        SedaNotifications.requestAuthorization()
     }
 
     private func postAdHocNotificationIfBundled(bundleId: String) {
-        guard isRunningInsideAppBundle else { return }
-        Task.detached {
-            let content = UNMutableNotificationContent()
-            content.title = "Call detected"
-            content.body = "Start recording this ad-hoc call in Seda? (\(bundleId))"
-            let request = UNNotificationRequest(identifier: "seda-adhoc-\(UUID().uuidString)", content: content, trigger: nil)
-            try? await UNUserNotificationCenter.current().add(request)
-        }
+        SedaNotifications.post(
+            identifier: "seda-adhoc",
+            title: "Call detected",
+            body: "Start recording this ad-hoc call in Seda? (\(bundleId))"
+        )
     }
 }

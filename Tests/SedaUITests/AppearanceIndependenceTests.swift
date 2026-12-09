@@ -53,6 +53,18 @@ struct AppearanceIndependenceTests {
     }
 
     @MainActor
+    @Test("RecordingPanelView has no appearance-dependent colors")
+    func recordingPanelIsAppearanceIndependent() throws {
+        let state = AppState(isDemoMode: true)
+        state.isRecording = true
+        state.activeMeetingTitle = "Eng Daily"
+        state.levelSnapshot = AudioLevelSnapshot(micRMS: 0.2, systemRMS: 0.05, durationSeconds: 229)
+        try Self.expectIdentical(RecordingPanelView(appState: state, animatesPulse: false).padding(10), size: NSSize(width: 320, height: 64), name: "recording-panel")
+        state.scheduledEndPassed = true
+        try Self.expectIdentical(RecordingPanelView(appState: state, animatesPulse: false).padding(10), size: NSSize(width: 400, height: 64), name: "recording-panel-meeting-over")
+    }
+
+    @MainActor
     @Test("TranscriptView has no appearance-dependent colors")
     func transcriptIsAppearanceIndependent() throws {
         for meeting in DemoFixtures.makeSampleMeetings() {

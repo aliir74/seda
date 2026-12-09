@@ -80,11 +80,22 @@ public actor GoogleCalendarService: CalendarEventsProviding {
         at now: Date,
         graceSeconds: TimeInterval = 300
     ) -> CalendarEventContext? {
-        events.first { event in
+        let candidates = events.filter { event in
             let windowStart = event.startDate.addingTimeInterval(-graceSeconds)
             let windowEnd = event.endDate.addingTimeInterval(graceSeconds)
             return now >= windowStart && now <= windowEnd
         }
+        // A meeting in progress beats one only inside its grace window (the one that just ended,
+        // or the next one starting soon); among grace matches, the nearest wins. Ties keep list order.
+        func distance(_ event: CalendarEventContext) -> TimeInterval {
+            if now < event.startDate { return event.startDate.timeIntervalSince(now) }
+            if now > event.endDate { return now.timeIntervalSince(event.endDate) }
+            return 0
+        }
+        return candidates.enumerated().min { lhs, rhs in
+            let (dl, dr) = (distance(lhs.element), distance(rhs.element))
+            return dl == dr ? lhs.offset < rhs.offset : dl < dr
+        }?.element
     }
 
     private func fetchCalendarEvents(
