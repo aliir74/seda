@@ -49,6 +49,9 @@ final class SedaAppDelegate: NSObject, NSApplicationDelegate {
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
             window.orderFrontRegardless()
+            if args.contains("--demo-record") {
+                appState.startManualRecording(event: nil)
+            }
         }
     }
 }

@@ -1,0 +1,136 @@
+import SedaCore
+import SwiftUI
+
+/// Compact always-on-top pill shown while Seda records: pulsing dot, title, timer, live levels, Stop.
+public struct RecordingPanelView: View {
+    @Bindable var appState: AppState
+    /// Fixed clock for offscreen snapshots; `nil` uses the live clock.
+    let referenceDate: Date?
+
+    @State private var pulse = false
+
+    public init(appState: AppState, referenceDate: Date? = nil) {
+        self.appState = appState
+        self.referenceDate = referenceDate
+    }
+
+    public var body: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                Circle()
+                    .fill(SedaTheme.pink.opacity(0.35))
+                    .frame(width: 18, height: 18)
+                    .scaleEffect(pulse ? 1.0 : 0.55)
+                    .opacity(pulse ? 0 : 1)
+                Circle()
+                    .fill(SedaTheme.pink)
+                    .frame(width: 9, height: 9)
+                    .shadow(color: SedaTheme.pink.opacity(0.9), radius: 4)
+            }
+            .frame(width: 18, height: 18)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(appState.activeMeetingTitle ?? "Recording")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(SedaTheme.textPrimary)
+                    .lineLimit(1)
+                    .frame(maxWidth: 150, alignment: .leading)
+                timerText
+            }
+
+            LevelMeter(level: appState.levelSnapshot.micRMS, color: SedaTheme.indigoText)
+            LevelMeter(level: appState.levelSnapshot.systemRMS, color: SedaTheme.mintText)
+
+            Button {
+                appState.stopRecording()
+            } label: {
+                Image(systemName: "stop.fill")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 24, height: 24)
+                    .background(SedaTheme.pink, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help("Stop recording")
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 8)
+        .padding(.vertical, 8)
+        .background(
+            Capsule(style: .continuous)
+                .fill(Color(red: 0.095, green: 0.098, blue: 0.11).opacity(0.94))
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(SedaTheme.pink.opacity(0.45), lineWidth: 1)
+        )
+        .fixedSize()
+        .preferredColorScheme(.dark)
+        .onAppear {
+            withAnimation(.easeOut(duration: 1.3).repeatForever(autoreverses: false)) {
+                pulse = true
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var timerText: some View {
+        if let referenceDate {
+            elapsedLabel(now: referenceDate)
+        } else {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                elapsedLabel(now: context.date)
+            }
+        }
+    }
+
+    private func elapsedLabel(now: Date) -> some View {
+        Text(Self.formatElapsed(elapsedSeconds(now: now)))
+            .font(.system(size: 11, weight: .medium, design: .monospaced))
+            .foregroundStyle(SedaTheme.pinkText)
+    }
+
+    private func elapsedSeconds(now: Date) -> TimeInterval {
+        guard let started = appState.activeMeetingRecord?.startedAt else {
+            return appState.levelSnapshot.durationSeconds
+        }
+        return now.timeIntervalSince(started)
+    }
+
+    static func formatElapsed(_ seconds: TimeInterval) -> String {
+        let s = max(0, Int(seconds))
+        let h = s / 3600
+        let m = (s % 3600) / 60
+        let sec = s % 60
+        if h > 0 {
+            return String(format: "%d:%02d:%02d", h, m, sec)
+        }
+        return String(format: "%02d:%02d", m, sec)
+    }
+}
+
+/// Five-bar level meter; RMS around 0.2 fills it.
+struct LevelMeter: View {
+    let level: Float
+    let color: Color
+
+    private static let barCount = 5
+
+    var body: some View {
+        let lit = Self.litBars(for: level)
+        HStack(alignment: .center, spacing: 2) {
+            ForEach(0..<Self.barCount, id: \.self) { idx in
+                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                    .fill(idx < lit ? color : Color.white.opacity(0.16))
+                    .frame(width: 2.5, height: CGFloat(6 + idx * 3))
+            }
+        }
+        .frame(height: 18)
+        .animation(.easeOut(duration: 0.12), value: lit)
+    }
+
+    static func litBars(for level: Float) -> Int {
+        let scaled = min(1, max(0, level) * 5)
+        return Int((scaled * Float(barCount)).rounded(.up))
+    }
+}

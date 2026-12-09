@@ -2,7 +2,6 @@ import AppKit
 import Foundation
 import Observation
 import SedaCore
-import UserNotifications
 
 @MainActor
 @Observable
@@ -30,10 +29,12 @@ public final class AppState {
     private let callMonitor: CallAudioMonitor
     private let detector: MeetingDetector
     private let pipeline: MeetingPipeline
+    private let recordingIndicator: any RecordingIndicatorPresenting
 
     private let stagingDirURL: URL
     private var monitorTask: Task<Void, Never>?
     private var calendarTask: Task<Void, Never>?
+    private var levelTask: Task<Void, Never>?
 
     public convenience init(isDemoMode: Bool = false) {
         let secrets = FileSecretStore()
@@ -60,7 +61,8 @@ public final class AppState {
             detector: MeetingDetector(),
             pipeline: pipeline,
             stagingDirectory: Self.defaultStagingDirectory,
-            autoBootstrap: !isDemoMode
+            autoBootstrap: !isDemoMode,
+            recordingIndicator: RecordingIndicatorController()
         )
     }
 
@@ -76,7 +78,8 @@ public final class AppState {
         detector: MeetingDetector,
         pipeline: MeetingPipeline,
         stagingDirectory: URL,
-        autoBootstrap: Bool
+        autoBootstrap: Bool,
+        recordingIndicator: any RecordingIndicatorPresenting = NoopRecordingIndicator()
     ) {
         self.isDemoMode = isDemoMode
         self.configManager = configManager
@@ -89,6 +92,7 @@ public final class AppState {
         self.detector = detector
         self.pipeline = pipeline
         self.stagingDirURL = stagingDirectory
+        self.recordingIndicator = recordingIndicator
 
         if isDemoMode {
             let demo = DemoFixtures.makeSampleMeetings()
@@ -111,6 +115,7 @@ public final class AppState {
                     GoogleAccountConfig(email: "aliirani74@gmail.com", displayName: "Personal")
                 ]
             )
+            requestNotificationPermissionIfBundled()
         } else if autoBootstrap {
             Task { await bootstrap() }
         }
@@ -207,9 +212,13 @@ public final class AppState {
         saveConfig()
     }
 
-    func startManualRecording(event: CalendarEventContext? = nil) {
+    public func startManualRecording(event: CalendarEventContext? = nil) {
         guard !isRecording else { return }
         let title = event?.title ?? "Ad-hoc Meeting"
+        if isDemoMode {
+            beginDemoRecording(title: title, event: event)
+            return
+        }
         Task {
             await detector.manualStart(title: title, event: event)
             await beginCapture(title: title, event: event)
@@ -218,6 +227,10 @@ public final class AppState {
 
     func stopRecording() {
         guard isRecording else { return }
+        if isDemoMode {
+            endDemoRecording()
+            return
+        }
         Task {
             await detector.manualStop()
             await endCaptureAndProcess()
@@ -335,6 +348,8 @@ public final class AppState {
             activeMeetingRecord = record
             meetings.insert(record, at: 0)
             selectedMeetingId = record.id
+            startLevelPolling()
+            recordingIndicator.recordingDidStart(appState: self, title: title)
         } catch {
             statusBannerMessage = "Recording failed: \(error.localizedDescription)"
             await detector.manualStop()
@@ -346,6 +361,8 @@ public final class AppState {
         isRecording = false
         activeMeetingTitle = nil
         activeMeetingRecord = nil
+        stopLevelPolling()
+        recordingIndicator.recordingDidStop()
 
         do {
             let audioURL = try await audioEngine.stopRecording()
@@ -368,6 +385,65 @@ public final class AppState {
         }
     }
 
+    /// Polls mic/system levels ~7x per second so the floating panel's meters feel live.
+    private func startLevelPolling() {
+        levelTask?.cancel()
+        let engine = audioEngine
+        levelTask = Task { [weak self] in
+            while !Task.isCancelled {
+                let snapshot = await engine.currentLevels()
+                guard let self, self.isRecording else { return }
+                self.levelSnapshot = snapshot
+                try? await Task.sleep(nanoseconds: 150_000_000)
+            }
+        }
+    }
+
+    private func stopLevelPolling() {
+        levelTask?.cancel()
+        levelTask = nil
+        levelSnapshot = AudioLevelSnapshot()
+    }
+
+    /// `--demo` recording: no audio hardware, synthetic levels, same banner + floating panel.
+    func beginDemoRecording(title: String, event: CalendarEventContext?) {
+        let record = MeetingRecord(title: title, startedAt: Date(), status: .recording, calendarEvent: event)
+        isRecording = true
+        activeMeetingTitle = title
+        activeMeetingRecord = record
+        meetings.insert(record, at: 0)
+        selectedMeetingId = record.id
+        recordingIndicator.recordingDidStart(appState: self, title: title)
+
+        levelTask?.cancel()
+        levelTask = Task { [weak self] in
+            var tick = 0.0
+            while !Task.isCancelled {
+                guard let self, self.isRecording, let started = self.activeMeetingRecord?.startedAt else { return }
+                tick += 1
+                self.levelSnapshot = AudioLevelSnapshot(
+                    micRMS: Float(0.11 + 0.09 * sin(tick * 0.9)),
+                    systemRMS: Float(0.09 + 0.08 * sin(tick * 0.55 + 1.3)),
+                    durationSeconds: Date().timeIntervalSince(started)
+                )
+                try? await Task.sleep(nanoseconds: 150_000_000)
+            }
+        }
+    }
+
+    func endDemoRecording() {
+        guard var record = activeMeetingRecord else { return }
+        isRecording = false
+        activeMeetingTitle = nil
+        activeMeetingRecord = nil
+        stopLevelPolling()
+        recordingIndicator.recordingDidStop()
+        record.endedAt = Date()
+        record.durationSeconds = record.endedAt!.timeIntervalSince(record.startedAt)
+        record.status = .synced
+        replaceMeetingInList(record)
+    }
+
     private func startBackgroundLoops() {
         calendarTask?.cancel()
         calendarTask = Task {
@@ -380,9 +456,6 @@ public final class AppState {
         monitorTask?.cancel()
         monitorTask = Task {
             while !Task.isCancelled {
-                if isRecording {
-                    levelSnapshot = await audioEngine.currentLevels()
-                }
                 let activeProcs = callMonitor.activeCallProcesses()
                 let actions = await detector.tick(
                     now: Date(),
@@ -435,25 +508,15 @@ public final class AppState {
         }
     }
 
-    private var isRunningInsideAppBundle: Bool {
-        Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
-    }
-
     private func requestNotificationPermissionIfBundled() {
-        guard isRunningInsideAppBundle else { return }
-        Task.detached {
-            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
-        }
+        SedaNotifications.requestAuthorization()
     }
 
     private func postAdHocNotificationIfBundled(bundleId: String) {
-        guard isRunningInsideAppBundle else { return }
-        Task.detached {
-            let content = UNMutableNotificationContent()
-            content.title = "Call detected"
-            content.body = "Start recording this ad-hoc call in Seda? (\(bundleId))"
-            let request = UNNotificationRequest(identifier: "seda-adhoc-\(UUID().uuidString)", content: content, trigger: nil)
-            try? await UNUserNotificationCenter.current().add(request)
-        }
+        SedaNotifications.post(
+            identifier: "seda-adhoc",
+            title: "Call detected",
+            body: "Start recording this ad-hoc call in Seda? (\(bundleId))"
+        )
     }
 }

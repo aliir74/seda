@@ -1,0 +1,168 @@
+import AppKit
+import Foundation
+import SedaCore
+@testable import SedaUI
+import SwiftUI
+import Testing
+
+@MainActor
+private final class SpyIndicator: RecordingIndicatorPresenting {
+    var startedTitles: [String] = []
+    var stopCount = 0
+    func recordingDidStart(appState: AppState, title: String) { startedTitles.append(title) }
+    func recordingDidStop() { stopCount += 1 }
+}
+
+private actor ToggleAudioCapture: AudioCapturing {
+    let failStart: Bool
+    private var url: URL?
+    var isRecording: Bool { url != nil }
+    init(failStart: Bool) { self.failStart = failStart }
+
+    func startRecording(to outputURL: URL, voiceProcessingEnabled: Bool) async throws {
+        if failStart { throw AudioCaptureError.engineAlreadyRunning }
+        try FileManager.default.createDirectory(at: outputURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("m4a".utf8).write(to: outputURL)
+        url = outputURL
+    }
+
+    func currentLevels() async -> AudioLevelSnapshot {
+        AudioLevelSnapshot(micRMS: 0.15, systemRMS: 0.05, durationSeconds: 3)
+    }
+
+    func stopRecording() async throws -> URL {
+        guard let url else { throw AudioCaptureError.notRecording }
+        return url
+    }
+}
+
+private struct FailingSTT: STTProvider {
+    let engineName = "fail"
+    func transcribe(audioURL: URL, hints: TranscriptionHints) async throws -> TranscriptResult {
+        throw AudioCaptureError.notRecording
+    }
+}
+
+@Suite("Recording indicator: banner + floating panel")
+struct RecordingIndicatorTests {
+    @MainActor
+    private func makeState(tmp: URL, failStart: Bool, spy: SpyIndicator) -> AppState {
+        let secrets = InMemorySecretStore()
+        let store = MeetingStore(baseDirectory: tmp.appendingPathComponent("store"))
+        let oauth = GoogleOAuthClient(secrets: secrets)
+        return AppState(
+            isDemoMode: false,
+            configManager: ConfigManager(configURL: tmp.appendingPathComponent("config.json")),
+            secrets: secrets,
+            store: store,
+            audioEngine: ToggleAudioCapture(failStart: failStart),
+            oauthClient: oauth,
+            calendarService: GoogleCalendarService(oauth: oauth, secrets: secrets),
+            callMonitor: CallAudioMonitor(),
+            detector: MeetingDetector(),
+            pipeline: MeetingPipeline(store: store, sttProvider: FailingSTT(), llmProviderFactory: { _ in nil }),
+            stagingDirectory: tmp.appendingPathComponent("staging"),
+            autoBootstrap: false,
+            recordingIndicator: spy
+        )
+    }
+
+    @MainActor
+    @Test("Capture start shows the indicator, stop hides it, live levels poll while recording")
+    func startAndStopDriveIndicator() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let spy = SpyIndicator()
+        let state = makeState(tmp: tmp, failStart: false, spy: spy)
+
+        await state.beginCapture(title: "1-1 Reza", event: nil)
+        #expect(spy.startedTitles == ["1-1 Reza"])
+        #expect(spy.stopCount == 0)
+
+        try await Task.sleep(nanoseconds: 250_000_000)
+        #expect(state.levelSnapshot.micRMS == 0.15)
+
+        await state.endCaptureAndProcess()
+        #expect(spy.stopCount == 1)
+        #expect(!state.isRecording)
+        #expect(state.levelSnapshot == AudioLevelSnapshot())
+    }
+
+    @MainActor
+    @Test("Failed capture start never shows the indicator")
+    func failedStartShowsNothing() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let spy = SpyIndicator()
+        let state = makeState(tmp: tmp, failStart: true, spy: spy)
+
+        await state.beginCapture(title: "Broken", event: nil)
+        #expect(spy.startedTitles.isEmpty)
+        #expect(!state.isRecording)
+        #expect(state.statusBannerMessage?.contains("Recording failed") == true)
+    }
+
+    @MainActor
+    @Test("Demo recording simulates levels and finishes as synced")
+    func demoRecordingLifecycle() async throws {
+        let state = AppState(isDemoMode: true)
+        let before = state.meetings.count
+        state.startManualRecording(event: nil)
+        #expect(state.isRecording)
+        #expect(state.activeMeetingTitle == "Ad-hoc Meeting")
+        try await Task.sleep(nanoseconds: 350_000_000)
+        #expect(state.levelSnapshot.micRMS > 0)
+
+        state.stopRecording()
+        #expect(!state.isRecording)
+        #expect(state.meetings.count == before + 1)
+        #expect(state.meetings.first?.status == .synced)
+        state.endDemoRecording() // no-op when idle
+    }
+
+    @MainActor
+    @Test("Floating panel is a non-activating, all-spaces, always-on-top pill")
+    func panelControllerShowsAndHides() {
+        let panel = RecordingIndicatorController.makePanel()
+        #expect(panel.styleMask.contains(.nonactivatingPanel))
+        #expect(!panel.hidesOnDeactivate)
+        #expect(panel.collectionBehavior.contains(.canJoinAllSpaces))
+        #expect(panel.collectionBehavior.contains(.fullScreenAuxiliary))
+        #expect(panel.level.rawValue >= NSWindow.Level.floating.rawValue)
+
+        let controller = RecordingIndicatorController(postsNotifications: false)
+        let state = AppState(isDemoMode: true)
+        state.activeMeetingTitle = "Panel"
+        controller.recordingDidStart(appState: state, title: "Panel")
+        #expect(controller.isPanelVisible)
+        controller.recordingDidStop()
+        #expect(!controller.isPanelVisible)
+
+        let noop = NoopRecordingIndicator()
+        noop.recordingDidStart(appState: state, title: "x")
+        noop.recordingDidStop()
+        SedaNotifications.post(identifier: "t", title: "t", body: "t") // no-op outside .app
+        SedaNotifications.requestAuthorization()
+    }
+
+    @MainActor
+    @Test("Panel origin, timer format, and level meter math")
+    func helpers() {
+        let origin = RecordingIndicatorController.defaultOrigin(for: NSSize(width: 300, height: 40), on: nil)
+        #expect(origin == NSPoint(x: 1440 - 300 - 16, y: 900 - 40 - 16))
+        #expect(RecordingPanelView.formatElapsed(-3) == "00:00")
+        #expect(RecordingPanelView.formatElapsed(862) == "14:22")
+        #expect(RecordingPanelView.formatElapsed(3725) == "1:02:05")
+        #expect(LevelMeter.litBars(for: 0) == 0)
+        #expect(LevelMeter.litBars(for: 0.04) == 1)
+        #expect(LevelMeter.litBars(for: 0.5) == 5)
+
+        let state = AppState(isDemoMode: true)
+        state.isRecording = true
+        state.levelSnapshot = AudioLevelSnapshot(micRMS: 0.2, systemRMS: 0.1, durationSeconds: 40)
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("panel-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        SedaSnapshotRenderer.renderView(RecordingPanelView(appState: state), size: NSSize(width: 320, height: 60), to: tmp)
+        #expect(FileManager.default.fileExists(atPath: tmp.path))
+    }
+}
