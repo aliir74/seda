@@ -90,13 +90,13 @@ public struct SettingsView: View {
 
                 Text("Set Google Cloud OAuth consent screen to \"In production\" to avoid 7-day Testing token expiration.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SedaTheme.textSecondary)
             }
 
             Section("Connected Google Accounts") {
                 if appState.config.googleAccounts.isEmpty {
                     Text("No accounts connected.")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SedaTheme.textSecondary)
                 } else {
                     ForEach(appState.config.googleAccounts) { account in
                         HStack {
@@ -183,12 +183,12 @@ public struct SettingsView: View {
                                 if let acc = rule.accountEmail, !acc.isEmpty {
                                     Text(acc)
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(SedaTheme.textSecondary)
                                 }
                             }
                             Text(abbreviateHome(rule.outputFolder))
                                 .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(SedaTheme.textSecondary)
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
