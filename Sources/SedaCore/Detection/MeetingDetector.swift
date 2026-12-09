@@ -17,11 +17,16 @@ public enum MeetingDetectorAction: Sendable, Equatable {
 /// - Active calendar event + target call app mic active -> auto-start recording
 /// - No calendar event + target call app mic active for >5s -> 1-click ad-hoc prompt
 /// - Target call app mic inactive for >hangupSilenceTimeoutSeconds -> auto-stop recording
+/// - Manual stop -> that calendar event never auto-starts again, and no ad-hoc prompt until the call ends
 public actor MeetingDetector {
     public private(set) var state: MeetingDetectorState = .idle
     private var adHocMicStartedAt: Date?
     private var micInactiveSince: Date?
     private var dismissedAdHocUntil: Date?
+    /// Events the user stopped by hand; they must not auto-start again while still in their window.
+    public private(set) var suppressedEventIds: Set<String> = []
+    /// Set by a manual stop; cleared once call audio goes quiet, so the same call never re-prompts.
+    public private(set) var suppressedUntilCallEnds = false
 
     public let adHocPromptDelaySeconds: TimeInterval
     public let eventGraceSeconds: TimeInterval
@@ -52,13 +57,18 @@ public actor MeetingDetector {
             micInactiveSince = nil
             guard isCallAudioActive else {
                 adHocMicStartedAt = nil
+                suppressedUntilCallEnds = false
                 return []
             }
 
-            if let event = matchingEvent, config.autoStartScheduledMeetings {
+            if let event = matchingEvent, config.autoStartScheduledMeetings, !suppressedEventIds.contains(event.eventId) {
                 adHocMicStartedAt = nil
                 state = .recordingScheduled(event: event)
                 return [.startScheduledRecording(event)]
+            }
+
+            if suppressedUntilCallEnds {
+                return []
             }
 
             if config.promptAdHocCalls {
@@ -84,7 +94,7 @@ public actor MeetingDetector {
                 return []
             }
             // If a scheduled event comes into window while prompting, upgrade to auto-start
-            if let event = matchingEvent, config.autoStartScheduledMeetings {
+            if let event = matchingEvent, config.autoStartScheduledMeetings, !suppressedEventIds.contains(event.eventId) {
                 adHocMicStartedAt = nil
                 state = .recordingScheduled(event: event)
                 return [.startScheduledRecording(event)]
@@ -132,7 +142,12 @@ public actor MeetingDetector {
         }
     }
 
+    /// A user stop (or a failed start). Without suppression the next tick would start the same call again.
     public func manualStop() {
+        if case .recordingScheduled(let event) = state {
+            suppressedEventIds.insert(event.eventId)
+        }
+        suppressedUntilCallEnds = true
         adHocMicStartedAt = nil
         micInactiveSince = nil
         state = .idle
