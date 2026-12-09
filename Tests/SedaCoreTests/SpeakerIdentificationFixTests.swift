@@ -1,0 +1,322 @@
+@preconcurrency import AVFoundation
+import Foundation
+import Testing
+@testable import SedaCore
+
+// Regression tests for the Eng Daily (2026-12-09) bugs: the local user was missing (mic channel
+// recorded as zeros) and one remote person was split into two speakers.
+
+/// Deinterleaved Float32 format; more than 2 channels needs an explicit layout (like the VP tap).
+private func pcmFormat(channels: AVAudioChannelCount, sampleRate: Double) -> AVAudioFormat {
+    if channels <= 2 {
+        return AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: channels, interleaved: false)!
+    }
+    let layout = AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | UInt32(channels))!
+    return AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, interleaved: false, channelLayout: layout)
+}
+
+private func sineBuffer(channels: AVAudioChannelCount, sampleRate: Double, frames: AVAudioFrameCount) -> AVAudioPCMBuffer {
+    let format = pcmFormat(channels: channels, sampleRate: sampleRate)
+    let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames)!
+    buffer.frameLength = frames
+    for ch in 0..<Int(channels) {
+        let data = buffer.floatChannelData![ch]
+        for i in 0..<Int(frames) {
+            data[i] = 0.5 * Float(sin(2 * Double.pi * 440 * Double(i) / sampleRate))
+        }
+    }
+    return buffer
+}
+
+private func rms(_ samples: [Float]) -> Float {
+    guard !samples.isEmpty else { return 0 }
+    return sqrt(samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count))
+}
+
+private struct ThrowingLLM: LLMProvider {
+    func complete(systemPrompt: String, userPrompt: String) async throws -> String {
+        throw LLMError.apiError(404, "models/gemini-2.5-flash is no longer available")
+    }
+}
+
+private final class PromptCapturingLLM: LLMProvider, @unchecked Sendable {
+    private let lock = NSLock()
+    private var prompts: [String] = []
+    let response: String
+    init(response: String) { self.response = response }
+    var lastPrompt: String? { lock.withLock { prompts.last } }
+    func complete(systemPrompt: String, userPrompt: String) async throws -> String {
+        lock.withLock { prompts.append(systemPrompt + "\n" + userPrompt) }
+        return response
+    }
+}
+
+private struct FixedSTT: STTProvider {
+    let engineName = "fixed"
+    let result: TranscriptResult
+    func transcribe(audioURL: URL, hints: TranscriptionHints) async throws -> TranscriptResult { result }
+}
+
+private let engDaily: CalendarEventContext = {
+    let now = Date(timeIntervalSince1970: 1_765_200_000)
+    return CalendarEventContext(
+        eventId: "eng-daily",
+        accountEmail: "ali@ovou.com",
+        calendarId: "primary",
+        calendarName: "ali@ovou.com",
+        title: "Eng Daily",
+        startDate: now,
+        endDate: now.addingTimeInterval(1800),
+        attendees: [
+            Attendee(email: "ali@ovou.com", isSelf: true),
+            Attendee(email: "zahra@ovou.com", isSelf: false),
+            Attendee(email: "amir.zare@novaan.studio", isSelf: false),
+            Attendee(email: "reza@ovou.com", isSelf: false)
+        ]
+    )
+}()
+
+private let splitTranscript = TranscriptResult(
+    engineName: "elevenlabs-scribe-v2",
+    utterances: [
+        Utterance(speakerId: "ch1_speaker_1", startTime: 7, endTime: 9, text: "Salam, Zahra. How is everything?", channel: 1),
+        Utterance(speakerId: "ch1_speaker_0", startTime: 9, endTime: 10, text: "You good?", channel: 1),
+        Utterance(speakerId: "ch1_speaker_2", startTime: 370, endTime: 372, text: "This is an old user", channel: 1),
+        Utterance(speakerId: "ch1_speaker_1", startTime: 493, endTime: 495, text: "Zahra, do you mind if you explain-", channel: 1),
+        Utterance(speakerId: "ch1_speaker_2", startTime: 498, endTime: 500, text: "I have two questions.", channel: 1)
+    ],
+    durationSeconds: 1147
+)
+
+@Suite("Speaker identification fixes")
+struct SpeakerIdentificationFixTests {
+    // MARK: Mic channel
+
+    @Test("Voice-processing 3-channel mic buffer downmixes to audible 48 kHz mono, not zeros")
+    func threeChannelDownmixIsAudible() {
+        let downmixer = MicDownmixer(
+            sourceFormat: pcmFormat(channels: 3, sampleRate: 44_100),
+            targetSampleRate: 48_000
+        )
+        var output: [Float] = []
+        for _ in 0..<10 {
+            output += downmixer.downmix(sineBuffer(channels: 3, sampleRate: 44_100, frames: 4410))
+        }
+        // 1 s of 44.1 kHz input becomes about 1 s at 48 kHz (minus converter latency).
+        #expect(output.count > 46_000)
+        #expect(rms(output) > 0.2)
+    }
+
+    @Test("Mono mic at the target rate passes through unchanged")
+    func monoSameRatePassThrough() {
+        let downmixer = MicDownmixer(
+            sourceFormat: AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false)!,
+            targetSampleRate: 48_000
+        )
+        let buffer = sineBuffer(channels: 1, sampleRate: 48_000, frames: 2048)
+        let out = downmixer.downmix(buffer)
+        #expect(out.count == 2048)
+        #expect(out == Array(UnsafeBufferPointer(start: buffer.floatChannelData![0], count: 2048)))
+    }
+
+    @Test("Empty buffer yields no samples")
+    func emptyBuffer() {
+        let format = pcmFormat(channels: 3, sampleRate: 44_100)
+        let downmixer = MicDownmixer(sourceFormat: format, targetSampleRate: 48_000)
+        let empty = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16)!
+        #expect(downmixer.downmix(empty).isEmpty)
+    }
+
+    // MARK: STT hints
+
+    @Test("Pipeline no longer sends the invitee count as num_speakers")
+    func pipelineSendsNoSpeakerCountHint() async throws {
+        final class HintRecorder: STTProvider, @unchecked Sendable {
+            let engineName = "recorder"
+            private let lock = NSLock()
+            private var seen: [TranscriptionHints] = []
+            var hints: TranscriptionHints? { lock.withLock { seen.first } }
+            func transcribe(audioURL: URL, hints: TranscriptionHints) async throws -> TranscriptResult {
+                lock.withLock { seen.append(hints) }
+                return splitTranscript
+            }
+        }
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        let audio = tmp.appendingPathComponent("a.m4a")
+        try Data("x".utf8).write(to: audio)
+
+        let recorder = HintRecorder()
+        let pipeline = MeetingPipeline(
+            store: MeetingStore(baseDirectory: tmp.appendingPathComponent("store")),
+            sttProvider: recorder,
+            llmProviderFactory: { _ in nil }
+        )
+        let config = SedaConfig(userDisplayName: "Ali", defaultOutputFolder: tmp.appendingPathComponent("vault").path)
+        _ = try await pipeline.processCompletedRecording(
+            meeting: MeetingRecord(title: "Eng Daily", startedAt: Date(), calendarEvent: engDaily),
+            recordedAudioURL: audio,
+            config: config
+        )
+        #expect(recorder.hints != nil)
+        #expect(recorder.hints?.expectedSpeakerCount == nil)
+    }
+
+    // MARK: Attribution
+
+    @Test("LLM can give two diarized IDs the same name; they show as one speaker")
+    func splitPersonMergesIntoOneGroup() async {
+        let llm = PromptCapturingLLM(response: """
+        {"ch1_speaker_0": {"name": "zahra", "confidence": 0.95, "reason": "Greeted as Zahra"},
+         "ch1_speaker_1": {"name": "amir.zare", "confidence": 0.9, "reason": "Runs the meeting"},
+         "ch1_speaker_2": {"name": "Zahra", "confidence": 0.95, "reason": "Answers 'Zahra, do you mind'"}}
+        """)
+        let result = await SpeakerAttributor().attributeWithDiagnostics(
+            transcript: splitTranscript, calendarEvent: engDaily, userDisplayName: "Ali", llm: llm
+        )
+        #expect(result.warning == nil)
+
+        var record = MeetingRecord(title: "Eng Daily", startedAt: Date(), speakerMappings: result.mappings)
+        record.status = .needsReview
+        #expect(record.speakerGroups.count == 2)
+        #expect(record.speakerGroups[0].speakerIds == ["ch1_speaker_1"])
+        #expect(Set(record.speakerGroups[1].speakerIds) == ["ch1_speaker_0", "ch1_speaker_2"])
+        #expect(record.resolvedSpeakerNames == ["amir.zare", "zahra"])
+        #expect(record.unconfirmedSpeakerCount == 0)
+
+        // The prompt carries the full conversation, so names said aloud are evidence.
+        let prompt = llm.lastPrompt ?? ""
+        #expect(prompt.contains("[08:13] ch1_speaker_1: Zahra, do you mind if you explain-"))
+        #expect(prompt.contains("split ONE person into several speaker IDs"))
+    }
+
+    @Test("A failing LLM call surfaces a warning instead of vanishing")
+    func llmFailureSurfacesWarning() async {
+        let result = await SpeakerAttributor().attributeWithDiagnostics(
+            transcript: splitTranscript, calendarEvent: engDaily, userDisplayName: "Ali", llm: ThrowingLLM()
+        )
+        #expect(result.mappings.map(\.displayName) == ["Speaker 1", "Speaker 2", "Speaker 3"])
+        #expect(result.warning?.contains("HTTP 404") == true)
+    }
+
+    @Test("Invalid JSON from the LLM surfaces a warning")
+    func invalidJSONSurfacesWarning() async {
+        let result = await SpeakerAttributor().attributeWithDiagnostics(
+            transcript: splitTranscript, calendarEvent: engDaily, userDisplayName: "Ali",
+            llm: PromptCapturingLLM(response: "sorry, no idea")
+        )
+        #expect(result.warning?.contains("valid JSON") == true)
+    }
+
+    @Test("Long transcripts are truncated but keep excerpts for every speaker")
+    func longTranscriptKeepsEverySpeaker() {
+        var utterances: [Utterance] = []
+        for i in 0..<2000 {
+            utterances.append(Utterance(speakerId: "ch1_speaker_0", startTime: Double(i), endTime: Double(i) + 1,
+                                        text: String(repeating: "word ", count: 20), channel: 1))
+        }
+        utterances.append(Utterance(speakerId: "ch1_speaker_9", startTime: 5000, endTime: 5001, text: "late joiner", channel: 1))
+        utterances.append(Utterance(speakerId: "ch0_local", startTime: 5002, endTime: 5003, text: "welcome", channel: 0))
+        let text = SpeakerAttributor.transcriptForPrompt(
+            TranscriptResult(engineName: "t", utterances: utterances, durationSeconds: 5003),
+            userDisplayName: "Ali"
+        )
+        #expect(text.count <= SpeakerAttributor.transcriptCharacterBudget + 200)
+        #expect(text.contains("[... transcript truncated ...]"))
+        #expect(text.contains("ch1_speaker_9: late joiner"))
+        #expect(text.contains("ch0_local (Ali): welcome"))
+    }
+
+    // MARK: Grouping and rename
+
+    @Test("Renaming a guessed speaker to an existing name merges it; renaming the group renames all IDs")
+    func manualRenameMergesAndGroupRename() {
+        var record = MeetingRecord(
+            title: "Eng Daily",
+            startedAt: Date(),
+            status: .needsReview,
+            speakerMappings: [
+                SpeakerMapping(speakerId: "ch1_speaker_0", displayName: "zahra", confidence: 1, source: .manual),
+                SpeakerMapping(speakerId: "ch1_speaker_1", displayName: "amir.zare", confidence: 1, source: .manual),
+                SpeakerMapping(speakerId: "ch1_speaker_2", displayName: "Speaker 3", confidence: 0, source: .llm)
+            ]
+        )
+        #expect(record.speakerGroups.count == 3)
+        #expect(record.unconfirmedSpeakerCount == 1)
+
+        record.renameSpeakerGroup(containing: "ch1_speaker_2", to: "zahra")
+        #expect(record.speakerGroups.count == 2)
+        #expect(record.status == .synced)
+
+        record.renameSpeakerGroup(containing: "ch1_speaker_0", to: "Zahra Ahmadi")
+        #expect(record.resolvedSpeakerName(for: "ch1_speaker_2") == "Zahra Ahmadi")
+        #expect(record.resolvedSpeakerName(for: "ch1_speaker_1") == "amir.zare")
+
+        record.renameSpeakerGroup(containing: "ch1_unknown", to: "Reza")
+        #expect(record.resolvedSpeakerName(for: "ch1_unknown") == "Reza")
+    }
+
+    @Test("A group stays unconfirmed while any of its IDs is still a guess")
+    func groupWithGuessNeedsConfirmation() {
+        let record = MeetingRecord(
+            title: "x",
+            startedAt: Date(),
+            speakerMappings: [
+                SpeakerMapping(speakerId: "a", displayName: "zahra", confidence: 0.95, source: .llm),
+                SpeakerMapping(speakerId: "b", displayName: "zahra", confidence: 0.5, source: .llm, reason: "weak")
+            ]
+        )
+        let group = record.speakerGroups[0]
+        #expect(group.needsConfirmation)
+        #expect(group.confidence == 0.5)
+        #expect(group.reason == "weak")
+        #expect(group.id == "a")
+        #expect(!group.isLocal)
+    }
+
+    // MARK: Notices
+
+    @Test("Silent mic and failed attribution both become notices on the meeting")
+    func pipelineRecordsNotices() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        let audio = tmp.appendingPathComponent("a.m4a")
+        try Data("x".utf8).write(to: audio)
+
+        let silentMic = TranscriptResult(
+            engineName: "elevenlabs-scribe-v2",
+            utterances: splitTranscript.utterances,
+            durationSeconds: 1147,
+            micChannelSilent: true
+        )
+        let pipeline = MeetingPipeline(
+            store: MeetingStore(baseDirectory: tmp.appendingPathComponent("store")),
+            sttProvider: FixedSTT(result: silentMic),
+            llmProviderFactory: { _ in ThrowingLLM() }
+        )
+        let config = SedaConfig(userDisplayName: "Ali", defaultOutputFolder: tmp.appendingPathComponent("vault").path)
+        let processed = try await pipeline.processCompletedRecording(
+            meeting: MeetingRecord(title: "Eng Daily", startedAt: Date(), calendarEvent: engDaily),
+            recordedAudioURL: audio,
+            config: config
+        )
+        let notices = processed.notices ?? []
+        #expect(notices.count == 2)
+        #expect(notices[0].contains("microphone channel was silent"))
+        #expect(notices[1].contains("HTTP 404"))
+    }
+
+    @Test("Records saved before notices/micChannelSilent existed still decode")
+    func legacyRecordDecodes() throws {
+        let legacy = """
+        {"id":"CA6B40D4-E152-49A8-B48A-1959EBE5B58B","title":"Eng Daily","startedAt":0,"durationSeconds":0,
+         "status":"needsReview","speakerMappings":[],"pinAudio":false,"updatedAt":0,
+         "transcript":{"engineName":"x","utterances":[],"durationSeconds":1}}
+        """
+        let record = try JSONDecoder().decode(MeetingRecord.self, from: Data(legacy.utf8))
+        #expect(record.notices == nil)
+        #expect(record.transcript?.micChannelSilent == nil)
+    }
+}

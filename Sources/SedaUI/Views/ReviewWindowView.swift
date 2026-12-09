@@ -265,6 +265,11 @@ public struct ReviewWindowView: View {
                     audioPlayer.load(audioPath: meeting.audioPath, fallbackDuration: meeting.durationSeconds)
                 }
 
+            // Non-fatal processing problems (silent mic, failed speaker naming)
+            if let notices = meeting.notices, !notices.isEmpty {
+                noticesBanner(notices)
+            }
+
             // Speaker Chips Bar
             if !meeting.speakerMappings.isEmpty {
                 speakerChipsBar(meeting)
@@ -336,24 +341,39 @@ public struct ReviewWindowView: View {
                     .foregroundStyle(SedaTheme.textMuted)
                     .padding(.trailing, 2)
 
-                ForEach(meeting.speakerMappings) { mapping in
-                    speakerChip(mapping: mapping, meeting: meeting)
+                ForEach(meeting.speakerGroups) { group in
+                    speakerChip(group: group, meeting: meeting)
                 }
             }
         }
     }
 
-    private func speakerChip(mapping: SpeakerMapping, meeting: MeetingRecord) -> some View {
-        let isLocal = mapping.speakerId == "ch0_local"
-        let isGuess = mapping.needsConfirmation
+    func noticesBanner(_ notices: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(notices, id: \.self) { notice in
+                Label(notice, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(SedaTheme.amberText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(SedaTheme.amber.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func speakerChip(group: SpeakerGroup, meeting: MeetingRecord) -> some View {
+        let mapping = group.primary
+        let isLocal = group.isLocal
+        let isGuess = group.needsConfirmation
         let color = SedaTheme.speakerColor(for: mapping.speakerId, needsConfirmation: isGuess)
         let label: String = {
-            if isLocal { return "\(mapping.displayName) · Mic" }
+            if isLocal { return "\(group.displayName) · Mic" }
             if isGuess {
-                let pct = Int((mapping.confidence * 100).rounded())
-                return "\(mapping.displayName)? \(pct)%"
+                let pct = Int((group.confidence * 100).rounded())
+                return "\(group.displayName)? \(pct)%"
             }
-            return mapping.displayName
+            return group.displayName
         }()
 
         return Button {
@@ -398,12 +418,18 @@ public struct ReviewWindowView: View {
     }
 
     func speakerRenamePopover(mapping: SpeakerMapping, meeting: MeetingRecord) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Assign Speaker (\(mapping.speakerId))")
+        let groupIds = meeting.speakerIdsInGroup(of: mapping.speakerId)
+        let reason = meeting.speakerGroups.first { $0.speakerIds.contains(mapping.speakerId) }?.reason ?? mapping.reason
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("Assign Speaker (\(groupIds.joined(separator: ", ")))")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(SedaTheme.textSecondary)
 
-            if let reason = mapping.reason, !reason.isEmpty {
+            Text("Pick a name already used by another speaker to merge them.")
+                .font(.caption2)
+                .foregroundStyle(SedaTheme.textSecondary)
+
+            if let reason, !reason.isEmpty {
                 Text("Hint: \(reason)")
                     .font(.caption2)
                     .foregroundStyle(SedaTheme.textSecondary)

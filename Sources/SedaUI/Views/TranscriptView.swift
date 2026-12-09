@@ -40,7 +40,8 @@ struct TranscriptView: View {
         let mapping = meeting.speakerMappings.first { $0.speakerId == utterance.speakerId }
         let speakerName = mapping?.displayName ?? utterance.speakerId
         let needsConfirm = mapping?.needsConfirmation ?? false
-        let accent = SedaTheme.speakerColor(for: utterance.speakerId, needsConfirmation: needsConfirm)
+        let colorKey = meeting.speakerIdsInGroup(of: utterance.speakerId).first ?? utterance.speakerId
+        let accent = SedaTheme.speakerColor(for: colorKey, needsConfirmation: needsConfirm)
         let isRTL = Self.containsPersianOrArabic(utterance.text)
 
         return VStack(alignment: .leading, spacing: 6) {

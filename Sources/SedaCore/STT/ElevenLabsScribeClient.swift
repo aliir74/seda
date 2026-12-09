@@ -82,7 +82,8 @@ public struct ElevenLabsScribeClient: STTProvider {
             engineName: engineName,
             languageCode: detectedLanguage,
             utterances: utterances,
-            durationSeconds: split.durationSeconds
+            durationSeconds: split.durationSeconds,
+            micChannelSilent: split.leftURL == nil
         )
     }
 

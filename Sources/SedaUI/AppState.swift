@@ -245,15 +245,7 @@ public final class AppState {
 
         if isDemoMode {
             if let idx = meetings.firstIndex(where: { $0.id == meetingId }) {
-                if let spkIdx = meetings[idx].speakerMappings.firstIndex(where: { $0.speakerId == speakerId }) {
-                    meetings[idx].speakerMappings[spkIdx].displayName = trimmed
-                    meetings[idx].speakerMappings[spkIdx].confidence = 1.0
-                    meetings[idx].speakerMappings[spkIdx].source = .manual
-                    meetings[idx].speakerMappings[spkIdx].reason = nil
-                }
-                if meetings[idx].status == .needsReview && meetings[idx].unconfirmedSpeakerCount == 0 {
-                    meetings[idx].status = .synced
-                }
+                meetings[idx].renameSpeakerGroup(containing: speakerId, to: trimmed)
             }
             return
         }

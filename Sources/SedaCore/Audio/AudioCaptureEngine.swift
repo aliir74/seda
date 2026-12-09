@@ -7,15 +7,9 @@ private final class AudioCaptureCoordinator: @unchecked Sendable {
     private let audioEngine = AVAudioEngine()
     private let systemTap = CoreAudioTapCapture()
     private var writer: DualChannelWriter?
-    private var micConverter: AVAudioConverter?
+    private var micDownmixer: MicDownmixer?
     private var configObserver: NSObjectProtocol?
     private var isVoiceProcessingEnabled: Bool = true
-    private let targetMonoFormat = AVAudioFormat(
-        commonFormat: .pcmFormatFloat32,
-        sampleRate: DualChannelWriter.sampleRate,
-        channels: 1,
-        interleaved: false
-    )!
 
     func start(outputURL: URL, voiceProcessingEnabled: Bool) throws {
         self.isVoiceProcessingEnabled = voiceProcessingEnabled
@@ -67,11 +61,12 @@ private final class AudioCaptureCoordinator: @unchecked Sendable {
         }
 
         let tapFormat = inputNode.outputFormat(forBus: 0)
-        self.micConverter = AVAudioConverter(from: tapFormat, to: targetMonoFormat)
+        // Voice processing makes the tap 3-channel; MicDownmixer takes channel 0 before resampling.
+        self.micDownmixer = MicDownmixer(sourceFormat: tapFormat, targetSampleRate: DualChannelWriter.sampleRate)
 
         inputNode.installTap(onBus: 0, bufferSize: 2048, format: tapFormat) { [weak self] buffer, _ in
-            guard let self, let writer = self.writer else { return }
-            let mono = self.convertToMono48k(buffer: buffer)
+            guard let self, let writer = self.writer, let downmixer = self.micDownmixer else { return }
+            let mono = downmixer.downmix(buffer)
             if !mono.isEmpty {
                 writer.appendLeft(mono)
             }
@@ -87,7 +82,7 @@ private final class AudioCaptureCoordinator: @unchecked Sendable {
         }
         audioEngine.inputNode.removeTap(onBus: 0)
         audioEngine.stop()
-        micConverter = nil
+        micDownmixer = nil
     }
 
     func levelSnapshot() -> AudioLevelSnapshot {
@@ -103,36 +98,6 @@ private final class AudioCaptureCoordinator: @unchecked Sendable {
         }
         self.writer = nil
         return try await writer.finish()
-    }
-
-    private func convertToMono48k(buffer: AVAudioPCMBuffer) -> [Float] {
-        guard buffer.frameLength > 0 else { return [] }
-        if let converter = micConverter {
-            let ratio = targetMonoFormat.sampleRate / buffer.format.sampleRate
-            let outCapacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 64
-            guard let outBuffer = AVAudioPCMBuffer(pcmFormat: targetMonoFormat, frameCapacity: outCapacity) else {
-                return []
-            }
-            var error: NSError?
-            var consumed = false
-            converter.convert(to: outBuffer, error: &error) { _, outStatus in
-                if consumed {
-                    outStatus.pointee = .noDataNow
-                    return nil
-                }
-                consumed = true
-                outStatus.pointee = .haveData
-                return buffer
-            }
-            if error == nil, let ch = outBuffer.floatChannelData?[0], outBuffer.frameLength > 0 {
-                return Array(UnsafeBufferPointer(start: ch, count: Int(outBuffer.frameLength)))
-            }
-        }
-
-        if let ch = buffer.floatChannelData?[0] {
-            return Array(UnsafeBufferPointer(start: ch, count: Int(buffer.frameLength)))
-        }
-        return []
     }
 }
 
