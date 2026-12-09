@@ -6,6 +6,8 @@ import UserNotifications
 @MainActor
 public protocol RecordingIndicatorPresenting {
     func recordingDidStart(appState: AppState, title: String)
+    /// The calendar event's end time passed while still recording: suggest stopping.
+    func meetingDidReachScheduledEnd(appState: AppState, title: String, endedAt: Date)
     func recordingDidStop()
 }
 
@@ -42,6 +44,38 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
             )
         }
         showPanel(appState: appState)
+    }
+
+    public func meetingDidReachScheduledEnd(appState: AppState, title: String, endedAt: Date) {
+        if postsNotifications {
+            SedaNotifications.onStopRecordingRequested = { [weak appState] in appState?.stopRecording() }
+            SedaNotifications.post(
+                identifier: "seda-meeting-over",
+                title: "Meeting is over",
+                body: Self.meetingOverBody(title: title, endedAt: endedAt),
+                categoryIdentifier: SedaNotifications.meetingOverCategory,
+                stillRelevant: { [weak appState] in appState?.isRecording == true }
+            )
+        }
+        refitPanel()
+    }
+
+    static func meetingOverBody(title: String, endedAt: Date) -> String {
+        let time = endedAt.formatted(date: .omitted, time: .shortened)
+        return "\(title) was scheduled to end at \(time). Still recording; stop now?"
+    }
+
+    /// The pill grows when it shows "Meeting over"; keep its top-right corner where it was.
+    private func refitPanel() {
+        guard let panel, let content = panel.contentView else { return }
+        content.layoutSubtreeIfNeeded()
+        let size = content.fittingSize
+        let old = panel.frame
+        panel.setFrame(NSRect(x: old.maxX - size.width, y: old.maxY - size.height, width: size.width, height: size.height), display: true)
+    }
+
+    var panelSize: NSSize {
+        panel?.frame.size ?? .zero
     }
 
     public func recordingDidStop() {
@@ -100,6 +134,7 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
 public struct NoopRecordingIndicator: RecordingIndicatorPresenting {
     public init() {}
     public func recordingDidStart(appState: AppState, title: String) {}
+    public func meetingDidReachScheduledEnd(appState: AppState, title: String, endedAt: Date) {}
     public func recordingDidStop() {}
 }
 
@@ -112,10 +147,28 @@ public enum SedaNotifications {
     /// Lets banners show while Seda itself is frontmost (Inspector or popover open).
     private static let foregroundDelegate = ForegroundBannerDelegate()
 
+    public static let meetingOverCategory = "seda-meeting-over"
+    public static let stopRecordingAction = "seda-stop-recording"
+
+    /// Called when the user clicks "Stop recording" on the meeting-over banner.
+    @MainActor public static var onStopRecordingRequested: (@MainActor () -> Void)?
+
+    @MainActor
+    static func handleResponse(actionIdentifier: String) {
+        guard actionIdentifier == stopRecordingAction else { return }
+        onStopRecordingRequested?()
+        onStopRecordingRequested = nil
+    }
+
     @MainActor
     public static func requestAuthorization() {
         guard isRunningInsideAppBundle else { return }
-        UNUserNotificationCenter.current().delegate = foregroundDelegate
+        let center = UNUserNotificationCenter.current()
+        center.delegate = foregroundDelegate
+        let stop = UNNotificationAction(identifier: stopRecordingAction, title: "Stop recording", options: [])
+        center.setNotificationCategories([
+            UNNotificationCategory(identifier: meetingOverCategory, actions: [stop], intentIdentifiers: [])
+        ])
         Task.detached {
             _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
         }
@@ -126,6 +179,7 @@ public enum SedaNotifications {
         identifier: String,
         title: String,
         body: String,
+        categoryIdentifier: String? = nil,
         stillRelevant: (@MainActor @Sendable () -> Bool)? = nil
     ) {
         guard isRunningInsideAppBundle else { return }
@@ -140,6 +194,9 @@ public enum SedaNotifications {
             let content = UNMutableNotificationContent()
             content.title = title
             content.body = body
+            if let categoryIdentifier {
+                content.categoryIdentifier = categoryIdentifier
+            }
             let request = UNNotificationRequest(identifier: "\(identifier)-\(UUID().uuidString)", content: content, trigger: nil)
             try? await center.add(request)
         }
@@ -157,5 +214,15 @@ private final class ForegroundBannerDelegate: NSObject, UNUserNotificationCenter
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
         [.banner, .list, .sound]
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse
+    ) async {
+        let action = response.actionIdentifier
+        await MainActor.run {
+            SedaNotifications.handleResponse(actionIdentifier: action)
+        }
     }
 }

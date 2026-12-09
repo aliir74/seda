@@ -50,7 +50,7 @@ final class SedaAppDelegate: NSObject, NSApplicationDelegate {
             window.makeKeyAndOrderFront(nil)
             window.orderFrontRegardless()
             if args.contains("--demo-record") {
-                appState.startManualRecording(event: nil)
+                appState.startManualRecording(event: AppState.demoLiveEvent(endingIn: 8))
             }
         }
     }

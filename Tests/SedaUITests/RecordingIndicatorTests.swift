@@ -9,7 +9,9 @@ import Testing
 private final class SpyIndicator: RecordingIndicatorPresenting {
     var startedTitles: [String] = []
     var stopCount = 0
+    var meetingOverTitles: [String] = []
     func recordingDidStart(appState: AppState, title: String) { startedTitles.append(title) }
+    func meetingDidReachScheduledEnd(appState: AppState, title: String, endedAt: Date) { meetingOverTitles.append(title) }
     func recordingDidStop() { stopCount += 1 }
 }
 
@@ -91,6 +93,45 @@ struct RecordingIndicatorTests {
     }
 
     @MainActor
+    @Test("Meeting-over suggestion fires once when the event's end passes, never for ad-hoc")
+    func meetingOverFiresOnce() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let spy = SpyIndicator()
+        let state = makeState(tmp: tmp, failStart: false, spy: spy)
+
+        let event = AppState.demoLiveEvent(endingIn: 0.3)
+        await state.beginCapture(title: event.title, event: event)
+        #expect(!state.scheduledEndPassed)
+        try await Task.sleep(nanoseconds: 700_000_000)
+        #expect(state.scheduledEndPassed)
+        #expect(spy.meetingOverTitles == ["Design Review"])
+        state.checkScheduledEnd(now: Date().addingTimeInterval(60))
+        #expect(spy.meetingOverTitles.count == 1)
+        await state.endCaptureAndProcess()
+        #expect(!state.scheduledEndPassed)
+
+        await state.beginCapture(title: "Ad-hoc", event: nil)
+        state.checkScheduledEnd(now: Date().addingTimeInterval(86_400))
+        #expect(spy.meetingOverTitles.count == 1)
+        await state.endCaptureAndProcess()
+    }
+
+    @MainActor
+    @Test("Stop action on the meeting-over banner stops recording exactly once")
+    func stopActionRoutesToHandler() {
+        var calls = 0
+        SedaNotifications.onStopRecordingRequested = { calls += 1 }
+        SedaNotifications.handleResponse(actionIdentifier: "com.apple.UNNotificationDefaultActionIdentifier")
+        #expect(calls == 0)
+        SedaNotifications.handleResponse(actionIdentifier: SedaNotifications.stopRecordingAction)
+        #expect(calls == 1)
+        SedaNotifications.handleResponse(actionIdentifier: SedaNotifications.stopRecordingAction)
+        #expect(calls == 1)
+        #expect(RecordingIndicatorController.meetingOverBody(title: "1-1 Reza", endedAt: Date()).hasPrefix("1-1 Reza was scheduled to end at "))
+    }
+
+    @MainActor
     @Test("Failed capture start never shows the indicator")
     func failedStartShowsNothing() async throws {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -122,6 +163,12 @@ struct RecordingIndicatorTests {
         #expect(state.meetings.count == before + 1)
         #expect(state.meetings.first?.status == .synced)
         state.endDemoRecording() // no-op when idle
+
+        state.startManualRecording(event: AppState.demoLiveEvent(endingIn: 0.2))
+        try await Task.sleep(nanoseconds: 500_000_000)
+        #expect(state.scheduledEndPassed)
+        state.stopRecording()
+        #expect(!state.scheduledEndPassed)
     }
 
     @MainActor
@@ -142,12 +189,17 @@ struct RecordingIndicatorTests {
         controller.recordingDidStart(appState: state, title: "Panel")
         #expect(controller.isPanelVisible)
         #expect(controller.installedContentAcceptsFirstMouse)
+        let before = controller.panelSize
+        state.scheduledEndPassed = true
+        controller.meetingDidReachScheduledEnd(appState: state, title: "Panel", endedAt: Date())
+        #expect(controller.panelSize.width > before.width)
         controller.recordingDidStop()
         #expect(!controller.isPanelVisible)
         #expect(!controller.hasPanelContent)
 
         let noop = NoopRecordingIndicator()
         noop.recordingDidStart(appState: state, title: "x")
+        noop.meetingDidReachScheduledEnd(appState: state, title: "x", endedAt: Date())
         noop.recordingDidStop()
         SedaNotifications.post(identifier: "t", title: "t", body: "t") // no-op outside .app
         SedaNotifications.requestAuthorization()

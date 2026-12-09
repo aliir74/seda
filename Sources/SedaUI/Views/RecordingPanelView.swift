@@ -35,7 +35,15 @@ public struct RecordingPanelView: View {
                     .foregroundStyle(SedaTheme.textPrimary)
                     .lineLimit(1)
                     .frame(maxWidth: 150, alignment: .leading)
-                timerText
+                HStack(spacing: 5) {
+                    timerText
+                    if appState.scheduledEndPassed {
+                        Text("Meeting over")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(SedaTheme.amberText)
+                            .lineLimit(1)
+                    }
+                }
             }
 
             LevelMeter(level: appState.levelSnapshot.micRMS, color: SedaTheme.indigoText)

@@ -14,6 +14,8 @@ public final class AppState {
     public var isRecording: Bool = false
     /// Set once audio capture has actually started; drives the floating panel's timer.
     public var captureStartedAt: Date?
+    /// True once the recorded calendar event's end time has passed; the pill shows "Meeting over".
+    public var scheduledEndPassed: Bool = false
     public var activeMeetingTitle: String?
     public var activeMeetingRecord: MeetingRecord?
     public var levelSnapshot: AudioLevelSnapshot = AudioLevelSnapshot()
@@ -227,7 +229,7 @@ public final class AppState {
         }
     }
 
-    func stopRecording() {
+    public func stopRecording() {
         guard isRecording else { return }
         if isDemoMode {
             endDemoRecording()
@@ -351,6 +353,7 @@ public final class AppState {
             meetings.insert(record, at: 0)
             selectedMeetingId = record.id
             captureStartedAt = Date()
+            scheduledEndPassed = false
             startLevelPolling()
             recordingIndicator.recordingDidStart(appState: self, title: title)
         } catch {
@@ -365,6 +368,7 @@ public final class AppState {
         activeMeetingTitle = nil
         activeMeetingRecord = nil
         captureStartedAt = nil
+        scheduledEndPassed = false
         stopLevelPolling()
         recordingIndicator.recordingDidStop()
 
@@ -398,9 +402,31 @@ public final class AppState {
                 let snapshot = await engine.currentLevels()
                 guard !Task.isCancelled, let self, self.isRecording else { return }
                 self.levelSnapshot = snapshot
+                self.checkScheduledEnd(now: Date())
                 try? await Task.sleep(nanoseconds: 150_000_000)
             }
         }
+    }
+
+    /// Fires the "meeting is over" suggestion once per recording, when the event's end time passes.
+    func checkScheduledEnd(now: Date) {
+        guard isRecording, !scheduledEndPassed,
+              let event = activeMeetingRecord?.calendarEvent, now >= event.endDate else { return }
+        scheduledEndPassed = true
+        recordingIndicator.meetingDidReachScheduledEnd(appState: self, title: event.title, endedAt: event.endDate)
+    }
+
+    /// A short fake calendar event for `--demo-record`, so the meeting-over flow can be shown.
+    public static func demoLiveEvent(endingIn seconds: TimeInterval, now: Date = Date()) -> CalendarEventContext {
+        CalendarEventContext(
+            eventId: "demo-live",
+            accountEmail: "demo@example.com",
+            calendarId: "primary",
+            calendarName: "Work",
+            title: "Design Review",
+            startDate: now.addingTimeInterval(-60),
+            endDate: now.addingTimeInterval(seconds)
+        )
     }
 
     private func stopLevelPolling() {
@@ -418,6 +444,7 @@ public final class AppState {
         meetings.insert(record, at: 0)
         selectedMeetingId = record.id
         captureStartedAt = Date()
+        scheduledEndPassed = false
         recordingIndicator.recordingDidStart(appState: self, title: title)
 
         levelTask?.cancel()
@@ -431,6 +458,7 @@ public final class AppState {
                     systemRMS: Float(0.09 + 0.08 * sin(tick * 0.55 + 1.3)),
                     durationSeconds: Date().timeIntervalSince(started)
                 )
+                self.checkScheduledEnd(now: Date())
                 try? await Task.sleep(nanoseconds: 150_000_000)
             }
         }
@@ -442,6 +470,7 @@ public final class AppState {
         activeMeetingTitle = nil
         activeMeetingRecord = nil
         captureStartedAt = nil
+        scheduledEndPassed = false
         stopLevelPolling()
         recordingIndicator.recordingDidStop()
         record.endedAt = Date()
