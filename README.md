@@ -1,3 +1,5 @@
+<img src="docs/assets/app-icon.png" width="128" alt="Seda app icon">
+
 # Seda
 
 [![GitHub Sponsors](https://img.shields.io/badge/sponsor-30363D?style=for-the-badge&logo=GitHub-Sponsors&logoColor=#EA4AAA)](https://github.com/sponsors/aliir74)
