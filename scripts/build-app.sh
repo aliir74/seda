@@ -18,6 +18,7 @@ mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
 
 cp "${BIN_PATH}" "${MACOS_DIR}/SedaApp"
 cp "${ROOT_DIR}/Resources/Info.plist" "${CONTENTS_DIR}/Info.plist"
+cp "${ROOT_DIR}/Resources/AppIcon.icns" "${RESOURCES_DIR}/AppIcon.icns"
 chmod +x "${MACOS_DIR}/SedaApp"
 
 SIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
