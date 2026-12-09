@@ -10,18 +10,28 @@ MIN_OVERALL_LINE_COVER="${MIN_OVERALL_LINE_COVER:-85.0}"
 swift test --disable-xctest --enable-swift-testing --enable-code-coverage
 
 CODECOV_JSON="$(swift test --disable-xctest --enable-swift-testing --show-codecov-path)"
-BIN_PATH="${CODECOV_JSON%/codecov/Seda.json}/SedaPackageTests.xctest/Contents/MacOS/SedaPackageTests"
+PRODUCTS_DIR="$(dirname "$(dirname "${CODECOV_JSON}")")"
 PROF_DATA="$(dirname "${CODECOV_JSON}")/default.profdata"
 
-python3 - "${BIN_PATH}" "${PROF_DATA}" "${MIN_TESTABLE_LINE_COVER}" "${MIN_OVERALL_LINE_COVER}" <<'PY'
+python3 - "${PRODUCTS_DIR}" "${PROF_DATA}" "${MIN_TESTABLE_LINE_COVER}" "${MIN_OVERALL_LINE_COVER}" <<'PY'
+import glob
 import json
+import os
 import subprocess
 import sys
 
-bin_path, prof_data, min_testable, min_overall = sys.argv[1], sys.argv[2], float(sys.argv[3]), float(sys.argv[4])
+products_dir, prof_data, min_testable, min_overall = sys.argv[1], sys.argv[2], float(sys.argv[3]), float(sys.argv[4])
+
+# Older toolchains build one SedaPackageTests.xctest; Swift 6.4+ builds one bundle per test target.
+bundles = sorted(glob.glob(os.path.join(products_dir, "*.xctest")))
+binaries = [os.path.join(b, "Contents", "MacOS", os.path.basename(b)[: -len(".xctest")]) for b in bundles]
+binaries = [b for b in binaries if os.path.exists(b)]
+if not binaries:
+    sys.exit(f"No test binaries found under {products_dir}")
+args = [binaries[0]] + [f"-object={b}" for b in binaries[1:]]
 
 raw = subprocess.check_output(
-    ["xcrun", "llvm-cov", "export", bin_path, f"-instr-profile={prof_data}", "--summary-only"],
+    ["xcrun", "llvm-cov", "export", *args, f"-instr-profile={prof_data}", "--summary-only"],
     text=True,
 )
 data = json.loads(raw)

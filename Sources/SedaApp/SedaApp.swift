@@ -9,6 +9,10 @@ final class SedaAppDelegate: NSObject, NSApplicationDelegate {
     var appState: AppState?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Seda is dark-only. `.preferredColorScheme(.dark)` does not reach the MenuBarExtra
+        // panel on a Light Mode Mac, so pin the appearance for every window at the app level.
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+
         let args = CommandLine.arguments
         if let idx = args.firstIndex(of: "--render-preview"), idx + 1 < args.count, let appState {
             let outDir = URL(fileURLWithPath: args[idx + 1], isDirectory: true)
