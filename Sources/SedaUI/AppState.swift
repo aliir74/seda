@@ -229,6 +229,12 @@ public final class AppState {
         }
     }
 
+    /// Stops only if `recordingId` is the recording in progress, so a stale banner never stops a newer one.
+    public func stopRecording(ifRecordingId recordingId: String) {
+        guard activeMeetingRecord?.id.uuidString == recordingId else { return }
+        stopRecording()
+    }
+
     public func stopRecording() {
         guard isRecording else { return }
         if isDemoMode {
@@ -412,6 +418,8 @@ public final class AppState {
     func checkScheduledEnd(now: Date) {
         guard isRecording, !scheduledEndPassed,
               let event = activeMeetingRecord?.calendarEvent, now >= event.endDate else { return }
+        // Started inside the grace window after the end: "over" from the first second would only nag.
+        if let started = captureStartedAt, started >= event.endDate { return }
         scheduledEndPassed = true
         recordingIndicator.meetingDidReachScheduledEnd(appState: self, title: event.title, endedAt: event.endDate)
     }

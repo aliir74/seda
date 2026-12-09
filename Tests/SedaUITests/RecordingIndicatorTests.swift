@@ -100,13 +100,15 @@ struct RecordingIndicatorTests {
         let spy = SpyIndicator()
         let state = makeState(tmp: tmp, failStart: false, spy: spy)
 
-        let event = AppState.demoLiveEvent(endingIn: 0.3)
+        // Explicit clock values: the main actor is shared with heavy render tests, so wall-clock windows flake.
+        let event = AppState.demoLiveEvent(endingIn: 3600)
         await state.beginCapture(title: event.title, event: event)
+        state.checkScheduledEnd(now: event.endDate.addingTimeInterval(-1))
         #expect(!state.scheduledEndPassed)
-        try await Task.sleep(nanoseconds: 700_000_000)
+        state.checkScheduledEnd(now: event.endDate.addingTimeInterval(1))
         #expect(state.scheduledEndPassed)
         #expect(spy.meetingOverTitles == ["Design Review"])
-        state.checkScheduledEnd(now: Date().addingTimeInterval(60))
+        state.checkScheduledEnd(now: event.endDate.addingTimeInterval(60))
         #expect(spy.meetingOverTitles.count == 1)
         await state.endCaptureAndProcess()
         #expect(!state.scheduledEndPassed)
@@ -115,19 +117,34 @@ struct RecordingIndicatorTests {
         state.checkScheduledEnd(now: Date().addingTimeInterval(86_400))
         #expect(spy.meetingOverTitles.count == 1)
         await state.endCaptureAndProcess()
+
+        // Auto-started inside the grace window after the scheduled end: never "over" from second one.
+        await state.beginCapture(title: "Late", event: AppState.demoLiveEvent(endingIn: -60))
+        state.checkScheduledEnd(now: Date().addingTimeInterval(5))
+        #expect(!state.scheduledEndPassed)
+        #expect(spy.meetingOverTitles.count == 1)
+        await state.endCaptureAndProcess()
     }
 
     @MainActor
     @Test("Stop action on the meeting-over banner stops recording exactly once")
-    func stopActionRoutesToHandler() {
-        var calls = 0
-        SedaNotifications.onStopRecordingRequested = { calls += 1 }
-        SedaNotifications.handleResponse(actionIdentifier: "com.apple.UNNotificationDefaultActionIdentifier")
-        #expect(calls == 0)
-        SedaNotifications.handleResponse(actionIdentifier: SedaNotifications.stopRecordingAction)
-        #expect(calls == 1)
-        SedaNotifications.handleResponse(actionIdentifier: SedaNotifications.stopRecordingAction)
-        #expect(calls == 1)
+    func stopActionRoutesToHandler() throws {
+        var received: [String] = []
+        SedaNotifications.onStopRecordingRequested = { received.append($0) }
+        SedaNotifications.handleResponse(actionIdentifier: "com.apple.UNNotificationDefaultActionIdentifier", recordingId: "r1")
+        SedaNotifications.handleResponse(actionIdentifier: SedaNotifications.stopRecordingAction, recordingId: nil)
+        #expect(received.isEmpty)
+        SedaNotifications.handleResponse(actionIdentifier: SedaNotifications.stopRecordingAction, recordingId: "r1")
+        #expect(received == ["r1"])
+        SedaNotifications.onStopRecordingRequested = nil
+
+        // A stale banner for recording A must not stop recording B.
+        let demo = AppState(isDemoMode: true)
+        demo.startManualRecording(event: nil)
+        demo.stopRecording(ifRecordingId: UUID().uuidString)
+        #expect(demo.isRecording)
+        demo.stopRecording(ifRecordingId: try #require(demo.activeMeetingRecord?.id.uuidString))
+        #expect(!demo.isRecording)
         #expect(RecordingIndicatorController.meetingOverBody(title: "1-1 Reza", endedAt: Date()).hasPrefix("1-1 Reza was scheduled to end at "))
     }
 
@@ -164,8 +181,12 @@ struct RecordingIndicatorTests {
         #expect(state.meetings.first?.status == .synced)
         state.endDemoRecording() // no-op when idle
 
+        // Wiring: the polling loop flips it by itself once the end passes.
         state.startManualRecording(event: AppState.demoLiveEvent(endingIn: 0.2))
-        try await Task.sleep(nanoseconds: 500_000_000)
+        let deadline = Date().addingTimeInterval(8)
+        while !state.scheduledEndPassed, Date() < deadline {
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
         #expect(state.scheduledEndPassed)
         state.stopRecording()
         #expect(!state.scheduledEndPassed)

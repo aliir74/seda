@@ -48,12 +48,15 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
 
     public func meetingDidReachScheduledEnd(appState: AppState, title: String, endedAt: Date) {
         if postsNotifications {
-            SedaNotifications.onStopRecordingRequested = { [weak appState] in appState?.stopRecording() }
+            SedaNotifications.onStopRecordingRequested = { [weak appState] recordingId in
+                appState?.stopRecording(ifRecordingId: recordingId)
+            }
             SedaNotifications.post(
                 identifier: "seda-meeting-over",
                 title: "Meeting is over",
                 body: Self.meetingOverBody(title: title, endedAt: endedAt),
                 categoryIdentifier: SedaNotifications.meetingOverCategory,
+                recordingId: appState.activeMeetingRecord?.id.uuidString,
                 stillRelevant: { [weak appState] in appState?.isRecording == true }
             )
         }
@@ -166,14 +169,15 @@ public enum SedaNotifications {
     public static let meetingOverCategory = "seda-meeting-over"
     public static let stopRecordingAction = "seda-stop-recording"
 
-    /// Called when the user clicks "Stop recording" on the meeting-over banner.
-    @MainActor public static var onStopRecordingRequested: (@MainActor () -> Void)?
+    static let recordingIdKey = "recordingId"
+
+    /// Called with the banner's recording id when the user clicks "Stop recording" on the meeting-over banner.
+    @MainActor public static var onStopRecordingRequested: (@MainActor (String) -> Void)?
 
     @MainActor
-    static func handleResponse(actionIdentifier: String) {
-        guard actionIdentifier == stopRecordingAction else { return }
-        onStopRecordingRequested?()
-        onStopRecordingRequested = nil
+    static func handleResponse(actionIdentifier: String, recordingId: String?) {
+        guard actionIdentifier == stopRecordingAction, let recordingId else { return }
+        onStopRecordingRequested?(recordingId)
     }
 
     @MainActor
@@ -196,6 +200,7 @@ public enum SedaNotifications {
         title: String,
         body: String,
         categoryIdentifier: String? = nil,
+        recordingId: String? = nil,
         stillRelevant: (@MainActor @Sendable () -> Bool)? = nil
     ) {
         guard isRunningInsideAppBundle else { return }
@@ -212,6 +217,9 @@ public enum SedaNotifications {
             content.body = body
             if let categoryIdentifier {
                 content.categoryIdentifier = categoryIdentifier
+            }
+            if let recordingId {
+                content.userInfo = [SedaNotifications.recordingIdKey: recordingId]
             }
             let request = UNNotificationRequest(identifier: "\(identifier)-\(UUID().uuidString)", content: content, trigger: nil)
             try? await center.add(request)
@@ -237,8 +245,9 @@ private final class ForegroundBannerDelegate: NSObject, UNUserNotificationCenter
         didReceive response: UNNotificationResponse
     ) async {
         let action = response.actionIdentifier
+        let recordingId = response.notification.request.content.userInfo[SedaNotifications.recordingIdKey] as? String
         await MainActor.run {
-            SedaNotifications.handleResponse(actionIdentifier: action)
+            SedaNotifications.handleResponse(actionIdentifier: action, recordingId: recordingId)
         }
     }
 }

@@ -87,11 +87,53 @@ struct MeetingDetectorTests {
             #expect(await detector.tick(now: t0.addingTimeInterval(sec), activeProcesses: chrome, calendarEvents: [], config: config).isEmpty)
         }
 
-        // Call ends -> suppression clears -> a new call prompts again.
+        // One empty poll mid-call is not a hang-up: suppression holds.
         #expect(await detector.tick(now: t0.addingTimeInterval(31), activeProcesses: [], calendarEvents: [], config: config).isEmpty)
+        #expect(await detector.suppressedUntilCallEnds)
+        for sec in stride(from: 32.0, through: 45.0, by: 1.0) {
+            #expect(await detector.tick(now: t0.addingTimeInterval(sec), activeProcesses: chrome, calendarEvents: [], config: config).isEmpty)
+        }
+
+        // Call really ends (quiet for the hang-up timeout) -> suppression clears -> a new call prompts again.
+        #expect(await detector.tick(now: t0.addingTimeInterval(50), activeProcesses: [], calendarEvents: [], config: config).isEmpty)
+        #expect(await detector.tick(now: t0.addingTimeInterval(60), activeProcesses: [], calendarEvents: [], config: config).isEmpty)
+        #expect(await detector.suppressedUntilCallEnds)
+        #expect(await detector.tick(now: t0.addingTimeInterval(71), activeProcesses: [], calendarEvents: [], config: config).isEmpty)
         #expect(await !detector.suppressedUntilCallEnds)
-        #expect(await detector.tick(now: t0.addingTimeInterval(40), activeProcesses: chrome, calendarEvents: [], config: config).isEmpty)
-        #expect(await detector.tick(now: t0.addingTimeInterval(46), activeProcesses: chrome, calendarEvents: [], config: config) == [.promptAdHocCall(bundleId: "com.google.Chrome")])
+        #expect(await detector.tick(now: t0.addingTimeInterval(80), activeProcesses: chrome, calendarEvents: [], config: config).isEmpty)
+        #expect(await detector.tick(now: t0.addingTimeInterval(86), activeProcesses: chrome, calendarEvents: [], config: config) == [.promptAdHocCall(bundleId: "com.google.Chrome")])
+    }
+
+    @Test("A stopped event in its grace window never hides the next event in the same call")
+    func suppressedEventDoesNotShadowNext() async {
+        let detector = MeetingDetector(adHocPromptDelaySeconds: 5, eventGraceSeconds: 300)
+        let config = SedaConfig(autoStartScheduledMeetings: true, promptAdHocCalls: true, hangupSilenceTimeoutSeconds: 20)
+        let t0 = Date(timeIntervalSince1970: 1_765_200_000)
+        let a = CalendarEventContext(eventId: "a", accountEmail: "a@b.com", calendarId: "primary", calendarName: "Work", title: "A", startDate: t0, endDate: t0.addingTimeInterval(1800))
+        let b = CalendarEventContext(eventId: "b", accountEmail: "a@b.com", calendarId: "primary", calendarName: "Work", title: "B", startDate: t0.addingTimeInterval(1800), endDate: t0.addingTimeInterval(3600))
+        let chrome = [ActiveCallProcess(pid: 1, bundleId: "com.google.Chrome")]
+
+        #expect(await detector.tick(now: t0.addingTimeInterval(10), activeProcesses: chrome, calendarEvents: [a, b], config: config) == [.startScheduledRecording(a)])
+        await detector.manualStop()
+        // At B's start, A is still inside its 5-minute grace window and listed first.
+        let r = await detector.tick(now: t0.addingTimeInterval(1801), activeProcesses: chrome, calendarEvents: [a, b], config: config)
+        #expect(r == [.startScheduledRecording(b)])
+    }
+
+    @Test("After a stop (or failed start), rejoining the same meeting auto-starts again once the call ended")
+    func rejoinAfterCallEndsAutoStarts() async {
+        let detector = MeetingDetector(adHocPromptDelaySeconds: 5, eventGraceSeconds: 300)
+        let config = SedaConfig(autoStartScheduledMeetings: true, promptAdHocCalls: true, hangupSilenceTimeoutSeconds: 20)
+        let t0 = Date(timeIntervalSince1970: 1_765_200_000)
+        let event = CalendarEventContext(eventId: "e1", accountEmail: "a@b.com", calendarId: "primary", calendarName: "Work", title: "Sync", startDate: t0, endDate: t0.addingTimeInterval(1800))
+        let chrome = [ActiveCallProcess(pid: 1, bundleId: "com.google.Chrome")]
+
+        #expect(await detector.tick(now: t0.addingTimeInterval(10), activeProcesses: chrome, calendarEvents: [event], config: config) == [.startScheduledRecording(event)])
+        await detector.manualStop()
+        #expect(await detector.tick(now: t0.addingTimeInterval(20), activeProcesses: [], calendarEvents: [event], config: config).isEmpty)
+        #expect(await detector.tick(now: t0.addingTimeInterval(41), activeProcesses: [], calendarEvents: [event], config: config).isEmpty)
+        #expect(await detector.suppressedEventIds.isEmpty)
+        #expect(await detector.tick(now: t0.addingTimeInterval(60), activeProcesses: chrome, calendarEvents: [event], config: config) == [.startScheduledRecording(event)])
     }
 
     @Test("Ignores brief ad-hoc mic blip and prompts after 5 seconds")

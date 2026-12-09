@@ -17,16 +17,19 @@ public enum MeetingDetectorAction: Sendable, Equatable {
 /// - Active calendar event + target call app mic active -> auto-start recording
 /// - No calendar event + target call app mic active for >5s -> 1-click ad-hoc prompt
 /// - Target call app mic inactive for >hangupSilenceTimeoutSeconds -> auto-stop recording
-/// - Manual stop -> that calendar event never auto-starts again, and no ad-hoc prompt until the call ends
+/// - Manual stop -> no auto-start of that calendar event and no ad-hoc prompt until the call ends
+///   (call audio quiet for hangupSilenceTimeoutSeconds); other events in the same call still auto-start
 public actor MeetingDetector {
     public private(set) var state: MeetingDetectorState = .idle
     private var adHocMicStartedAt: Date?
     private var micInactiveSince: Date?
     private var dismissedAdHocUntil: Date?
-    /// Events the user stopped by hand; they must not auto-start again while still in their window.
+    /// Events the user stopped by hand; they must not auto-start again during the same call.
     public private(set) var suppressedEventIds: Set<String> = []
-    /// Set by a manual stop; cleared once call audio goes quiet, so the same call never re-prompts.
+    /// Set by a manual stop, so the same call never re-prompts as ad-hoc.
     public private(set) var suppressedUntilCallEnds = false
+    /// When call audio went quiet after a manual stop; suppression clears once it stays quiet long enough.
+    private var suppressionQuietSince: Date?
 
     public let adHocPromptDelaySeconds: TimeInterval
     public let eventGraceSeconds: TimeInterval
@@ -46,8 +49,9 @@ public actor MeetingDetector {
         config: SedaConfig
     ) -> [MeetingDetectorAction] {
         let isCallAudioActive = !activeProcesses.isEmpty
+        // Drop stopped events before picking, so a stopped event in its grace window cannot hide the next one.
         let matchingEvent = GoogleCalendarService.activeEvent(
-            in: calendarEvents,
+            in: calendarEvents.filter { !suppressedEventIds.contains($0.eventId) },
             at: now,
             graceSeconds: eventGraceSeconds
         )
@@ -57,11 +61,12 @@ public actor MeetingDetector {
             micInactiveSince = nil
             guard isCallAudioActive else {
                 adHocMicStartedAt = nil
-                suppressedUntilCallEnds = false
+                clearSuppressionIfCallEnded(now: now, config: config)
                 return []
             }
+            suppressionQuietSince = nil
 
-            if let event = matchingEvent, config.autoStartScheduledMeetings, !suppressedEventIds.contains(event.eventId) {
+            if let event = matchingEvent, config.autoStartScheduledMeetings {
                 adHocMicStartedAt = nil
                 state = .recordingScheduled(event: event)
                 return [.startScheduledRecording(event)]
@@ -94,7 +99,7 @@ public actor MeetingDetector {
                 return []
             }
             // If a scheduled event comes into window while prompting, upgrade to auto-start
-            if let event = matchingEvent, config.autoStartScheduledMeetings, !suppressedEventIds.contains(event.eventId) {
+            if let event = matchingEvent, config.autoStartScheduledMeetings {
                 adHocMicStartedAt = nil
                 state = .recordingScheduled(event: event)
                 return [.startScheduledRecording(event)]
@@ -142,12 +147,27 @@ public actor MeetingDetector {
         }
     }
 
+    /// One empty audio poll is not a hang-up: wait out the same silence window that auto-stop uses.
+    private func clearSuppressionIfCallEnded(now: Date, config: SedaConfig) {
+        guard suppressedUntilCallEnds || !suppressedEventIds.isEmpty else { return }
+        guard let quietSince = suppressionQuietSince else {
+            suppressionQuietSince = now
+            return
+        }
+        if now.timeIntervalSince(quietSince) >= config.hangupSilenceTimeoutSeconds {
+            suppressedUntilCallEnds = false
+            suppressedEventIds.removeAll()
+            suppressionQuietSince = nil
+        }
+    }
+
     /// A user stop (or a failed start). Without suppression the next tick would start the same call again.
     public func manualStop() {
         if case .recordingScheduled(let event) = state {
             suppressedEventIds.insert(event.eventId)
         }
         suppressedUntilCallEnds = true
+        suppressionQuietSince = nil
         adHocMicStartedAt = nil
         micInactiveSince = nil
         state = .idle
