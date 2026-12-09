@@ -35,14 +35,16 @@ final class MicDownmixer: @unchecked Sendable {
         let frames = Int(buffer.frameLength)
         guard frames > 0, let source = buffer.floatChannelData?[0] else { return [] }
 
-        guard let converter else {
-            return Array(UnsafeBufferPointer(start: source, count: frames))
-        }
+        // Interleaved buffers hold every channel in one array, so channel 0 is every Nth sample.
+        let stride = buffer.format.isInterleaved ? Int(buffer.format.channelCount) : 1
+        let channel0 = (0..<frames).map { source[$0 * stride] }
+
+        guard let converter else { return channel0 }
 
         guard let mono = AVAudioPCMBuffer(pcmFormat: sourceMonoFormat, frameCapacity: buffer.frameLength),
               let monoData = mono.floatChannelData?[0] else { return [] }
         mono.frameLength = buffer.frameLength
-        monoData.update(from: source, count: frames)
+        channel0.withUnsafeBufferPointer { monoData.update(from: $0.baseAddress!, count: frames) }
 
         let ratio = targetFormat.sampleRate / sourceMonoFormat.sampleRate
         let capacity = AVAudioFrameCount(Double(frames) * ratio) + 64

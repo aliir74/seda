@@ -269,7 +269,7 @@ struct SpeakerIdentificationFixTests {
         )
         let group = record.speakerGroups[0]
         #expect(group.needsConfirmation)
-        #expect(group.confidence == 0.5)
+        #expect(group.confidence == SpeakerAttributor.offListConfidenceCap)
         #expect(group.reason == "weak")
         #expect(group.id == "a")
         #expect(!group.isLocal)
@@ -319,4 +319,82 @@ struct SpeakerIdentificationFixTests {
         #expect(record.notices == nil)
         #expect(record.transcript?.micChannelSilent == nil)
     }
+
+    // MARK: Cross-model review fixes
+
+    @Test("R1: renaming only one ID splits a wrong merge without touching the other ID")
+    func renameOnlyThisIdSplitsMerge() {
+        var record = MeetingRecord(
+            title: "x",
+            startedAt: Date(),
+            speakerMappings: [
+                SpeakerMapping(speakerId: "a", displayName: "Lee", confidence: 0.95, source: .llm),
+                SpeakerMapping(speakerId: "b", displayName: "Lee", confidence: 0.95, source: .llm)
+            ]
+        )
+        record.renameSpeakerGroup(containing: "b", to: "Jules", onlyThisId: true)
+        #expect(record.resolvedSpeakerName(for: "a") == "Lee")
+        #expect(record.speakerMappings[0].source == .llm)
+        #expect(record.resolvedSpeakerName(for: "b") == "Jules")
+        #expect(record.speakerGroups.count == 2)
+    }
+
+    @Test("R2: one huge utterance cannot push the prompt past the budget")
+    func hugeUtteranceStaysInBudget() {
+        let huge = Utterance(speakerId: "ch1_speaker_0", startTime: 0, endTime: 1,
+                             text: String(repeating: "x", count: 70_000), channel: 1)
+        let small = Utterance(speakerId: "ch1_speaker_1", startTime: 2, endTime: 3, text: "hello", channel: 1)
+        let text = SpeakerAttributor.transcriptForPrompt(
+            TranscriptResult(engineName: "t", utterances: [huge, small], durationSeconds: 3),
+            userDisplayName: "Ali"
+        )
+        #expect(text.count <= SpeakerAttributor.transcriptCharacterBudget)
+        #expect(text.contains("ch1_speaker_1: hello"))
+    }
+
+    @Test("R3: valid JSON with no usable guesses is a failure with a notice")
+    func emptyGuessesSurfaceWarning() async {
+        let result = await SpeakerAttributor().attributeWithDiagnostics(
+            transcript: splitTranscript, calendarEvent: engDaily, userDisplayName: "Ali",
+            llm: PromptCapturingLLM(response: "{}")
+        )
+        #expect(result.warning?.contains("no speaker guesses") == true)
+        let allGuesses = result.mappings.allSatisfy { $0.needsConfirmation }
+        #expect(allGuesses)
+    }
+
+    @Test("R4: a name off the invite list is never auto-confirmed")
+    func offListNameNeedsConfirmation() async {
+        let llm = PromptCapturingLLM(response: """
+        {"ch1_speaker_0": {"name": "Bob", "confidence": 0.99, "reason": "guess"},
+         "ch1_speaker_1": {"name": "amir.zare", "confidence": 0.95, "reason": "runs it"},
+         "ch1_speaker_2": {"name": "ZAHRA@ovou.com", "confidence": 0.95, "reason": "email"}}
+        """)
+        let result = await SpeakerAttributor().attributeWithDiagnostics(
+            transcript: splitTranscript, calendarEvent: engDaily, userDisplayName: "Ali", llm: llm
+        )
+        let byId = Dictionary(uniqueKeysWithValues: result.mappings.map { ($0.speakerId, $0) })
+        #expect(byId["ch1_speaker_0"]?.needsConfirmation == true)
+        #expect(byId["ch1_speaker_0"]?.confidence == SpeakerAttributor.offListConfidenceCap)
+        #expect(byId["ch1_speaker_0"]?.reason?.hasPrefix("Not on the invite list") == true)
+        #expect(byId["ch1_speaker_1"]?.needsConfirmation == false)
+        #expect(byId["ch1_speaker_2"]?.needsConfirmation == false)
+    }
+
+    @Test("R5: interleaved stereo buffer takes channel 0 only")
+    func interleavedTakesChannelZero() {
+        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: true)!
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 64)!
+        buffer.frameLength = 64
+        let data = buffer.floatChannelData![0]
+        for i in 0..<64 {
+            data[i * 2] = 0.125
+            data[i * 2 + 1] = 0.75
+        }
+        let out = MicDownmixer(sourceFormat: format, targetSampleRate: 48_000).downmix(buffer)
+        #expect(out.count == 64)
+        let allChannelZero = out.allSatisfy { $0 == 0.125 }
+        #expect(allChannelZero)
+    }
 }
+

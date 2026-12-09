@@ -126,9 +126,12 @@ public actor MeetingPipeline {
         meetingId: UUID,
         speakerId: String,
         newName: String,
+        onlyThisId: Bool = false,
         config: SedaConfig
     ) async throws -> MeetingRecord? {
-        guard let updated = try await store.updateSpeaker(meetingId: meetingId, speakerId: speakerId, newName: newName) else {
+        guard let updated = try await store.updateSpeaker(
+            meetingId: meetingId, speakerId: speakerId, newName: newName, onlyThisId: onlyThisId
+        ) else {
             return nil
         }
         if let mdPath = updated.markdownPath {

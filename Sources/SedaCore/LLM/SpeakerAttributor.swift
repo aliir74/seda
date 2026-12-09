@@ -11,6 +11,10 @@ public struct SpeakerAttributor: Sendable {
     static let transcriptCharacterBudget = 60_000
     /// Excerpts guaranteed per speaker when the full transcript does not fit the budget.
     static let excerptsPerSpeaker = 8
+    /// Longest single utterance kept in the per-speaker excerpts.
+    static let excerptCharacterLimit = 300
+    /// Confidence ceiling for a guessed name that is not on the invite list.
+    static let offListConfidenceCap = 0.5
 
     public init() {}
 
@@ -148,14 +152,28 @@ public struct SpeakerAttributor: Sendable {
             return .failure(AttributionFailure(message: "the AI model did not return valid JSON."))
         }
 
+        let invited = Set(remoteAttendees.flatMap { attendee in
+            [attendee.bestName, attendee.email, String(attendee.email.split(separator: "@").first ?? "")]
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        })
+        var matchedAny = false
         let mappings = remoteIds.enumerated().map { idx, spkId in
             if let guess = parsed[spkId], !guess.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                matchedAny = true
+                let name = guess.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                var confidence = min(max(guess.confidence, 0.0), 1.0)
+                var reason = guess.reason
+                // A name off the invite list is never auto-confirmed.
+                if !invited.contains(name.lowercased()) {
+                    confidence = min(confidence, Self.offListConfidenceCap)
+                    reason = "Not on the invite list. " + (reason ?? "")
+                }
                 return SpeakerMapping(
                     speakerId: spkId,
-                    displayName: guess.name.trimmingCharacters(in: .whitespacesAndNewlines),
-                    confidence: min(max(guess.confidence, 0.0), 1.0),
+                    displayName: name,
+                    confidence: confidence,
                     source: .llm,
-                    reason: guess.reason
+                    reason: reason
                 )
             }
             return SpeakerMapping(
@@ -165,6 +183,9 @@ public struct SpeakerAttributor: Sendable {
                 source: .llm,
                 reason: "Not matched by LLM"
             )
+        }
+        guard matchedAny else {
+            return .failure(AttributionFailure(message: "the AI model returned no speaker guesses."))
         }
         return .success(mappings)
     }
@@ -184,16 +205,23 @@ public struct SpeakerAttributor: Sendable {
         let full = allLines.joined(separator: "\n")
         if full.count <= transcriptCharacterBudget { return full }
 
+        // Excerpts get at most half the budget, each utterance clipped, so the total stays bounded.
+        let speakerIds = transcript.uniqueSpeakerIds
+        let perSpeakerBudget = (transcriptCharacterBudget / 2) / max(speakerIds.count, 1)
         var excerpts: [String] = ["", "Additional excerpts per speaker:"]
-        for spkId in transcript.uniqueSpeakerIds {
-            let samples = transcript.utterances
-                .filter { $0.speakerId == spkId }
-                .prefix(excerptsPerSpeaker)
-                .map(line)
-            excerpts.append(contentsOf: samples)
+        for spkId in speakerIds {
+            var used = 0
+            for u in transcript.utterances.filter({ $0.speakerId == spkId }).prefix(excerptsPerSpeaker) {
+                var entry = line(u)
+                if entry.count > excerptCharacterLimit { entry = String(entry.prefix(excerptCharacterLimit)) + "…" }
+                if used + entry.count + 1 > perSpeakerBudget, used > 0 { break }
+                if entry.count + 1 > perSpeakerBudget { entry = String(entry.prefix(max(perSpeakerBudget - 2, 0))) + "…" }
+                excerpts.append(entry)
+                used += entry.count + 1
+            }
         }
         let tail = excerpts.joined(separator: "\n")
-        let headBudget = max(transcriptCharacterBudget - tail.count, 0)
+        let headBudget = max(transcriptCharacterBudget - tail.count - 40, 0)
 
         var head: [String] = []
         var used = 0

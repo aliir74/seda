@@ -274,9 +274,10 @@ public struct MeetingRecord: Codable, Sendable, Equatable, Identifiable {
         return order.compactMap { key in buckets[key].map(SpeakerGroup.init(mappings:)) }
     }
 
-    /// Confirms `newName` for `speakerId` and every ID already grouped with it.
-    public mutating func renameSpeakerGroup(containing speakerId: String, to newName: String) {
-        let ids = Set(speakerIdsInGroup(of: speakerId))
+    /// Confirms `newName` for `speakerId` and, unless `onlyThisId`, every ID already grouped with it.
+    /// `onlyThisId` splits one ID out of a wrong merge.
+    public mutating func renameSpeakerGroup(containing speakerId: String, to newName: String, onlyThisId: Bool = false) {
+        let ids = onlyThisId ? [speakerId] : Set(speakerIdsInGroup(of: speakerId))
         var found = false
         for idx in speakerMappings.indices where ids.contains(speakerMappings[idx].speakerId) {
             found = true

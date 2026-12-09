@@ -55,10 +55,10 @@ public actor MeetingStore {
         return records.sorted { $0.startedAt > $1.startedAt }
     }
 
-    /// Renames `speakerId` and every other ID shown as the same person (same display name).
-    public func updateSpeaker(meetingId: UUID, speakerId: String, newName: String) throws -> MeetingRecord? {
+    /// Renames `speakerId` and, unless `onlyThisId`, every other ID shown as the same person.
+    public func updateSpeaker(meetingId: UUID, speakerId: String, newName: String, onlyThisId: Bool = false) throws -> MeetingRecord? {
         guard var meeting = try load(id: meetingId) else { return nil }
-        meeting.renameSpeakerGroup(containing: speakerId, to: newName)
+        meeting.renameSpeakerGroup(containing: speakerId, to: newName, onlyThisId: onlyThisId)
         try save(meeting)
         return meeting
     }

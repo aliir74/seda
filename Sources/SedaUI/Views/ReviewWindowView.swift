@@ -7,6 +7,8 @@ public struct ReviewWindowView: View {
     @State private var audioPlayer = AudioPlayerController()
     @State private var editingSpeaker: SpeakerMapping?
     @State private var customSpeakerName: String = ""
+    /// nil renames every ID in the chip's group; an ID renames only that part (splits a wrong merge).
+    @State private var renameScopeId: String?
     @State private var showSummary: Bool = true
 
     public init(appState: AppState, initialSearchText: String = "") {
@@ -378,6 +380,7 @@ public struct ReviewWindowView: View {
 
         return Button {
             customSpeakerName = mapping.displayName
+            renameScopeId = nil
             editingSpeaker = mapping
         } label: {
             HStack(spacing: 6) {
@@ -435,10 +438,22 @@ public struct ReviewWindowView: View {
                     .foregroundStyle(SedaTheme.textSecondary)
             }
 
+            if groupIds.count > 1 {
+                Picker("Apply to", selection: $renameScopeId) {
+                    Text("All \(groupIds.count) parts").tag(String?.none)
+                    ForEach(groupIds, id: \.self) { spkId in
+                        Text(Self.partLabel(spkId, meeting: meeting)).tag(String?.some(spkId))
+                    }
+                }
+                .pickerStyle(.menu)
+                .font(.caption)
+                .foregroundStyle(SedaTheme.textPrimary)
+            }
+
             if let attendees = meeting.calendarEvent?.attendees, !attendees.isEmpty {
                 ForEach(attendees) { attendee in
                     Button {
-                        appState.renameSpeaker(meetingId: meeting.id, speakerId: mapping.speakerId, newName: attendee.bestName)
+                        applyRename(meeting: meeting, mapping: mapping, newName: attendee.bestName)
                         editingSpeaker = nil
                     } label: {
                         HStack {
@@ -460,11 +475,11 @@ public struct ReviewWindowView: View {
                 TextField("Custom name", text: $customSpeakerName)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit {
-                        appState.renameSpeaker(meetingId: meeting.id, speakerId: mapping.speakerId, newName: customSpeakerName)
+                        applyRename(meeting: meeting, mapping: mapping, newName: customSpeakerName)
                         editingSpeaker = nil
                     }
                 Button("Save") {
-                    appState.renameSpeaker(meetingId: meeting.id, speakerId: mapping.speakerId, newName: customSpeakerName)
+                    applyRename(meeting: meeting, mapping: mapping, newName: customSpeakerName)
                     editingSpeaker = nil
                 }
                 .buttonStyle(.borderedProminent)
@@ -473,6 +488,24 @@ public struct ReviewWindowView: View {
         }
         .padding(12)
         .frame(width: 240)
+    }
+
+    private func applyRename(meeting: MeetingRecord, mapping: SpeakerMapping, newName: String) {
+        appState.renameSpeaker(
+            meetingId: meeting.id,
+            speakerId: renameScopeId ?? mapping.speakerId,
+            newName: newName,
+            onlyThisId: renameScopeId != nil
+        )
+    }
+
+    /// "Only the part from 06:09" for a speaker ID, using its first utterance.
+    static func partLabel(_ speakerId: String, meeting: MeetingRecord) -> String {
+        guard let first = meeting.transcript?.utterances.first(where: { $0.speakerId == speakerId }) else {
+            return "Only \(speakerId)"
+        }
+        let total = Int(first.startTime)
+        return String(format: "Only the part from %02d:%02d", total / 60, total % 60)
     }
 
     private static func attributedSummary(_ markdown: String) -> AttributedString {

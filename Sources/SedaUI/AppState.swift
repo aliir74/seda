@@ -239,13 +239,13 @@ public final class AppState {
         }
     }
 
-    public func renameSpeaker(meetingId: UUID, speakerId: String, newName: String) {
+    public func renameSpeaker(meetingId: UUID, speakerId: String, newName: String, onlyThisId: Bool = false) {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
         if isDemoMode {
             if let idx = meetings.firstIndex(where: { $0.id == meetingId }) {
-                meetings[idx].renameSpeakerGroup(containing: speakerId, to: trimmed)
+                meetings[idx].renameSpeakerGroup(containing: speakerId, to: trimmed, onlyThisId: onlyThisId)
             }
             return
         }
@@ -253,7 +253,9 @@ public final class AppState {
         let cfg = config
         Task {
             do {
-                if let updated = try await pipeline.renameSpeaker(meetingId: meetingId, speakerId: speakerId, newName: trimmed, config: cfg) {
+                if let updated = try await pipeline.renameSpeaker(
+                    meetingId: meetingId, speakerId: speakerId, newName: trimmed, onlyThisId: onlyThisId, config: cfg
+                ) {
                     replaceMeetingInList(updated)
                 }
             } catch {
