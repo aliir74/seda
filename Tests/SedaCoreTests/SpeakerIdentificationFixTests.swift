@@ -396,5 +396,87 @@ struct SpeakerIdentificationFixTests {
         let allChannelZero = out.allSatisfy { $0 == 0.125 }
         #expect(allChannelZero)
     }
+
+    // MARK: Gemini review fixes
+
+    @Test("G2: one person prints one spelling everywhere, and a merge adopts the existing spelling")
+    func groupNameIsCanonical() {
+        var record = MeetingRecord(
+            title: "x",
+            startedAt: Date(),
+            speakerMappings: [
+                SpeakerMapping(speakerId: "ch1_speaker_0", displayName: "zahra", confidence: 0.95, source: .llm),
+                SpeakerMapping(speakerId: "ch1_speaker_2", displayName: "Zahra", confidence: 0.95, source: .llm),
+                SpeakerMapping(speakerId: "ch1_speaker_3", displayName: "Speaker 3", confidence: 0, source: .llm)
+            ]
+        )
+        #expect(record.resolvedSpeakerName(for: "ch1_speaker_2") == "zahra")
+        record.renameSpeakerGroup(containing: "ch1_speaker_3", to: "ZAHRA")
+        #expect(record.speakerMappings[2].displayName == "zahra")
+        #expect(record.speakerGroups.count == 1)
+    }
+
+    @Test("G3: the local mic never merges with a remote speaker of the same name")
+    func localNeverMergesWithRemote() {
+        var record = MeetingRecord(
+            title: "x",
+            startedAt: Date(),
+            speakerMappings: [
+                SpeakerMapping(speakerId: "ch0_local", displayName: "Ali", confidence: 1, source: .deterministic),
+                SpeakerMapping(speakerId: "ch1_speaker_0", displayName: "Ali", confidence: 0.4, source: .llm)
+            ]
+        )
+        #expect(record.speakerGroups.count == 2)
+        #expect(record.speakerGroups[0].isLocal)
+        #expect(!record.speakerGroups[1].isLocal)
+        record.renameSpeakerGroup(containing: "ch1_speaker_0", to: "Reza")
+        #expect(record.resolvedSpeakerName(for: "ch0_local") == "Ali")
+        #expect(record.resolvedSpeakerName(for: "ch1_speaker_0") == "Reza")
+    }
+
+    @Test("G7: a group's hint comes from its least confident member")
+    func groupReasonFromShakiestMember() {
+        let record = MeetingRecord(
+            title: "x",
+            startedAt: Date(),
+            speakerMappings: [
+                SpeakerMapping(speakerId: "a", displayName: "Zahra", confidence: 0.95, source: .llm, reason: "Greeted as Zahra"),
+                SpeakerMapping(speakerId: "b", displayName: "Zahra", confidence: 0.5, source: .llm, reason: "Uncertain match")
+            ]
+        )
+        #expect(record.speakerGroups[0].reason == "Uncertain match")
+    }
+
+    @Test("G6: a 0 Hz source format yields no samples instead of trapping")
+    func zeroSampleRateIsSafe() {
+        let good = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false)!
+        var asbd = good.streamDescription.pointee
+        asbd.mSampleRate = 0
+        guard let zero = AVAudioFormat(streamDescription: &asbd) else { return }
+        let downmixer = MicDownmixer(sourceFormat: zero, targetSampleRate: 48_000)
+        #expect(downmixer.downmix(sineBuffer(channels: 1, sampleRate: 48_000, frames: 256)).isEmpty)
+    }
+
+    @Test("G8: an LLM provider setup error becomes a notice")
+    func providerSetupErrorBecomesNotice() async throws {
+        struct SetupError: LocalizedError { var errorDescription: String? { "keychain locked" } }
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        let audio = tmp.appendingPathComponent("a.m4a")
+        try Data("x".utf8).write(to: audio)
+        let pipeline = MeetingPipeline(
+            store: MeetingStore(baseDirectory: tmp.appendingPathComponent("store")),
+            sttProvider: FixedSTT(result: splitTranscript),
+            llmProviderFactory: { _ in throw SetupError() }
+        )
+        let config = SedaConfig(userDisplayName: "Ali", defaultOutputFolder: tmp.appendingPathComponent("vault").path)
+        let processed = try await pipeline.processCompletedRecording(
+            meeting: MeetingRecord(title: "Eng Daily", startedAt: Date(), calendarEvent: engDaily),
+            recordedAudioURL: audio,
+            config: config
+        )
+        #expect(processed.notices?.contains { $0.contains("keychain locked") } == true)
+    }
 }
 

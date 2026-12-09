@@ -11,6 +11,7 @@ final class MicDownmixer: @unchecked Sendable {
     private let sourceMonoFormat: AVAudioFormat
     private let targetFormat: AVAudioFormat
     private let converter: AVAudioConverter?
+    private let isUsable: Bool
 
     init(sourceFormat: AVAudioFormat, targetSampleRate: Double) {
         self.sourceMonoFormat = AVAudioFormat(
@@ -25,7 +26,9 @@ final class MicDownmixer: @unchecked Sendable {
             channels: 1,
             interleaved: false
         )!
-        self.converter = sourceFormat.sampleRate == targetSampleRate
+        // A 0 Hz format shows up briefly while a device disconnects; skip conversion then.
+        self.isUsable = sourceFormat.sampleRate > 0
+        self.converter = !isUsable || sourceFormat.sampleRate == targetSampleRate
             ? nil
             : AVAudioConverter(from: sourceMonoFormat, to: targetFormat)
     }
@@ -33,7 +36,7 @@ final class MicDownmixer: @unchecked Sendable {
     /// Returns channel 0 of `buffer` as mono samples at the target sample rate.
     func downmix(_ buffer: AVAudioPCMBuffer) -> [Float] {
         let frames = Int(buffer.frameLength)
-        guard frames > 0, let source = buffer.floatChannelData?[0] else { return [] }
+        guard isUsable, frames > 0, let source = buffer.floatChannelData?[0] else { return [] }
 
         // Interleaved buffers hold every channel in one array, so channel 0 is every Nth sample.
         let stride = buffer.format.isInterleaved ? Int(buffer.format.channelCount) : 1

@@ -114,13 +114,19 @@ public struct SpeakerGroup: Sendable, Equatable, Identifiable {
     /// Unconfirmed while any ID in the group is still a guess, so a shaky merge stays visible.
     public var needsConfirmation: Bool { mappings.contains(where: \.needsConfirmation) }
     public var confidence: Double { mappings.map(\.confidence).min() ?? 0 }
-    public var reason: String? { mappings.compactMap(\.reason).first }
+    /// The hint from the shakiest member, so it explains why the group is flagged.
+    public var reason: String? {
+        mappings.sorted { $0.confidence < $1.confidence }.compactMap(\.reason).first
+    }
 
     /// The mapping that represents the group (first appearance).
     public var primary: SpeakerMapping { mappings[0] }
 
-    static func key(for name: String) -> String {
-        name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    /// Grouping key: same name (case-insensitive). The local mic never groups with a remote ID,
+    /// so a remote speaker who shares the user's name cannot hide or rename the mic channel.
+    static func key(for mapping: SpeakerMapping) -> String {
+        let name = mapping.displayName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return mapping.speakerId == "ch0_local" ? "local:" + name : "remote:" + name
     }
 }
 
@@ -248,9 +254,11 @@ public struct MeetingRecord: Codable, Sendable, Equatable, Identifiable {
         self.updatedAt = updatedAt
     }
 
+    /// The group's name, so every ID of one person prints the same spelling everywhere.
     public func resolvedSpeakerName(for speakerId: String) -> String {
         if let mapping = speakerMappings.first(where: { $0.speakerId == speakerId }) {
-            return mapping.displayName
+            let key = SpeakerGroup.key(for: mapping)
+            return speakerMappings.first { SpeakerGroup.key(for: $0) == key }?.displayName ?? mapping.displayName
         }
         return speakerId
     }
@@ -267,7 +275,7 @@ public struct MeetingRecord: Codable, Sendable, Equatable, Identifiable {
         var order: [String] = []
         var buckets: [String: [SpeakerMapping]] = [:]
         for mapping in speakerMappings {
-            let key = SpeakerGroup.key(for: mapping.displayName)
+            let key = SpeakerGroup.key(for: mapping)
             if buckets[key] == nil { order.append(key) }
             buckets[key, default: []].append(mapping)
         }
@@ -278,6 +286,12 @@ public struct MeetingRecord: Codable, Sendable, Equatable, Identifiable {
     /// `onlyThisId` splits one ID out of a wrong merge.
     public mutating func renameSpeakerGroup(containing speakerId: String, to newName: String, onlyThisId: Bool = false) {
         let ids = onlyThisId ? [speakerId] : Set(speakerIdsInGroup(of: speakerId))
+        // Merging into an existing person keeps that person's spelling ("zahra", not "Zahra").
+        let isLocal = speakerId == "ch0_local"
+        let newKey = SpeakerGroup.key(for: SpeakerMapping(speakerId: speakerId, displayName: newName, confidence: 1, source: .manual))
+        let newName = speakerMappings.first {
+            !ids.contains($0.speakerId) && ($0.speakerId == "ch0_local") == isLocal && SpeakerGroup.key(for: $0) == newKey
+        }?.displayName ?? newName
         var found = false
         for idx in speakerMappings.indices where ids.contains(speakerMappings[idx].speakerId) {
             found = true
@@ -298,11 +312,11 @@ public struct MeetingRecord: Codable, Sendable, Equatable, Identifiable {
 
     /// All speaker IDs that share a display name with `speakerId` (including itself).
     public func speakerIdsInGroup(of speakerId: String) -> [String] {
-        guard let name = speakerMappings.first(where: { $0.speakerId == speakerId })?.displayName else {
+        guard let mapping = speakerMappings.first(where: { $0.speakerId == speakerId }) else {
             return [speakerId]
         }
-        let key = SpeakerGroup.key(for: name)
-        return speakerMappings.filter { SpeakerGroup.key(for: $0.displayName) == key }.map(\.speakerId)
+        let key = SpeakerGroup.key(for: mapping)
+        return speakerMappings.filter { SpeakerGroup.key(for: $0) == key }.map(\.speakerId)
     }
 
     public var resolvedSpeakerNames: [String] {

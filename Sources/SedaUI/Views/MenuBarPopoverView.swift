@@ -230,7 +230,7 @@ public struct MenuBarPopoverView: View {
                 Text("\(max(1, Int((meeting.durationSeconds / 60).rounded())))m")
                 if !meeting.speakerMappings.isEmpty {
                     Text("·")
-                    Text("\(meeting.speakerMappings.count) speakers")
+                    Text("\(meeting.speakerGroups.count) speakers")
                 }
             }
             .font(.system(size: 11.5))

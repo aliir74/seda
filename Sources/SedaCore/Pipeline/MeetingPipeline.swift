@@ -64,7 +64,13 @@ public actor MeetingPipeline {
                 )
             }
 
-            let llm = try? llmProviderFactory(config)
+            let llm: LLMProvider?
+            do {
+                llm = try llmProviderFactory(config)
+            } catch {
+                llm = nil
+                notices.append("The AI provider could not be set up: \(error.localizedDescription)")
+            }
             let attribution = await attributor.attributeWithDiagnostics(
                 transcript: transcript,
                 calendarEvent: record.calendarEvent,
