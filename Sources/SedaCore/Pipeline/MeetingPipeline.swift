@@ -44,10 +44,11 @@ public actor MeetingPipeline {
         try await store.save(record)
 
         do {
+            // No speaker-count hint: invitees who never join (or who share one room mic) would
+            // inflate it, and Scribe then splits a real person into two speakers.
             let hints = TranscriptionHints(
                 modelId: config.stt.modelId,
-                forceLanguageCode: config.stt.forceLanguageCode,
-                expectedSpeakerCount: record.calendarEvent?.remoteAttendees.count
+                forceLanguageCode: config.stt.forceLanguageCode
             )
             let transcript = try await sttProvider.transcribe(audioURL: recordedAudioURL, hints: hints)
             record.transcript = transcript
@@ -55,13 +56,32 @@ public actor MeetingPipeline {
                 record.durationSeconds = transcript.durationSeconds
             }
 
-            let llm = try? llmProviderFactory(config)
-            record.speakerMappings = await attributor.attribute(
+            var notices: [String] = []
+            if transcript.micChannelSilent == true {
+                notices.append(
+                    "Your microphone channel was silent, so \(config.userDisplayName) is missing from this transcript. "
+                        + "Check Seda's microphone permission and input device."
+                )
+            }
+
+            let llm: LLMProvider?
+            do {
+                llm = try llmProviderFactory(config)
+            } catch {
+                llm = nil
+                notices.append("The AI provider could not be set up: \(error.localizedDescription)")
+            }
+            let attribution = await attributor.attributeWithDiagnostics(
                 transcript: transcript,
                 calendarEvent: record.calendarEvent,
                 userDisplayName: config.userDisplayName,
                 llm: llm
             )
+            record.speakerMappings = attribution.mappings
+            if let warning = attribution.warning {
+                notices.append(warning)
+            }
+            record.notices = notices.isEmpty ? nil : notices
 
             let target = router.resolve(meeting: record, config: config)
 
@@ -112,9 +132,12 @@ public actor MeetingPipeline {
         meetingId: UUID,
         speakerId: String,
         newName: String,
+        onlyThisId: Bool = false,
         config: SedaConfig
     ) async throws -> MeetingRecord? {
-        guard let updated = try await store.updateSpeaker(meetingId: meetingId, speakerId: speakerId, newName: newName) else {
+        guard let updated = try await store.updateSpeaker(
+            meetingId: meetingId, speakerId: speakerId, newName: newName, onlyThisId: onlyThisId
+        ) else {
             return nil
         }
         if let mdPath = updated.markdownPath {

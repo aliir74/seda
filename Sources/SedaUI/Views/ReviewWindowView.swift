@@ -7,6 +7,8 @@ public struct ReviewWindowView: View {
     @State private var audioPlayer = AudioPlayerController()
     @State private var editingSpeaker: SpeakerMapping?
     @State private var customSpeakerName: String = ""
+    /// nil renames every ID in the chip's group; an ID renames only that part (splits a wrong merge).
+    @State private var renameScopeId: String?
     @State private var showSummary: Bool = true
 
     public init(appState: AppState, initialSearchText: String = "") {
@@ -265,6 +267,11 @@ public struct ReviewWindowView: View {
                     audioPlayer.load(audioPath: meeting.audioPath, fallbackDuration: meeting.durationSeconds)
                 }
 
+            // Non-fatal processing problems (silent mic, failed speaker naming)
+            if let notices = meeting.notices, !notices.isEmpty {
+                noticesBanner(notices)
+            }
+
             // Speaker Chips Bar
             if !meeting.speakerMappings.isEmpty {
                 speakerChipsBar(meeting)
@@ -336,28 +343,44 @@ public struct ReviewWindowView: View {
                     .foregroundStyle(SedaTheme.textMuted)
                     .padding(.trailing, 2)
 
-                ForEach(meeting.speakerMappings) { mapping in
-                    speakerChip(mapping: mapping, meeting: meeting)
+                ForEach(meeting.speakerGroups) { group in
+                    speakerChip(group: group, meeting: meeting)
                 }
             }
         }
     }
 
-    private func speakerChip(mapping: SpeakerMapping, meeting: MeetingRecord) -> some View {
-        let isLocal = mapping.speakerId == "ch0_local"
-        let isGuess = mapping.needsConfirmation
+    func noticesBanner(_ notices: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(notices, id: \.self) { notice in
+                Label(notice, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(SedaTheme.amberText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(SedaTheme.amber.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func speakerChip(group: SpeakerGroup, meeting: MeetingRecord) -> some View {
+        let mapping = group.primary
+        let isLocal = group.isLocal
+        let isGuess = group.needsConfirmation
         let color = SedaTheme.speakerColor(for: mapping.speakerId, needsConfirmation: isGuess)
         let label: String = {
-            if isLocal { return "\(mapping.displayName) · Mic" }
+            if isLocal { return "\(group.displayName) · Mic" }
             if isGuess {
-                let pct = Int((mapping.confidence * 100).rounded())
-                return "\(mapping.displayName)? \(pct)%"
+                let pct = Int((group.confidence * 100).rounded())
+                return "\(group.displayName)? \(pct)%"
             }
-            return mapping.displayName
+            return group.displayName
         }()
 
         return Button {
             customSpeakerName = mapping.displayName
+            renameScopeId = nil
             editingSpeaker = mapping
         } label: {
             HStack(spacing: 6) {
@@ -398,21 +421,39 @@ public struct ReviewWindowView: View {
     }
 
     func speakerRenamePopover(mapping: SpeakerMapping, meeting: MeetingRecord) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Assign Speaker (\(mapping.speakerId))")
+        let groupIds = meeting.speakerIdsInGroup(of: mapping.speakerId)
+        let reason = meeting.speakerGroups.first { $0.speakerIds.contains(mapping.speakerId) }?.reason ?? mapping.reason
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("Assign Speaker (\(groupIds.joined(separator: ", ")))")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(SedaTheme.textSecondary)
 
-            if let reason = mapping.reason, !reason.isEmpty {
+            Text("Pick a name already used by another speaker to merge them.")
+                .font(.caption2)
+                .foregroundStyle(SedaTheme.textSecondary)
+
+            if let reason, !reason.isEmpty {
                 Text("Hint: \(reason)")
                     .font(.caption2)
                     .foregroundStyle(SedaTheme.textSecondary)
             }
 
+            if groupIds.count > 1 {
+                Picker("Apply to", selection: $renameScopeId) {
+                    Text("All \(groupIds.count) parts").tag(String?.none)
+                    ForEach(groupIds, id: \.self) { spkId in
+                        Text(Self.partLabel(spkId, meeting: meeting)).tag(String?.some(spkId))
+                    }
+                }
+                .pickerStyle(.menu)
+                .font(.caption)
+                .foregroundStyle(SedaTheme.textPrimary)
+            }
+
             if let attendees = meeting.calendarEvent?.attendees, !attendees.isEmpty {
                 ForEach(attendees) { attendee in
                     Button {
-                        appState.renameSpeaker(meetingId: meeting.id, speakerId: mapping.speakerId, newName: attendee.bestName)
+                        applyRename(meeting: meeting, mapping: mapping, newName: attendee.bestName)
                         editingSpeaker = nil
                     } label: {
                         HStack {
@@ -434,11 +475,11 @@ public struct ReviewWindowView: View {
                 TextField("Custom name", text: $customSpeakerName)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit {
-                        appState.renameSpeaker(meetingId: meeting.id, speakerId: mapping.speakerId, newName: customSpeakerName)
+                        applyRename(meeting: meeting, mapping: mapping, newName: customSpeakerName)
                         editingSpeaker = nil
                     }
                 Button("Save") {
-                    appState.renameSpeaker(meetingId: meeting.id, speakerId: mapping.speakerId, newName: customSpeakerName)
+                    applyRename(meeting: meeting, mapping: mapping, newName: customSpeakerName)
                     editingSpeaker = nil
                 }
                 .buttonStyle(.borderedProminent)
@@ -447,6 +488,25 @@ public struct ReviewWindowView: View {
         }
         .padding(12)
         .frame(width: 240)
+    }
+
+    private func applyRename(meeting: MeetingRecord, mapping: SpeakerMapping, newName: String) {
+        appState.renameSpeaker(
+            meetingId: meeting.id,
+            speakerId: renameScopeId ?? mapping.speakerId,
+            newName: newName,
+            onlyThisId: renameScopeId != nil
+        )
+    }
+
+    /// "Only the part from 06:09" for a speaker ID, using its first utterance.
+    static func partLabel(_ speakerId: String, meeting: MeetingRecord) -> String {
+        guard let first = meeting.transcript?.utterances.first(where: { $0.speakerId == speakerId }) else {
+            return "Only \(speakerId)"
+        }
+        let total = Int(first.startTime)
+        let shortId = speakerId.replacingOccurrences(of: "ch1_", with: "")
+        return String(format: "Only the part from %02d:%02d", total / 60, total % 60) + " (\(shortId))"
     }
 
     private static func attributedSummary(_ markdown: String) -> AttributedString {

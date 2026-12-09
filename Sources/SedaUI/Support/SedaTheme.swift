@@ -30,7 +30,8 @@ enum SedaTheme {
         if needsConfirmation { return amberText }
         if speakerId == "ch0_local" { return indigoText }
         let palette: [Color] = [mintText, pinkText, purpleText, cyanText]
-        let hash = abs(speakerId.hashValue)
+        // Stable across launches (String.hashValue is randomized per process).
+        let hash = speakerId.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0x7FFF_FFFF }
         return palette[hash % palette.count]
     }
 }

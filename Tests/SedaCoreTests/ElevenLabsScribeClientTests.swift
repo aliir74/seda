@@ -99,6 +99,29 @@ struct ElevenLabsScribeClientTests {
         #expect(result.utterances[1].text == "آره موافقم")
         #expect(result.utterances[2].speakerId == "ch1_speaker_1")
         #expect(result.utterances[2].text == "staging")
+        // No speaker-count hint was given, so Scribe picks the count itself.
+        #expect(!http.uploadedBodies[1].contains("name=\"num_speakers\""))
+        #expect(result.micChannelSilent == false)
+    }
+
+    @Test("Silent mic channel (no left track) is flagged on the transcript")
+    func silentMicIsFlagged() async throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        let right = tmpDir.appendingPathComponent("right.m4a")
+        try Data("audio".utf8).write(to: right)
+
+        let ch1Resp = #"{"words": [{"text": "hi", "start": 1.0, "end": 1.2, "type": "word", "speaker_id": "speaker_0"}]}"#
+        let http = CapturingUploadHTTP(responses: [(Data(ch1Resp.utf8), 200, [:])])
+        let client = ElevenLabsScribeClient(
+            http: http,
+            secrets: InMemorySecretStore(initial: [.elevenLabsAPIKey: "el_key"]),
+            splitter: FakeSplitter(leftURL: nil, rightURL: right, duration: 5)
+        )
+        let result = try await client.transcribe(audioURL: right, hints: TranscriptionHints(expectedSpeakerCount: 2))
+        #expect(result.micChannelSilent == true)
+        #expect(http.uploadedBodies[0].contains("name=\"num_speakers\"\r\n\r\n2"))
     }
 
     @Test("Maps HTTP 401 to STTError.unauthorized")

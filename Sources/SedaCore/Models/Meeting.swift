@@ -98,6 +98,39 @@ public struct SpeakerMapping: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// One person in a meeting: every speaker ID mapped to the same display name.
+public struct SpeakerGroup: Sendable, Equatable, Identifiable {
+    public let mappings: [SpeakerMapping]
+
+    public init(mappings: [SpeakerMapping]) {
+        precondition(!mappings.isEmpty, "SpeakerGroup needs at least one mapping")
+        self.mappings = mappings
+    }
+
+    public var id: String { primary.speakerId }
+    public var speakerIds: [String] { mappings.map(\.speakerId) }
+    public var displayName: String { primary.displayName }
+    public var isLocal: Bool { speakerIds.contains("ch0_local") }
+    /// Unconfirmed while any ID in the group is still a guess, so a shaky merge stays visible.
+    public var needsConfirmation: Bool { mappings.contains(where: \.needsConfirmation) }
+    public var confidence: Double { mappings.map(\.confidence).min() ?? 0 }
+    /// The hint of the shakiest member only, so it explains why the group is flagged
+    /// (nil when that member gave no reason, rather than borrowing a confident member's evidence).
+    public var reason: String? {
+        mappings.min { $0.confidence < $1.confidence }?.reason
+    }
+
+    /// The mapping that represents the group (first appearance).
+    public var primary: SpeakerMapping { mappings[0] }
+
+    /// Grouping key: same name (case-insensitive). The local mic never groups with a remote ID,
+    /// so a remote speaker who shares the user's name cannot hide or rename the mic channel.
+    static func key(for mapping: SpeakerMapping) -> String {
+        let name = mapping.displayName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return mapping.speakerId == "ch0_local" ? "local:" + name : "remote:" + name
+    }
+}
+
 public struct Utterance: Codable, Sendable, Equatable, Identifiable {
     public let id: UUID
     public let speakerId: String
@@ -128,17 +161,22 @@ public struct TranscriptResult: Codable, Sendable, Equatable {
     public let languageCode: String?
     public let utterances: [Utterance]
     public let durationSeconds: TimeInterval
+    /// True when the local mic channel (Ch0) held no audible signal, so the local user is absent.
+    /// Optional so records saved before this field existed still decode.
+    public let micChannelSilent: Bool?
 
     public init(
         engineName: String,
         languageCode: String? = nil,
         utterances: [Utterance],
-        durationSeconds: TimeInterval
+        durationSeconds: TimeInterval,
+        micChannelSilent: Bool? = nil
     ) {
         self.engineName = engineName
         self.languageCode = languageCode
         self.utterances = utterances
         self.durationSeconds = durationSeconds
+        self.micChannelSilent = micChannelSilent
     }
 
     public var uniqueSpeakerIds: [String] {
@@ -176,6 +214,9 @@ public struct MeetingRecord: Codable, Sendable, Equatable, Identifiable {
     public var summaryMarkdown: String?
     public var pinAudio: Bool
     public var lastError: String?
+    /// Non-fatal problems found while processing (silent mic, failed speaker attribution).
+    /// Optional so records saved before this field existed still decode.
+    public var notices: [String]?
     public var updatedAt: Date
 
     public init(
@@ -193,6 +234,7 @@ public struct MeetingRecord: Codable, Sendable, Equatable, Identifiable {
         summaryMarkdown: String? = nil,
         pinAudio: Bool = false,
         lastError: String? = nil,
+        notices: [String]? = nil,
         updatedAt: Date = Date()
     ) {
         self.id = id
@@ -209,28 +251,76 @@ public struct MeetingRecord: Codable, Sendable, Equatable, Identifiable {
         self.summaryMarkdown = summaryMarkdown
         self.pinAudio = pinAudio
         self.lastError = lastError
+        self.notices = notices
         self.updatedAt = updatedAt
     }
 
+    /// The group's name, so every ID of one person prints the same spelling everywhere.
     public func resolvedSpeakerName(for speakerId: String) -> String {
         if let mapping = speakerMappings.first(where: { $0.speakerId == speakerId }) {
-            return mapping.displayName
+            let key = SpeakerGroup.key(for: mapping)
+            return speakerMappings.first { SpeakerGroup.key(for: $0) == key }?.displayName ?? mapping.displayName
         }
         return speakerId
     }
 
+    /// Unconfirmed people (not raw speaker IDs), so one person split across two IDs counts once.
     public var unconfirmedSpeakerCount: Int {
-        speakerMappings.filter(\.needsConfirmation).count
+        speakerGroups.filter(\.needsConfirmation).count
+    }
+
+    /// Speaker mappings grouped by display name (case-insensitive), in first-appearance order.
+    /// The diarizer can split one person into several IDs; once those IDs share a name they show
+    /// as one speaker. Raw IDs stay untouched in the transcript, so a wrong merge stays reversible.
+    public var speakerGroups: [SpeakerGroup] {
+        var order: [String] = []
+        var buckets: [String: [SpeakerMapping]] = [:]
+        for mapping in speakerMappings {
+            let key = SpeakerGroup.key(for: mapping)
+            if buckets[key] == nil { order.append(key) }
+            buckets[key, default: []].append(mapping)
+        }
+        return order.compactMap { key in buckets[key].map(SpeakerGroup.init(mappings:)) }
+    }
+
+    /// Confirms `newName` for `speakerId` and, unless `onlyThisId`, every ID already grouped with it.
+    /// `onlyThisId` splits one ID out of a wrong merge.
+    public mutating func renameSpeakerGroup(containing speakerId: String, to newName: String, onlyThisId: Bool = false) {
+        let ids = onlyThisId ? [speakerId] : Set(speakerIdsInGroup(of: speakerId))
+        // Merging into an existing person keeps that person's spelling ("zahra", not "Zahra").
+        let isLocal = speakerId == "ch0_local"
+        let newKey = SpeakerGroup.key(for: SpeakerMapping(speakerId: speakerId, displayName: newName, confidence: 1, source: .manual))
+        let newName = speakerMappings.first {
+            !ids.contains($0.speakerId) && ($0.speakerId == "ch0_local") == isLocal && SpeakerGroup.key(for: $0) == newKey
+        }?.displayName ?? newName
+        var found = false
+        for idx in speakerMappings.indices where ids.contains(speakerMappings[idx].speakerId) {
+            found = true
+            speakerMappings[idx].displayName = newName
+            speakerMappings[idx].confidence = 1.0
+            speakerMappings[idx].source = .manual
+            speakerMappings[idx].reason = nil
+        }
+        if !found {
+            speakerMappings.append(
+                SpeakerMapping(speakerId: speakerId, displayName: newName, confidence: 1.0, source: .manual)
+            )
+        }
+        if status == .needsReview && unconfirmedSpeakerCount == 0 {
+            status = .synced
+        }
+    }
+
+    /// All speaker IDs that share a display name with `speakerId` (including itself).
+    public func speakerIdsInGroup(of speakerId: String) -> [String] {
+        guard let mapping = speakerMappings.first(where: { $0.speakerId == speakerId }) else {
+            return [speakerId]
+        }
+        let key = SpeakerGroup.key(for: mapping)
+        return speakerMappings.filter { SpeakerGroup.key(for: $0) == key }.map(\.speakerId)
     }
 
     public var resolvedSpeakerNames: [String] {
-        var seen = Set<String>()
-        var names: [String] = []
-        for mapping in speakerMappings {
-            if seen.insert(mapping.displayName).inserted {
-                names.append(mapping.displayName)
-            }
-        }
-        return names
+        speakerGroups.map(\.displayName)
     }
 }

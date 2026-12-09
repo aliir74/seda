@@ -1,6 +1,21 @@
 import Foundation
 
+public struct SpeakerAttribution: Sendable, Equatable {
+    public let mappings: [SpeakerMapping]
+    /// Set when the LLM step was attempted but produced nothing usable (bad model name, HTTP error, bad JSON).
+    public let warning: String?
+}
+
 public struct SpeakerAttributor: Sendable {
+    /// Transcript characters sent to the LLM. About 15k tokens, enough for an hour-long meeting.
+    static let transcriptCharacterBudget = 60_000
+    /// Excerpts guaranteed per speaker when the full transcript does not fit the budget.
+    static let excerptsPerSpeaker = 8
+    /// Longest single utterance kept in the per-speaker excerpts.
+    static let excerptCharacterLimit = 300
+    /// Confidence ceiling for a guessed name that is not on the invite list.
+    static let offListConfidenceCap = 0.5
+
     public init() {}
 
     public func attribute(
@@ -9,6 +24,20 @@ public struct SpeakerAttributor: Sendable {
         userDisplayName: String,
         llm: LLMProvider?
     ) async -> [SpeakerMapping] {
+        await attributeWithDiagnostics(
+            transcript: transcript,
+            calendarEvent: calendarEvent,
+            userDisplayName: userDisplayName,
+            llm: llm
+        ).mappings
+    }
+
+    public func attributeWithDiagnostics(
+        transcript: TranscriptResult,
+        calendarEvent: CalendarEventContext?,
+        userDisplayName: String,
+        llm: LLMProvider?
+    ) async -> SpeakerAttribution {
         let speakerIds = transcript.uniqueSpeakerIds
         var mappings: [SpeakerMapping] = []
 
@@ -25,7 +54,7 @@ public struct SpeakerAttributor: Sendable {
         }
 
         let remoteIds = speakerIds.filter { $0 != "ch0_local" }
-        guard !remoteIds.isEmpty else { return mappings }
+        guard !remoteIds.isEmpty else { return SpeakerAttribution(mappings: mappings, warning: nil) }
 
         let remoteAttendees = calendarEvent?.remoteAttendees ?? []
 
@@ -39,12 +68,13 @@ public struct SpeakerAttributor: Sendable {
                     source: .deterministic
                 )
             )
-            return mappings
+            return SpeakerAttribution(mappings: mappings, warning: nil)
         }
 
-        // 3+ speakers or multiple remote attendees: attempt LLM inference if available and attendees exist.
+        // Several remote speakers or attendees: attempt LLM inference if available and attendees exist.
+        var warning: String?
         if let llm, !remoteAttendees.isEmpty {
-            let inferred = await inferWithLLM(
+            let outcome = await inferWithLLM(
                 remoteIds: remoteIds,
                 transcript: transcript,
                 remoteAttendees: remoteAttendees,
@@ -52,9 +82,12 @@ public struct SpeakerAttributor: Sendable {
                 meetingTitle: calendarEvent?.title ?? "Meeting",
                 llm: llm
             )
-            if !inferred.isEmpty {
+            switch outcome {
+            case .success(let inferred):
                 mappings.append(contentsOf: inferred)
-                return mappings
+                return SpeakerAttribution(mappings: mappings, warning: nil)
+            case .failure(let failure):
+                warning = "Speaker names could not be guessed: \(failure.message)"
             }
         }
 
@@ -70,7 +103,7 @@ public struct SpeakerAttributor: Sendable {
                 )
             )
         }
-        return mappings
+        return SpeakerAttribution(mappings: mappings, warning: warning)
     }
 
     private func inferWithLLM(
@@ -80,25 +113,18 @@ public struct SpeakerAttributor: Sendable {
         userDisplayName: String,
         meetingTitle: String,
         llm: LLMProvider
-    ) async -> [SpeakerMapping] {
+    ) async -> Result<[SpeakerMapping], AttributionFailure> {
         let attendeeList = remoteAttendees
             .map { "- \($0.bestName) (\($0.email))" }
             .joined(separator: "\n")
 
-        var excerpts: [String] = []
-        for spkId in remoteIds {
-            let samples = transcript.utterances
-                .filter { $0.speakerId == spkId }
-                .prefix(4)
-                .map { "  - \($0.text)" }
-                .joined(separator: "\n")
-            excerpts.append("\(spkId):\n\(samples)")
-        }
-
         let systemPrompt = """
         You attribute diarized remote speaker IDs in a bilingual (Persian/English) meeting transcript to calendar attendees.
+        The diarizer is imperfect: it can split ONE person into several speaker IDs (for example when their audio changes mid-call). When two IDs are the same person, give both IDs the same name.
+        Not every invited attendee necessarily joined or spoke.
+        Use evidence: who is addressed by name and who answers, self-references, topic continuity, and when each ID starts and stops talking.
         Return ONLY valid JSON mapping each speakerId to {"name": "...", "confidence": 0.0-1.0, "reason": "short reason"}.
-        Do not invent names outside the attendee list; if unsure, use low confidence (<0.6).
+        Use only names from the attendee list. If unsure, use low confidence (<0.6).
         """
         let userPrompt = """
         Meeting: \(meetingTitle)
@@ -107,28 +133,53 @@ public struct SpeakerAttributor: Sendable {
         Remote attendees:
         \(attendeeList)
 
-        Remote speaker excerpts:
-        \(excerpts.joined(separator: "\n\n"))
+        Speaker IDs to attribute: \(remoteIds.joined(separator: ", "))
+
+        Transcript:
+        \(Self.transcriptForPrompt(transcript, userDisplayName: userDisplayName))
         """
 
-        guard let raw = try? await llm.complete(systemPrompt: systemPrompt, userPrompt: userPrompt) else {
-            return []
+        let raw: String
+        do {
+            raw = try await llm.complete(systemPrompt: systemPrompt, userPrompt: userPrompt)
+        } catch {
+            return .failure(AttributionFailure(message: error.localizedDescription))
         }
 
         let jsonStr = extractJSONObject(from: raw)
         guard let data = jsonStr.data(using: .utf8),
               let parsed = try? JSONDecoder().decode([String: LLMGuess].self, from: data) else {
-            return []
+            return .failure(AttributionFailure(message: "the AI model did not return valid JSON."))
         }
 
-        return remoteIds.enumerated().map { idx, spkId in
-            if let guess = parsed[spkId], !guess.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        // Any spelling of an invitee (name, email, email local part) maps to their one display name.
+        var canonicalName: [String: String] = [:]
+        for attendee in remoteAttendees {
+            for alias in [attendee.bestName, attendee.email, String(attendee.email.split(separator: "@").first ?? "")] {
+                let key = alias.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if !key.isEmpty, canonicalName[key] == nil { canonicalName[key] = attendee.bestName }
+            }
+        }
+        var matchedAny = false
+        let mappings = remoteIds.enumerated().map { idx, spkId in
+            let rawName = parsed[spkId]?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if let guess = parsed[spkId], !rawName.isEmpty, !Self.isAbstention(rawName, confidence: guess.confidence) {
+                matchedAny = true
+                let invitee = canonicalName[rawName.lowercased()]
+                let name = invitee ?? rawName
+                var confidence = min(max(guess.confidence, 0.0), 1.0)
+                var reason = guess.reason
+                // A name off the invite list is never auto-confirmed.
+                if invitee == nil {
+                    confidence = min(confidence, Self.offListConfidenceCap)
+                    reason = "Not on the invite list. " + (reason ?? "")
+                }
                 return SpeakerMapping(
                     speakerId: spkId,
-                    displayName: guess.name.trimmingCharacters(in: .whitespacesAndNewlines),
-                    confidence: min(max(guess.confidence, 0.0), 1.0),
+                    displayName: name,
+                    confidence: confidence,
                     source: .llm,
-                    reason: guess.reason
+                    reason: reason
                 )
             }
             return SpeakerMapping(
@@ -139,6 +190,60 @@ public struct SpeakerAttributor: Sendable {
                 reason: "Not matched by LLM"
             )
         }
+        guard matchedAny else {
+            return .failure(AttributionFailure(message: "the AI model returned no speaker guesses."))
+        }
+        return .success(mappings)
+    }
+
+    /// "Unknown"-style answers or zero confidence are the model declining to guess, not a name.
+    static func isAbstention(_ name: String, confidence: Double) -> Bool {
+        let declined: Set<String> = ["unknown", "unsure", "n/a", "none", "?"]
+        return confidence <= 0 || declined.contains(name.lowercased())
+    }
+
+    /// Renders the transcript as `[mm:ss] speakerId: text` lines. When it exceeds the character
+    /// budget, keeps the opening of the meeting and appends excerpts for every speaker so each
+    /// ID still has evidence.
+    static func transcriptForPrompt(_ transcript: TranscriptResult, userDisplayName: String) -> String {
+        func line(_ u: Utterance) -> String {
+            let total = Int(u.startTime)
+            let stamp = String(format: "%02d:%02d", total / 60, total % 60)
+            let label = u.speakerId == "ch0_local" ? "ch0_local (\(userDisplayName))" : u.speakerId
+            return "[\(stamp)] \(label): \(u.text)"
+        }
+
+        let allLines = transcript.utterances.map(line)
+        let full = allLines.joined(separator: "\n")
+        if full.count <= transcriptCharacterBudget { return full }
+
+        // Excerpts get at most half the budget, each utterance clipped, so the total stays bounded.
+        let speakerIds = transcript.uniqueSpeakerIds
+        let perSpeakerBudget = (transcriptCharacterBudget / 2) / max(speakerIds.count, 1)
+        var excerpts: [String] = ["", "Additional excerpts per speaker:"]
+        for spkId in speakerIds {
+            var used = 0
+            for u in transcript.utterances.filter({ $0.speakerId == spkId }).prefix(excerptsPerSpeaker) {
+                var entry = line(u)
+                if entry.count > excerptCharacterLimit { entry = String(entry.prefix(excerptCharacterLimit)) + "…" }
+                if used + entry.count + 1 > perSpeakerBudget, used > 0 { break }
+                if entry.count + 1 > perSpeakerBudget { entry = String(entry.prefix(max(perSpeakerBudget - 2, 0))) + "…" }
+                excerpts.append(entry)
+                used += entry.count + 1
+            }
+        }
+        let tail = excerpts.joined(separator: "\n")
+        let headBudget = max(transcriptCharacterBudget - tail.count - 40, 0)
+
+        var head: [String] = []
+        var used = 0
+        for entry in allLines {
+            // Skip a line that alone does not fit; shorter later lines still carry evidence.
+            if used + entry.count + 1 > headBudget { continue }
+            head.append(entry)
+            used += entry.count + 1
+        }
+        return (head + ["[... transcript truncated ...]"]).joined(separator: "\n") + "\n" + tail
     }
 
     private func extractJSONObject(from raw: String) -> String {
@@ -149,6 +254,10 @@ public struct SpeakerAttributor: Sendable {
         }
         return String(raw[start...end])
     }
+}
+
+struct AttributionFailure: Error, Equatable {
+    let message: String
 }
 
 private struct LLMGuess: Decodable {

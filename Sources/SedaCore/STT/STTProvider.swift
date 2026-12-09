@@ -3,6 +3,8 @@ import Foundation
 public struct TranscriptionHints: Sendable, Equatable {
     public let modelId: String
     public let forceLanguageCode: String?
+    /// Sent to Scribe as `num_speakers`. Scribe treats it as a target, so an over-count makes it
+    /// split one person into two. Pass it only when the remote speaker count is actually known.
     public let expectedSpeakerCount: Int?
 
     public init(
