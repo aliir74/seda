@@ -34,7 +34,8 @@ public struct ReviewWindowView: View {
                 .frame(width: 1)
             detailArea
         }
-        .background(Color(red: 0.085, green: 0.088, blue: 0.098))
+        .background(SedaTheme.windowBackground)
+        .preferredColorScheme(.dark)
         .frame(minWidth: 820, minHeight: 560)
         .onDisappear {
             audioPlayer.stop()

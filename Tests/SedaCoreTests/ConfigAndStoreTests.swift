@@ -76,4 +76,25 @@ struct ConfigAndStoreTests {
         try secrets.delete(.elevenLabsAPIKey)
         #expect(try secrets.get(.elevenLabsAPIKey) == nil)
     }
+
+    @Test("FileSecretStore persists secrets with 0600 permissions and zero Keychain prompts")
+    func fileSecretStorePermissionsAndCRUD() throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let fileURL = tmpDir.appendingPathComponent("secrets.json")
+
+        let store = FileSecretStore(fileURL: fileURL)
+        #expect(try store.get(.elevenLabsAPIKey) == nil)
+        try store.set("el_secret", for: .elevenLabsAPIKey)
+        #expect(try store.get(.elevenLabsAPIKey) == "el_secret")
+
+        let attrs = try FileManager.default.attributesOfItem(atPath: fileURL.path)
+        let perms = (attrs[.posixPermissions] as? NSNumber)?.intValue
+        #expect(perms == 0o600)
+
+        let reloaded = FileSecretStore(fileURL: fileURL)
+        #expect(try reloaded.get(.elevenLabsAPIKey) == "el_secret")
+        try reloaded.delete(.elevenLabsAPIKey)
+        #expect(try reloaded.get(.elevenLabsAPIKey) == nil)
+    }
 }

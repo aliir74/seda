@@ -32,7 +32,7 @@ public struct MenuBarPopoverView: View {
             if appState.meetings.isEmpty {
                 Text("No recordings yet.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SedaTheme.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 6)
             } else {
@@ -68,6 +68,7 @@ public struct MenuBarPopoverView: View {
                 } label: {
                     Label("Open Inspector", systemImage: "macwindow")
                         .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(SedaTheme.textPrimary)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 5)
                         .background(SedaTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
@@ -86,7 +87,7 @@ public struct MenuBarPopoverView: View {
                 } label: {
                     Image(systemName: "gearshape")
                         .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SedaTheme.textSecondary)
                         .padding(6)
                         .background(SedaTheme.surfaceElevated, in: Circle())
                 }
@@ -96,6 +97,7 @@ public struct MenuBarPopoverView: View {
         .padding(14)
         .frame(width: 296)
         .background(Color(red: 0.095, green: 0.098, blue: 0.11))
+        .preferredColorScheme(.dark)
     }
 
     private var recordingBanner: some View {
@@ -194,15 +196,16 @@ public struct MenuBarPopoverView: View {
                 VStack(alignment: .trailing, spacing: 1) {
                     Text(next.title)
                         .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(SedaTheme.textPrimary)
                         .lineLimit(1)
                     Text(next.startDate, style: .time)
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SedaTheme.textSecondary)
                 }
             } else {
                 Text("Ready")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(SedaTheme.textSecondary)
             }
         }
     }
@@ -213,6 +216,7 @@ public struct MenuBarPopoverView: View {
             HStack {
                 Text(meeting.title)
                     .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(SedaTheme.textPrimary)
                     .lineLimit(1)
                 Spacer()
                 statusTag(for: meeting)

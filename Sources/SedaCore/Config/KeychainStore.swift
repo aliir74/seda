@@ -112,6 +112,67 @@ public struct KeychainStore: SecretStore {
     }
 }
 
+public final class FileSecretStore: SecretStore, @unchecked Sendable {
+    public let fileURL: URL
+    private let lock = NSLock()
+    private var cache: [String: String]?
+
+    public init(fileURL: URL? = nil) {
+        if let fileURL {
+            self.fileURL = fileURL
+        } else {
+            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+            self.fileURL = appSupport.appendingPathComponent("Seda/secrets.json")
+        }
+    }
+
+    public func get(_ key: SecretKey) throws -> String? {
+        try lock.withLock {
+            let map = try loadLocked()
+            return map[key.accountName]
+        }
+    }
+
+    public func set(_ value: String, for key: SecretKey) throws {
+        try lock.withLock {
+            var map = try loadLocked()
+            map[key.accountName] = value
+            try persistLocked(map)
+        }
+    }
+
+    public func delete(_ key: SecretKey) throws {
+        try lock.withLock {
+            var map = try loadLocked()
+            map.removeValue(forKey: key.accountName)
+            try persistLocked(map)
+        }
+    }
+
+    private func loadLocked() throws -> [String: String] {
+        if let cache { return cache }
+        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            cache = [:]
+            return [:]
+        }
+        let data = try Data(contentsOf: fileURL)
+        let decoded = try JSONDecoder().decode([String: String].self, from: data)
+        cache = decoded
+        return decoded
+    }
+
+    private func persistLocked(_ map: [String: String]) throws {
+        let dir = fileURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(map)
+        try data.write(to: fileURL, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+        cache = map
+    }
+}
+
 public final class InMemorySecretStore: SecretStore, @unchecked Sendable {
     private let lock = NSLock()
     private var values: [String: String] = [:]

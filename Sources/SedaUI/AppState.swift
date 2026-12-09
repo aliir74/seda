@@ -36,7 +36,7 @@ public final class AppState {
     private var calendarTask: Task<Void, Never>?
 
     public convenience init(isDemoMode: Bool = false) {
-        let secrets = KeychainStore()
+        let secrets = FileSecretStore()
         let store = MeetingStore()
         let oauth = GoogleOAuthClient(secrets: secrets)
         let calendar = GoogleCalendarService(oauth: oauth, secrets: secrets)
@@ -447,15 +447,19 @@ public final class AppState {
 
     private func requestNotificationPermissionIfBundled() {
         guard isRunningInsideAppBundle else { return }
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        Task.detached {
+            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+        }
     }
 
     private func postAdHocNotificationIfBundled(bundleId: String) {
         guard isRunningInsideAppBundle else { return }
-        let content = UNMutableNotificationContent()
-        content.title = "Call detected"
-        content.body = "Start recording this ad-hoc call in Seda? (\(bundleId))"
-        let request = UNNotificationRequest(identifier: "seda-adhoc-\(UUID().uuidString)", content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
+        Task.detached {
+            let content = UNMutableNotificationContent()
+            content.title = "Call detected"
+            content.body = "Start recording this ad-hoc call in Seda? (\(bundleId))"
+            let request = UNNotificationRequest(identifier: "seda-adhoc-\(UUID().uuidString)", content: content, trigger: nil)
+            try? await UNUserNotificationCenter.current().add(request)
+        }
     }
 }
