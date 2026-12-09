@@ -23,6 +23,10 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
         panel?.isVisible ?? false
     }
 
+    var hasPanelContent: Bool {
+        panel?.contentView != nil
+    }
+
     public func recordingDidStart(appState: AppState, title: String) {
         if postsNotifications {
             SedaNotifications.post(
@@ -36,13 +40,14 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
 
     public func recordingDidStop() {
         panel?.orderOut(nil)
+        panel?.contentView = nil // release the hosting view, which holds AppState
     }
 
     private func showPanel(appState: AppState) {
         let panel = self.panel ?? Self.makePanel()
         self.panel = panel
 
-        let hosting = NSHostingView(rootView: RecordingPanelView(appState: appState))
+        let hosting = FirstClickHostingView(rootView: RecordingPanelView(appState: appState))
         hosting.layoutSubtreeIfNeeded()
         let size = hosting.fittingSize
         hosting.frame = NSRect(origin: .zero, size: size)
@@ -66,10 +71,13 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
             backing: .buffered,
             defer: false
         )
+        // `isFloatingPanel = true` resets `level` to `.floating`, so set it first.
+        panel.isFloatingPanel = true
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.hidesOnDeactivate = false
-        panel.isFloatingPanel = true
+        panel.canHide = false // Cmd-H on the Inspector must not hide the pill mid-recording
+        panel.worksWhenModal = true // Stop stays clickable while a folder picker is open
         panel.isMovableByWindowBackground = true
         panel.becomesKeyOnlyIfNeeded = true
         panel.isOpaque = false
@@ -110,13 +118,24 @@ public enum SedaNotifications {
     public static func post(identifier: String, title: String, body: String) {
         guard isRunningInsideAppBundle else { return }
         Task.detached {
+            // Ask first: a post sent while the permission prompt is still pending is dropped.
+            let center = UNUserNotificationCenter.current()
+            let settings = await center.notificationSettings()
+            if settings.authorizationStatus == .notDetermined {
+                _ = try? await center.requestAuthorization(options: [.alert, .sound])
+            }
             let content = UNMutableNotificationContent()
             content.title = title
             content.body = body
             let request = UNNotificationRequest(identifier: "\(identifier)-\(UUID().uuidString)", content: content, trigger: nil)
-            try? await UNUserNotificationCenter.current().add(request)
+            try? await center.add(request)
         }
     }
+}
+
+/// Takes the first click even when another app is frontmost, so Stop works on the first try.
+final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 private final class ForegroundBannerDelegate: NSObject, UNUserNotificationCenterDelegate, Sendable {

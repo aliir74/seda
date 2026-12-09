@@ -128,7 +128,9 @@ struct RecordingIndicatorTests {
         #expect(!panel.hidesOnDeactivate)
         #expect(panel.collectionBehavior.contains(.canJoinAllSpaces))
         #expect(panel.collectionBehavior.contains(.fullScreenAuxiliary))
-        #expect(panel.level.rawValue >= NSWindow.Level.floating.rawValue)
+        #expect(panel.level == .statusBar)
+        #expect(!panel.canHide)
+        #expect(panel.worksWhenModal)
 
         let controller = RecordingIndicatorController(postsNotifications: false)
         let state = AppState(isDemoMode: true)
@@ -137,6 +139,9 @@ struct RecordingIndicatorTests {
         #expect(controller.isPanelVisible)
         controller.recordingDidStop()
         #expect(!controller.isPanelVisible)
+        #expect(!controller.hasPanelContent)
+        let hosting = FirstClickHostingView(rootView: Text("x"))
+        #expect(hosting.acceptsFirstMouse(for: nil))
 
         let noop = NoopRecordingIndicator()
         noop.recordingDidStart(appState: state, title: "x")

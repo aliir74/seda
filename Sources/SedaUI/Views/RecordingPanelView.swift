@@ -4,14 +4,14 @@ import SwiftUI
 /// Compact always-on-top pill shown while Seda records: pulsing dot, title, timer, live levels, Stop.
 public struct RecordingPanelView: View {
     @Bindable var appState: AppState
-    /// Fixed clock for offscreen snapshots; `nil` uses the live clock.
-    let referenceDate: Date?
+    /// `false` freezes the pulse so offscreen snapshots are deterministic.
+    let animatesPulse: Bool
 
     @State private var pulse = false
 
-    public init(appState: AppState, referenceDate: Date? = nil) {
+    public init(appState: AppState, animatesPulse: Bool = true) {
         self.appState = appState
-        self.referenceDate = referenceDate
+        self.animatesPulse = animatesPulse
     }
 
     public var body: some View {
@@ -35,7 +35,10 @@ public struct RecordingPanelView: View {
                     .foregroundStyle(SedaTheme.textPrimary)
                     .lineLimit(1)
                     .frame(maxWidth: 150, alignment: .leading)
-                timerText
+                // Captured-audio duration, so the timer starts at 00:00 when capture really starts.
+                Text(Self.formatElapsed(appState.levelSnapshot.durationSeconds))
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(SedaTheme.pinkText)
             }
 
             LevelMeter(level: appState.levelSnapshot.micRMS, color: SedaTheme.indigoText)
@@ -65,36 +68,14 @@ public struct RecordingPanelView: View {
                 .strokeBorder(SedaTheme.pink.opacity(0.45), lineWidth: 1)
         )
         .fixedSize()
+        .foregroundStyle(SedaTheme.textPrimary)
         .preferredColorScheme(.dark)
         .onAppear {
+            guard animatesPulse else { return }
             withAnimation(.easeOut(duration: 1.3).repeatForever(autoreverses: false)) {
                 pulse = true
             }
         }
-    }
-
-    @ViewBuilder
-    private var timerText: some View {
-        if let referenceDate {
-            elapsedLabel(now: referenceDate)
-        } else {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                elapsedLabel(now: context.date)
-            }
-        }
-    }
-
-    private func elapsedLabel(now: Date) -> some View {
-        Text(Self.formatElapsed(elapsedSeconds(now: now)))
-            .font(.system(size: 11, weight: .medium, design: .monospaced))
-            .foregroundStyle(SedaTheme.pinkText)
-    }
-
-    private func elapsedSeconds(now: Date) -> TimeInterval {
-        guard let started = appState.activeMeetingRecord?.startedAt else {
-            return appState.levelSnapshot.durationSeconds
-        }
-        return now.timeIntervalSince(started)
     }
 
     static func formatElapsed(_ seconds: TimeInterval) -> String {
