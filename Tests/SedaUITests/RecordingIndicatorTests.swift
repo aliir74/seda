@@ -77,6 +77,7 @@ struct RecordingIndicatorTests {
 
         await state.beginCapture(title: "1-1 Reza", event: nil)
         #expect(spy.startedTitles == ["1-1 Reza"])
+        #expect(state.captureStartedAt != nil)
         #expect(spy.stopCount == 0)
 
         try await Task.sleep(nanoseconds: 250_000_000)
@@ -85,6 +86,7 @@ struct RecordingIndicatorTests {
         await state.endCaptureAndProcess()
         #expect(spy.stopCount == 1)
         #expect(!state.isRecording)
+        #expect(state.captureStartedAt == nil)
         #expect(state.levelSnapshot == AudioLevelSnapshot())
     }
 
@@ -109,12 +111,14 @@ struct RecordingIndicatorTests {
         let before = state.meetings.count
         state.startManualRecording(event: nil)
         #expect(state.isRecording)
+        #expect(state.captureStartedAt != nil)
         #expect(state.activeMeetingTitle == "Ad-hoc Meeting")
         try await Task.sleep(nanoseconds: 350_000_000)
         #expect(state.levelSnapshot.micRMS > 0)
 
         state.stopRecording()
         #expect(!state.isRecording)
+        #expect(state.captureStartedAt == nil)
         #expect(state.meetings.count == before + 1)
         #expect(state.meetings.first?.status == .synced)
         state.endDemoRecording() // no-op when idle
@@ -137,11 +141,10 @@ struct RecordingIndicatorTests {
         state.activeMeetingTitle = "Panel"
         controller.recordingDidStart(appState: state, title: "Panel")
         #expect(controller.isPanelVisible)
+        #expect(controller.installedContentAcceptsFirstMouse)
         controller.recordingDidStop()
         #expect(!controller.isPanelVisible)
         #expect(!controller.hasPanelContent)
-        let hosting = FirstClickHostingView(rootView: Text("x"))
-        #expect(hosting.acceptsFirstMouse(for: nil))
 
         let noop = NoopRecordingIndicator()
         noop.recordingDidStart(appState: state, title: "x")
@@ -165,6 +168,7 @@ struct RecordingIndicatorTests {
         let state = AppState(isDemoMode: true)
         state.isRecording = true
         state.levelSnapshot = AudioLevelSnapshot(micRMS: 0.2, systemRMS: 0.1, durationSeconds: 40)
+        state.captureStartedAt = Date().addingTimeInterval(-75)
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("panel-\(UUID().uuidString).png")
         defer { try? FileManager.default.removeItem(at: tmp) }
         SedaSnapshotRenderer.renderView(RecordingPanelView(appState: state), size: NSSize(width: 320, height: 60), to: tmp)

@@ -12,6 +12,8 @@ public final class AppState {
     public var upcomingEvents: [CalendarEventContext] = []
 
     public var isRecording: Bool = false
+    /// Set once audio capture has actually started; drives the floating panel's timer.
+    public var captureStartedAt: Date?
     public var activeMeetingTitle: String?
     public var activeMeetingRecord: MeetingRecord?
     public var levelSnapshot: AudioLevelSnapshot = AudioLevelSnapshot()
@@ -348,6 +350,7 @@ public final class AppState {
             activeMeetingRecord = record
             meetings.insert(record, at: 0)
             selectedMeetingId = record.id
+            captureStartedAt = Date()
             startLevelPolling()
             recordingIndicator.recordingDidStart(appState: self, title: title)
         } catch {
@@ -361,6 +364,7 @@ public final class AppState {
         isRecording = false
         activeMeetingTitle = nil
         activeMeetingRecord = nil
+        captureStartedAt = nil
         stopLevelPolling()
         recordingIndicator.recordingDidStop()
 
@@ -413,6 +417,7 @@ public final class AppState {
         activeMeetingRecord = record
         meetings.insert(record, at: 0)
         selectedMeetingId = record.id
+        captureStartedAt = Date()
         recordingIndicator.recordingDidStart(appState: self, title: title)
 
         levelTask?.cancel()
@@ -436,6 +441,7 @@ public final class AppState {
         isRecording = false
         activeMeetingTitle = nil
         activeMeetingRecord = nil
+        captureStartedAt = nil
         stopLevelPolling()
         recordingIndicator.recordingDidStop()
         record.endedAt = Date()

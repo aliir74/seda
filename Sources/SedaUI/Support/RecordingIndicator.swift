@@ -27,12 +27,18 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
         panel?.contentView != nil
     }
 
+    /// Whether the view actually installed in the panel takes the first click (Stop works first try).
+    var installedContentAcceptsFirstMouse: Bool {
+        panel?.contentView?.acceptsFirstMouse(for: nil) ?? false
+    }
+
     public func recordingDidStart(appState: AppState, title: String) {
         if postsNotifications {
             SedaNotifications.post(
                 identifier: "seda-recording-started",
                 title: "Recording started",
-                body: title
+                body: title,
+                stillRelevant: { [weak appState] in appState?.isRecording == true }
             )
         }
         showPanel(appState: appState)
@@ -115,7 +121,13 @@ public enum SedaNotifications {
         }
     }
 
-    public static func post(identifier: String, title: String, body: String) {
+    /// `stillRelevant` is checked after any permission prompt, so a late "Allow" never posts a stale banner.
+    public static func post(
+        identifier: String,
+        title: String,
+        body: String,
+        stillRelevant: (@MainActor @Sendable () -> Bool)? = nil
+    ) {
         guard isRunningInsideAppBundle else { return }
         Task.detached {
             // Ask first: a post sent while the permission prompt is still pending is dropped.
@@ -124,6 +136,7 @@ public enum SedaNotifications {
             if settings.authorizationStatus == .notDetermined {
                 _ = try? await center.requestAuthorization(options: [.alert, .sound])
             }
+            if let stillRelevant, !(await stillRelevant()) { return }
             let content = UNMutableNotificationContent()
             content.title = title
             content.body = body

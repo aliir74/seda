@@ -35,10 +35,7 @@ public struct RecordingPanelView: View {
                     .foregroundStyle(SedaTheme.textPrimary)
                     .lineLimit(1)
                     .frame(maxWidth: 150, alignment: .leading)
-                // Captured-audio duration, so the timer starts at 00:00 when capture really starts.
-                Text(Self.formatElapsed(appState.levelSnapshot.durationSeconds))
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(SedaTheme.pinkText)
+                timerText
             }
 
             LevelMeter(level: appState.levelSnapshot.micRMS, color: SedaTheme.indigoText)
@@ -76,6 +73,24 @@ public struct RecordingPanelView: View {
                 pulse = true
             }
         }
+    }
+
+    /// Wall clock from the moment capture started, so it never freezes if one audio input stalls.
+    @ViewBuilder
+    private var timerText: some View {
+        if let started = appState.captureStartedAt {
+            TimelineView(.periodic(from: started, by: 1)) { context in
+                elapsedLabel(context.date.timeIntervalSince(started))
+            }
+        } else {
+            elapsedLabel(appState.levelSnapshot.durationSeconds)
+        }
+    }
+
+    private func elapsedLabel(_ seconds: TimeInterval) -> some View {
+        Text(Self.formatElapsed(seconds))
+            .font(.system(size: 11, weight: .medium, design: .monospaced))
+            .foregroundStyle(SedaTheme.pinkText)
     }
 
     static func formatElapsed(_ seconds: TimeInterval) -> String {
