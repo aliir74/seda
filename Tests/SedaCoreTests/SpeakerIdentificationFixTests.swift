@@ -478,5 +478,72 @@ struct SpeakerIdentificationFixTests {
         )
         #expect(processed.notices?.contains { $0.contains("keychain locked") } == true)
     }
+
+    // MARK: Re-review fixes
+
+    @Test("RR3: name and email spellings of one invitee become the same name")
+    func inviteeSpellingsCanonicalized() async {
+        let llm = PromptCapturingLLM(response: """
+        {"ch1_speaker_0": {"name": "zahra", "confidence": 0.95, "reason": "a"},
+         "ch1_speaker_1": {"name": "amir.zare@novaan.studio", "confidence": 0.95, "reason": "b"},
+         "ch1_speaker_2": {"name": "ZAHRA@ovou.com", "confidence": 0.95, "reason": "c"}}
+        """)
+        let result = await SpeakerAttributor().attributeWithDiagnostics(
+            transcript: splitTranscript, calendarEvent: engDaily, userDisplayName: "Ali", llm: llm
+        )
+        let names = result.mappings.map(\.displayName)
+        #expect(names == ["amir.zare", "zahra", "zahra"])
+        let confirmed = result.mappings.allSatisfy { !$0.needsConfirmation }
+        #expect(confirmed)
+    }
+
+    @Test("RR4: 'Unknown' or zero-confidence answers are not guesses")
+    func abstentionIsNotAGuess() async {
+        let llm = PromptCapturingLLM(response: """
+        {"ch1_speaker_0": {"name": "Unknown", "confidence": 0.3, "reason": "?"},
+         "ch1_speaker_1": {"name": "zahra", "confidence": 0.0, "reason": "?"},
+         "ch1_speaker_2": {"name": "unsure", "confidence": 0.2, "reason": "?"}}
+        """)
+        let result = await SpeakerAttributor().attributeWithDiagnostics(
+            transcript: splitTranscript, calendarEvent: engDaily, userDisplayName: "Ali", llm: llm
+        )
+        #expect(result.warning?.contains("no speaker guesses") == true)
+        let record = MeetingRecord(title: "x", startedAt: Date(), speakerMappings: result.mappings)
+        #expect(record.speakerGroups.count == 3)
+    }
+
+    @Test("RR5: a group never borrows a confident member's hint")
+    func groupReasonNotBorrowed() {
+        let record = MeetingRecord(
+            title: "x",
+            startedAt: Date(),
+            speakerMappings: [
+                SpeakerMapping(speakerId: "a", displayName: "Lee", confidence: 0.97, source: .llm, reason: "Greeted as Lee"),
+                SpeakerMapping(speakerId: "b", displayName: "Lee", confidence: 0.4, source: .llm)
+            ]
+        )
+        #expect(record.speakerGroups[0].reason == nil)
+    }
+
+    @Test("RR7: one oversized opening line does not hide later short lines")
+    func oversizedLineIsSkipped() {
+        var utterances = [Utterance(speakerId: "ch1_speaker_0", startTime: 0, endTime: 1,
+                                    text: String(repeating: "x", count: 60_001), channel: 1)]
+        for i in 1...9 {
+            utterances.append(Utterance(speakerId: "ch1_speaker_1", startTime: Double(i), endTime: Double(i),
+                                        text: i == 9 ? "I'm Jules, by the way" : "ok \(i)", channel: 1))
+        }
+        let text = SpeakerAttributor.transcriptForPrompt(
+            TranscriptResult(engineName: "t", utterances: utterances, durationSeconds: 10),
+            userDisplayName: "Ali"
+        )
+        #expect(text.contains("I'm Jules, by the way"))
+        #expect(text.count <= SpeakerAttributor.transcriptCharacterBudget)
+    }
+
+    @Test("RR1: the 0 Hz capture error has a readable message")
+    func micFormatErrorMessage() {
+        #expect(AudioCaptureError.micFormatUnavailable.errorDescription?.contains("0 Hz") == true)
+    }
 }
 

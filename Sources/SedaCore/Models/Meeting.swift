@@ -114,9 +114,10 @@ public struct SpeakerGroup: Sendable, Equatable, Identifiable {
     /// Unconfirmed while any ID in the group is still a guess, so a shaky merge stays visible.
     public var needsConfirmation: Bool { mappings.contains(where: \.needsConfirmation) }
     public var confidence: Double { mappings.map(\.confidence).min() ?? 0 }
-    /// The hint from the shakiest member, so it explains why the group is flagged.
+    /// The hint of the shakiest member only, so it explains why the group is flagged
+    /// (nil when that member gave no reason, rather than borrowing a confident member's evidence).
     public var reason: String? {
-        mappings.sorted { $0.confidence < $1.confidence }.compactMap(\.reason).first
+        mappings.min { $0.confidence < $1.confidence }?.reason
     }
 
     /// The mapping that represents the group (first appearance).

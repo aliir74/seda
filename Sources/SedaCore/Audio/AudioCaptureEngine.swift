@@ -61,6 +61,11 @@ private final class AudioCaptureCoordinator: @unchecked Sendable {
         }
 
         let tapFormat = inputNode.outputFormat(forBus: 0)
+        // A device mid-disconnect can report 0 Hz / 0 channels; installTap raises on that format.
+        // The configuration-change observer retries once the device settles.
+        guard tapFormat.sampleRate > 0, tapFormat.channelCount > 0 else {
+            throw AudioCaptureError.micFormatUnavailable
+        }
         // Voice processing makes the tap 3-channel; MicDownmixer takes channel 0 before resampling.
         self.micDownmixer = MicDownmixer(sourceFormat: tapFormat, targetSampleRate: DualChannelWriter.sampleRate)
 

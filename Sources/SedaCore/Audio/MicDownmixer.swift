@@ -14,9 +14,10 @@ final class MicDownmixer: @unchecked Sendable {
     private let isUsable: Bool
 
     init(sourceFormat: AVAudioFormat, targetSampleRate: Double) {
+        // AVAudioFormat rejects 0 Hz, so an unusable source gets a placeholder rate (never converted).
         self.sourceMonoFormat = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
-            sampleRate: sourceFormat.sampleRate,
+            sampleRate: sourceFormat.sampleRate > 0 ? sourceFormat.sampleRate : targetSampleRate,
             channels: 1,
             interleaved: false
         )!

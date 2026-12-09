@@ -505,7 +505,8 @@ public struct ReviewWindowView: View {
             return "Only \(speakerId)"
         }
         let total = Int(first.startTime)
-        return String(format: "Only the part from %02d:%02d", total / 60, total % 60)
+        let shortId = speakerId.replacingOccurrences(of: "ch1_", with: "")
+        return String(format: "Only the part from %02d:%02d", total / 60, total % 60) + " (\(shortId))"
     }
 
     private static func attributedSummary(_ markdown: String) -> AttributedString {

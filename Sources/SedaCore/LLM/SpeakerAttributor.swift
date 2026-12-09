@@ -152,19 +152,25 @@ public struct SpeakerAttributor: Sendable {
             return .failure(AttributionFailure(message: "the AI model did not return valid JSON."))
         }
 
-        let invited = Set(remoteAttendees.flatMap { attendee in
-            [attendee.bestName, attendee.email, String(attendee.email.split(separator: "@").first ?? "")]
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-        })
+        // Any spelling of an invitee (name, email, email local part) maps to their one display name.
+        var canonicalName: [String: String] = [:]
+        for attendee in remoteAttendees {
+            for alias in [attendee.bestName, attendee.email, String(attendee.email.split(separator: "@").first ?? "")] {
+                let key = alias.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if !key.isEmpty, canonicalName[key] == nil { canonicalName[key] = attendee.bestName }
+            }
+        }
         var matchedAny = false
         let mappings = remoteIds.enumerated().map { idx, spkId in
-            if let guess = parsed[spkId], !guess.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let rawName = parsed[spkId]?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if let guess = parsed[spkId], !rawName.isEmpty, !Self.isAbstention(rawName, confidence: guess.confidence) {
                 matchedAny = true
-                let name = guess.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                let invitee = canonicalName[rawName.lowercased()]
+                let name = invitee ?? rawName
                 var confidence = min(max(guess.confidence, 0.0), 1.0)
                 var reason = guess.reason
                 // A name off the invite list is never auto-confirmed.
-                if !invited.contains(name.lowercased()) {
+                if invitee == nil {
                     confidence = min(confidence, Self.offListConfidenceCap)
                     reason = "Not on the invite list. " + (reason ?? "")
                 }
@@ -188,6 +194,12 @@ public struct SpeakerAttributor: Sendable {
             return .failure(AttributionFailure(message: "the AI model returned no speaker guesses."))
         }
         return .success(mappings)
+    }
+
+    /// "Unknown"-style answers or zero confidence are the model declining to guess, not a name.
+    static func isAbstention(_ name: String, confidence: Double) -> Bool {
+        let declined: Set<String> = ["unknown", "unsure", "n/a", "none", "?"]
+        return confidence <= 0 || declined.contains(name.lowercased())
     }
 
     /// Renders the transcript as `[mm:ss] speakerId: text` lines. When it exceeds the character
@@ -226,7 +238,8 @@ public struct SpeakerAttributor: Sendable {
         var head: [String] = []
         var used = 0
         for entry in allLines {
-            if used + entry.count + 1 > headBudget { break }
+            // Skip a line that alone does not fit; shorter later lines still carry evidence.
+            if used + entry.count + 1 > headBudget { continue }
             head.append(entry)
             used += entry.count + 1
         }
