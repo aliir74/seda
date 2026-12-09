@@ -189,10 +189,20 @@ struct RecordingIndicatorTests {
         controller.recordingDidStart(appState: state, title: "Panel")
         #expect(controller.isPanelVisible)
         #expect(controller.installedContentAcceptsFirstMouse)
-        let before = controller.panelSize
+        let before = controller.panelFrame
         state.scheduledEndPassed = true
         controller.meetingDidReachScheduledEnd(appState: state, title: "Panel", endedAt: Date())
-        #expect(controller.panelSize.width > before.width)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        let after = controller.panelFrame
+        #expect(after.width > before.width)
+        #expect(abs(after.maxX - before.maxX) < 0.5) // grows leftward, right edge stays put
+        #expect(abs(after.maxY - before.maxY) < 0.5)
+
+        let screen = NSRect(x: 0, y: 0, width: 1512, height: 982)
+        let clamped = RecordingIndicatorController.refitFrame(old: NSRect(x: 1300, y: 900, width: 250, height: 46), newSize: NSSize(width: 300, height: 46), visible: screen)
+        #expect(clamped.maxX <= screen.maxX)
+        #expect(clamped.maxY <= screen.maxY)
+        #expect(RecordingIndicatorController.refitFrame(old: NSRect(x: 10, y: 10, width: 100, height: 40), newSize: NSSize(width: 120, height: 40), visible: nil).maxX == 110)
         controller.recordingDidStop()
         #expect(!controller.isPanelVisible)
         #expect(!controller.hasPanelContent)

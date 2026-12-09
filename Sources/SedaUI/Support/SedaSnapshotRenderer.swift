@@ -17,6 +17,13 @@ public enum SedaSnapshotRenderer {
             size: NSSize(width: 340, height: 72),
             to: dir.appendingPathComponent("recording-panel.png")
         )
+        appState.scheduledEndPassed = true
+        renderView(
+            RecordingPanelView(appState: appState, animatesPulse: false).padding(14),
+            size: NSSize(width: 420, height: 72),
+            to: dir.appendingPathComponent("recording-panel-meeting-over.png")
+        )
+        appState.scheduledEndPassed = false
         appState.isRecording = false
 
         renderView(ReviewWindowView(appState: appState), size: NSSize(width: 960, height: 620), to: dir.appendingPathComponent("review-before.png"))

@@ -58,6 +58,11 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
             )
         }
         refitPanel()
+        // SwiftUI may apply the "Meeting over" state a turn later; measure again then.
+        Task { @MainActor [weak self] in
+            await Task.yield()
+            self?.refitPanel()
+        }
     }
 
     static func meetingOverBody(title: String, endedAt: Date) -> String {
@@ -66,16 +71,25 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
     }
 
     /// The pill grows when it shows "Meeting over"; keep its top-right corner where it was.
-    private func refitPanel() {
+    func refitPanel() {
         guard let panel, let content = panel.contentView else { return }
         content.layoutSubtreeIfNeeded()
         let size = content.fittingSize
-        let old = panel.frame
-        panel.setFrame(NSRect(x: old.maxX - size.width, y: old.maxY - size.height, width: size.width, height: size.height), display: true)
+        panel.setFrame(Self.refitFrame(old: panel.frame, newSize: size, visible: panel.screen?.visibleFrame), display: true)
     }
 
-    var panelSize: NSSize {
-        panel?.frame.size ?? .zero
+    /// Keeps the top-right corner fixed, then pulls the frame back inside the visible screen.
+    static func refitFrame(old: NSRect, newSize: NSSize, visible: NSRect?) -> NSRect {
+        var frame = NSRect(x: old.maxX - newSize.width, y: old.maxY - newSize.height, width: newSize.width, height: newSize.height)
+        if let visible {
+            frame.origin.x = min(max(frame.minX, visible.minX), visible.maxX - frame.width)
+            frame.origin.y = min(max(frame.minY, visible.minY), visible.maxY - frame.height)
+        }
+        return frame
+    }
+
+    var panelFrame: NSRect {
+        panel?.frame ?? .zero
     }
 
     public func recordingDidStop() {
@@ -88,6 +102,8 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
         self.panel = panel
 
         let hosting = FirstClickHostingView(rootView: RecordingPanelView(appState: appState))
+        // Report size only; with min/max constraints SwiftUI resizes the panel rightward, off the screen edge.
+        hosting.sizingOptions = [.intrinsicContentSize]
         hosting.layoutSubtreeIfNeeded()
         let size = hosting.fittingSize
         hosting.frame = NSRect(origin: .zero, size: size)

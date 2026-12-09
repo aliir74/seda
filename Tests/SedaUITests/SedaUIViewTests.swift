@@ -22,6 +22,7 @@ struct SedaUIViewTests {
         #expect(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("review-after.png").path))
         #expect(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("settings.png").path))
         #expect(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("recording-panel.png").path))
+        #expect(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("recording-panel-meeting-over.png").path))
 
         // 2. MenuBarPopoverView: idle empty, upcoming event, ad-hoc prompt, recording + permission denied, all 5 meeting statuses
         let state = AppState(isDemoMode: true)
