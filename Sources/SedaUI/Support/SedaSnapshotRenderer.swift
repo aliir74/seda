@@ -37,10 +37,18 @@ public enum SedaSnapshotRenderer {
 
         renderView(SettingsView(appState: appState, initialTab: 2), size: NSSize(width: 640, height: 460), to: dir.appendingPathComponent("settings-vault-after.png"), windowAppearance: .aqua)
 
-        // Light-mode host regression check (idle empty popover)
-        let idleState = AppState(isDemoMode: true)
-        idleState.meetings = []
-        renderView(MenuBarPopoverView(appState: idleState), size: NSSize(width: 296, height: 196), to: dir.appendingPathComponent("popover-idle-after.png"), windowAppearance: .aqua)
+        // Light theme
+        appState.isRecording = true
+        renderView(MenuBarPopoverView(appState: appState), size: NSSize(width: 296, height: 356), to: dir.appendingPathComponent("popover-light.png"), windowAppearance: .aqua)
+        renderView(
+            RecordingPanelView(appState: appState, animatesPulse: false).padding(14),
+            size: NSSize(width: 340, height: 72),
+            to: dir.appendingPathComponent("recording-panel-light.png"),
+            windowAppearance: .aqua
+        )
+        appState.isRecording = false
+        renderView(ReviewWindowView(appState: appState), size: NSSize(width: 960, height: 620), to: dir.appendingPathComponent("review-light.png"), windowAppearance: .aqua)
+        renderView(SettingsView(appState: appState), size: NSSize(width: 640, height: 460), to: dir.appendingPathComponent("settings-light.png"), windowAppearance: .aqua)
     }
 
     public static func renderView<V: View>(
@@ -54,15 +62,13 @@ public enum SedaSnapshotRenderer {
         try? png.write(to: url)
     }
 
-    /// Renders `view` offscreen. With `simulateLightHost`, the window is Aqua and the
-    /// SwiftUI color scheme is pinned to light below the host, which models the
-    /// `MenuBarExtra` panel on a Light Mode Mac: there `.preferredColorScheme(.dark)`
-    /// is ignored, so any appearance-dependent color resolves to its light variant.
+    /// Renders `view` offscreen in a window with `windowAppearance` (Aqua = Light theme,
+    /// Dark Aqua = Dark theme), the same way `NSApp.appearance` reaches real windows.
     public static func renderBitmap<V: View>(
         _ view: V,
         size: NSSize,
         windowAppearance: NSAppearance.Name = .darkAqua,
-        simulateLightHost: Bool = false
+        fillsBackground: Bool = true
     ) -> NSBitmapImageRep? {
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
@@ -70,13 +76,11 @@ public enum SedaSnapshotRenderer {
             backing: .buffered,
             defer: false
         )
-        window.appearance = NSAppearance(named: simulateLightHost ? .aqua : windowAppearance)
+        window.appearance = NSAppearance(named: windowAppearance)
         let content = view
             .frame(width: size.width, height: size.height)
-            .background(SedaTheme.windowBackground)
-        let hosting: NSView = simulateLightHost
-            ? NSHostingView(rootView: AnyView(content.environment(\.colorScheme, .light)))
-            : NSHostingView(rootView: AnyView(content))
+            .background(fillsBackground ? SedaTheme.windowBackground : Color.clear)
+        let hosting = NSHostingView(rootView: AnyView(content))
         hosting.frame = NSRect(origin: .zero, size: size)
         window.contentView = hosting
         hosting.layoutSubtreeIfNeeded()

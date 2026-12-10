@@ -71,7 +71,7 @@ struct TranscriptView: View {
                         .foregroundStyle(SedaTheme.textSecondary)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2.5)
-                        .background(Color.white.opacity(0.08), in: Capsule())
+                        .background(SedaTheme.chipFill, in: Capsule())
                 }
                 .buttonStyle(.plain)
             }
@@ -90,7 +90,7 @@ struct TranscriptView: View {
         .padding(.horizontal, 13)
         .padding(.vertical, 11)
         .background(
-            needsConfirm ? SedaTheme.amber.opacity(0.08) : Color.white.opacity(0.045),
+            needsConfirm ? SedaTheme.amber.opacity(0.08) : SedaTheme.surfaceElevated,
             in: RoundedRectangle(cornerRadius: 11, style: .continuous)
         )
         .overlay(

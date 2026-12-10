@@ -9,9 +9,9 @@ final class SedaAppDelegate: NSObject, NSApplicationDelegate {
     var appState: AppState?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Seda is dark-only. `.preferredColorScheme(.dark)` does not reach the MenuBarExtra
-        // panel on a Light Mode Mac, so pin the appearance for every window at the app level.
-        NSApp.appearance = NSAppearance(named: .darkAqua)
+        // Light / Dark / System. AppState re-applies it whenever the setting changes,
+        // including when the saved config finishes loading.
+        if let appState { SedaAppearance.apply(appState.config.appearance) }
 
         let args = CommandLine.arguments
         if let idx = args.firstIndex(of: "--render-preview"), idx + 1 < args.count, let appState {
@@ -23,14 +23,13 @@ final class SedaAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         guard args.contains("--demo"), let appState else { return }
-        let hosting = NSHostingController(rootView: ReviewWindowView(appState: appState).preferredColorScheme(.dark))
+        let hosting = NSHostingController(rootView: ReviewWindowView(appState: appState))
         let window = NSWindow(contentViewController: hosting)
         window.title = "Seda"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.styleMask.insert(.fullSizeContentView)
         window.isMovableByWindowBackground = true
-        window.appearance = NSAppearance(named: .darkAqua)
         window.setContentSize(NSSize(width: 960, height: 640))
         window.isReleasedWhenClosed = false
         window.center()
@@ -71,7 +70,6 @@ struct SedaApp: App {
     var body: some Scene {
         MenuBarExtra {
             MenuBarPopoverView(appState: appState)
-                .preferredColorScheme(.dark)
         } label: {
             Image(nsImage: SedaMenuBarIcon.image(recording: appState.isRecording))
         }
@@ -79,7 +77,6 @@ struct SedaApp: App {
 
         Window("Seda", id: "review") {
             ReviewWindowView(appState: appState)
-                .preferredColorScheme(.dark)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 960, height: 640)

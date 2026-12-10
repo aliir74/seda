@@ -1,30 +1,60 @@
 import AppKit
 import SwiftUI
 
+/// Every color Seda draws. Each token has a light and a dark value and resolves against the
+/// appearance of the view it draws in, which `SedaAppearance` drives from the user's
+/// Light / Dark / System setting.
 enum SedaTheme {
-    // Button/fill accents
+    // Button/fill accents (same in both themes; text on them uses `onAccent`)
     static let indigo = Color(red: 0.369, green: 0.361, blue: 0.902) // #5e5ce6
     static let mint = Color(red: 0.0, green: 0.78, blue: 0.745)     // #00c7be
     static let pink = Color(red: 0.91, green: 0.263, blue: 0.498)   // #e8437f
     static let amber = Color(red: 0.96, green: 0.65, blue: 0.14)    // #f5a623
+    static let onAccent = Color.white
 
-    // High-contrast foreground accents for dark surfaces (WCAG AA+ >= 7:1 on #16171B)
-    static let indigoText = Color(red: 0.66, green: 0.68, blue: 1.0)  // #a8adff
-    static let mintText = Color(red: 0.38, green: 0.93, blue: 0.89)   // #61ede3
-    static let pinkText = Color(red: 1.0, green: 0.54, blue: 0.70)    // #ff8ab3
-    static let amberText = Color(red: 1.0, green: 0.78, blue: 0.36)   // #ffc75c
-    static let purpleText = Color(red: 0.84, green: 0.68, blue: 1.0)  // #d6adff
-    static let cyanText = Color(red: 0.46, green: 0.88, blue: 1.0)    // #75e0ff
+    // Foreground accents. Dark values reach >= 7:1 on #16171B, light values >= 4.5:1 on #F5F5F7.
+    static let indigoText = adaptive(light: rgb(0x3A3AB8), dark: rgb(0xA8ADFF))
+    static let mintText = adaptive(light: rgb(0x00665F), dark: rgb(0x61EDE3))
+    static let pinkText = adaptive(light: rgb(0xB8195A), dark: rgb(0xFF8AB3))
+    static let amberText = adaptive(light: rgb(0x804A00), dark: rgb(0xFFC75C))
+    static let purpleText = adaptive(light: rgb(0x7236B8), dark: rgb(0xD6ADFF))
+    static let cyanText = adaptive(light: rgb(0x00678A), dark: rgb(0x75E0FF))
+    static let dangerText = adaptive(light: rgb(0xB02418), dark: rgb(0xFF6B5E))
 
-    // Accessible neutral text hierarchy on dark background
-    static let textPrimary = Color.white.opacity(0.95)
-    static let textSecondary = Color.white.opacity(0.72)
-    static let textMuted = Color.white.opacity(0.56)
+    // Neutral text hierarchy
+    static let textPrimary = adaptive(light: gray(0.0, 0.88), dark: gray(1.0, 0.95))
+    static let textSecondary = adaptive(light: gray(0.0, 0.74), dark: gray(1.0, 0.72))
+    static let textMuted = adaptive(light: gray(0.0, 0.64), dark: gray(1.0, 0.56))
 
-    static let windowBackground = Color(red: 0.086, green: 0.090, blue: 0.102)
-    static let surfaceElevated = Color.white.opacity(0.06)
-    static let surfaceHover = Color.white.opacity(0.09)
-    static let hairline = Color.white.opacity(0.12)
+    // Surfaces
+    static let windowBackground = adaptive(light: rgb(0xF5F5F7), dark: rgb(0x16171A))
+    static let popoverBackground = adaptive(light: rgb(0xFBFBFC), dark: rgb(0x18191C))
+    static let panelBackground = adaptive(light: rgb(0xFBFBFC, alpha: 0.96), dark: rgb(0x18191C, alpha: 0.94))
+    static let surfaceElevated = adaptive(light: gray(0.0, 0.04), dark: gray(1.0, 0.06))
+    static let surfaceHover = adaptive(light: gray(0.0, 0.07), dark: gray(1.0, 0.09))
+    static let chipFill = adaptive(light: gray(0.0, 0.06), dark: gray(1.0, 0.09))
+    static let trackFill = adaptive(light: gray(0.0, 0.14), dark: gray(1.0, 0.18))
+    static let hairline = adaptive(light: gray(0.0, 0.10), dark: gray(1.0, 0.12))
+
+    /// A color with one value per theme, picked from the appearance it is drawn in.
+    static func adaptive(light: NSColor, dark: NSColor) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            SedaAppearance.isDark(appearance) ? dark : light
+        })
+    }
+
+    private static func rgb(_ hex: UInt32, alpha: CGFloat = 1) -> NSColor {
+        NSColor(
+            srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
+            green: CGFloat((hex >> 8) & 0xFF) / 255,
+            blue: CGFloat(hex & 0xFF) / 255,
+            alpha: alpha
+        )
+    }
+
+    private static func gray(_ white: CGFloat, _ alpha: CGFloat) -> NSColor {
+        NSColor(srgbRed: white, green: white, blue: white, alpha: alpha)
+    }
 
     static func speakerColor(for speakerId: String, needsConfirmation: Bool) -> Color {
         if needsConfirmation { return amberText }

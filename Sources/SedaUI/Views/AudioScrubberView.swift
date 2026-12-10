@@ -108,11 +108,11 @@ struct AudioScrubberView: View {
             } label: {
                 ZStack {
                     Circle()
-                        .fill(player.hasAudioFile ? SedaTheme.indigo : Color.white.opacity(0.14))
+                        .fill(player.hasAudioFile ? SedaTheme.indigo : SedaTheme.chipFill)
                         .frame(width: 28, height: 28)
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(player.hasAudioFile ? .white : SedaTheme.textSecondary)
+                        .foregroundStyle(player.hasAudioFile ? SedaTheme.onAccent : SedaTheme.textSecondary)
                         .offset(x: player.isPlaying ? 0 : 1)
                 }
             }
@@ -133,7 +133,7 @@ struct AudioScrubberView: View {
                         let frac = Double(idx) / Double(max(1, barCount - 1))
                         let isPlayed = frac <= progress && player.currentTime > 0
                         RoundedRectangle(cornerRadius: 1.5)
-                            .fill(isPlayed ? SedaTheme.indigoText : Color.white.opacity(0.28))
+                            .fill(isPlayed ? SedaTheme.indigoText : SedaTheme.trackFill)
                             .frame(width: barWidth, height: max(4, amp * 24))
                     }
                 }

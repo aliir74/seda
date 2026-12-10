@@ -54,7 +54,7 @@ public struct RecordingPanelView: View {
             } label: {
                 Image(systemName: "stop.fill")
                     .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(SedaTheme.onAccent)
                     .frame(width: 24, height: 24)
                     .background(SedaTheme.pink, in: Circle())
             }
@@ -66,7 +66,7 @@ public struct RecordingPanelView: View {
         .padding(.vertical, 8)
         .background(
             Capsule(style: .continuous)
-                .fill(Color(red: 0.095, green: 0.098, blue: 0.11).opacity(0.94))
+                .fill(SedaTheme.panelBackground)
         )
         .overlay(
             Capsule(style: .continuous)
@@ -74,7 +74,6 @@ public struct RecordingPanelView: View {
         )
         .fixedSize()
         .foregroundStyle(SedaTheme.textPrimary)
-        .preferredColorScheme(.dark)
         .onAppear {
             guard animatesPulse else { return }
             withAnimation(.easeOut(duration: 1.3).repeatForever(autoreverses: false)) {
@@ -125,7 +124,7 @@ struct LevelMeter: View {
         HStack(alignment: .center, spacing: 2) {
             ForEach(0..<Self.barCount, id: \.self) { idx in
                 RoundedRectangle(cornerRadius: 1, style: .continuous)
-                    .fill(idx < lit ? color : Color.white.opacity(0.16))
+                    .fill(idx < lit ? color : SedaTheme.trackFill)
                     .frame(width: 2.5, height: CGFloat(6 + idx * 3))
             }
         }
