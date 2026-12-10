@@ -36,6 +36,9 @@ public struct SettingsView: View {
             transcriptionTab
                 .tabItem { Label("Transcription & AI", systemImage: "waveform.and.magnifyingglass") }
                 .tag(3)
+            automationTab
+                .tabItem { Label("Automation", systemImage: "sparkles") }
+                .tag(4)
         }
         .frame(width: 640, height: 460)
         .onAppear {
@@ -293,6 +296,61 @@ public struct SettingsView: View {
 
                 Toggle("Generate AI summary in Obsidian note by default", isOn: $appState.config.llm.enableSummaryByDefault)
                     .onChange(of: appState.config.llm.enableSummaryByDefault) { _, _ in appState.saveConfig() }
+            }
+        }
+        .formStyle(.grouped)
+        .padding()
+    }
+
+    private var automationTab: some View {
+        Form {
+            Section("After a meeting ends") {
+                Toggle("Send the finished meeting to an AI agent", isOn: $appState.config.automation.enabled)
+                    .onChange(of: appState.config.automation.enabled) { _, _ in appState.saveConfig() }
+
+                Picker("Open in", selection: $appState.config.automation.target) {
+                    ForEach(MeetingAutomationTarget.allCases, id: \.self) { target in
+                        Text(target.displayName).tag(target)
+                    }
+                }
+                .onChange(of: appState.config.automation.target) { _, _ in appState.saveConfig() }
+
+                HStack {
+                    TextField("Working folder", text: $appState.config.automation.workingDirectory,
+                              prompt: Text("Folder of the exported note"))
+                        .onChange(of: appState.config.automation.workingDirectory) { _, _ in appState.saveConfig() }
+                    Button("Choose…") {
+                        if let path = pickFolder() {
+                            appState.config.automation.workingDirectory = path
+                            appState.saveConfig()
+                        }
+                    }
+                    .controlSize(.small)
+                }
+            }
+
+            Section("Prompt") {
+                TextEditor(text: $appState.config.automation.prompt)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(SedaTheme.textPrimary)
+                    .frame(minHeight: 70)
+                    .onChange(of: appState.config.automation.prompt) { _, _ in appState.saveConfig() }
+                Text("Placeholders: {{transcript_path}} {{audio_path}} {{title}} {{date}} {{attendees}} {{calendar}} {{meeting_id}}. With none, Seda appends the meeting details.")
+                    .font(.caption)
+                    .foregroundStyle(SedaTheme.textSecondary)
+            }
+
+            Section("Launch command (advanced)") {
+                TextField("Launch command", text: Binding(
+                    get: { appState.config.automation.launchCommand ?? "" },
+                    set: { appState.config.automation.launchCommand = $0.isEmpty ? nil : $0; appState.saveConfig() }
+                ), prompt: Text(appState.config.automation.target.defaultLaunchCommand))
+                .font(.system(size: 12, design: .monospaced))
+                Text(appState.config.automation.target.opensTerminal
+                     ? "Runs in a new Terminal window so you can answer the agent. {{cwd}} and {{prompt_file}} are filled in."
+                     : "Runs in the background and should print the new thread's URL. {{cwd}} and {{prompt_file}} are filled in.")
+                    .font(.caption)
+                    .foregroundStyle(SedaTheme.textSecondary)
             }
         }
         .formStyle(.grouped)

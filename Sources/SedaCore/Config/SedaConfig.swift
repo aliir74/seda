@@ -154,6 +154,8 @@ public struct SedaConfig: Codable, Sendable, Equatable {
     public var autoStartScheduledMeetings: Bool
     public var promptAdHocCalls: Bool
     public var hangupSilenceTimeoutSeconds: TimeInterval
+    /// Optional so a config.json written before this setting existed still decodes.
+    public var meetingAutomation: MeetingAutomationSettings?
 
     public init(
         userDisplayName: String = NSFullUserName().isEmpty ? "Me" : NSFullUserName(),
@@ -169,7 +171,8 @@ public struct SedaConfig: Codable, Sendable, Equatable {
         postExportHookCommand: String? = nil,
         autoStartScheduledMeetings: Bool = true,
         promptAdHocCalls: Bool = true,
-        hangupSilenceTimeoutSeconds: TimeInterval = 20
+        hangupSilenceTimeoutSeconds: TimeInterval = 20,
+        meetingAutomation: MeetingAutomationSettings? = nil
     ) {
         self.userDisplayName = userDisplayName
         self.defaultOutputFolder = defaultOutputFolder
@@ -185,6 +188,13 @@ public struct SedaConfig: Codable, Sendable, Equatable {
         self.autoStartScheduledMeetings = autoStartScheduledMeetings
         self.promptAdHocCalls = promptAdHocCalls
         self.hangupSilenceTimeoutSeconds = hangupSilenceTimeoutSeconds
+        self.meetingAutomation = meetingAutomation
+    }
+
+    /// Non-optional view of `meetingAutomation` for settings bindings.
+    public var automation: MeetingAutomationSettings {
+        get { meetingAutomation ?? MeetingAutomationSettings() }
+        set { meetingAutomation = newValue }
     }
 }
 
