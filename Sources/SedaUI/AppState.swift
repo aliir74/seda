@@ -34,6 +34,7 @@ public final class AppState {
     private let detector: MeetingDetector
     private let pipeline: MeetingPipeline
     private let recordingIndicator: any RecordingIndicatorPresenting
+    private let automationLauncher: any MeetingAutomationLaunching
 
     private let stagingDirURL: URL
     private var monitorTask: Task<Void, Never>?
@@ -66,7 +67,8 @@ public final class AppState {
             pipeline: pipeline,
             stagingDirectory: Self.defaultStagingDirectory,
             autoBootstrap: !isDemoMode,
-            recordingIndicator: RecordingIndicatorController()
+            recordingIndicator: RecordingIndicatorController(),
+            automationLauncher: MeetingAutomationLauncher()
         )
     }
 
@@ -83,7 +85,8 @@ public final class AppState {
         pipeline: MeetingPipeline,
         stagingDirectory: URL,
         autoBootstrap: Bool,
-        recordingIndicator: any RecordingIndicatorPresenting = NoopRecordingIndicator()
+        recordingIndicator: any RecordingIndicatorPresenting = NoopRecordingIndicator(),
+        automationLauncher: any MeetingAutomationLaunching = MeetingAutomationLauncher()
     ) {
         self.isDemoMode = isDemoMode
         self.configManager = configManager
@@ -97,6 +100,7 @@ public final class AppState {
         self.pipeline = pipeline
         self.stagingDirURL = stagingDirectory
         self.recordingIndicator = recordingIndicator
+        self.automationLauncher = automationLauncher
         // At launch, not after bootstrap: the foreground-banner delegate must exist before the first recording.
         requestNotificationPermissionIfBundled()
 
@@ -395,11 +399,30 @@ public final class AppState {
                 config: config
             )
             replaceMeetingInList(processed)
+            await runMeetingAutomation(for: processed)
         } catch {
             record.status = .failed
             record.lastError = error.localizedDescription
             replaceMeetingInList(record)
             statusBannerMessage = "Transcription failed: \(error.localizedDescription)"
+        }
+    }
+
+    /// Hands a freshly recorded meeting to the configured agent (T3 thread, Claude Code or Codex).
+    /// Runs only after a live recording, never on re-transcribe, so one meeting starts one session.
+    func runMeetingAutomation(for meeting: MeetingRecord) async {
+        let settings = config.automation
+        guard settings.enabled, !isDemoMode else { return }
+        do {
+            let result = try await automationLauncher.launch(meeting: meeting, settings: settings)
+            let suffix = result.output.isEmpty ? "" : " \(result.output)"
+            SedaNotifications.post(
+                identifier: "seda-automation-\(meeting.id.uuidString)",
+                title: "Sent to \(result.target.displayName)",
+                body: "\(meeting.title)\(suffix)"
+            )
+        } catch {
+            statusBannerMessage = "\(settings.target.displayName) launch failed: \(error.localizedDescription)"
         }
     }
 

@@ -106,9 +106,10 @@ struct SedaUIViewTests {
             to: tmp.appendingPathComponent("avatars.png")
         )
 
-        // 6. SettingsView across ALL 4 tabs + needsReauth + retention modes
+        // 6. SettingsView across ALL 5 tabs + needsReauth + retention modes
         demoState.config.googleAccounts = [GoogleAccountConfig(email: "ali@ovou.com", needsReauth: true)]
-        for tab in 0...3 {
+        demoState.config.automation = MeetingAutomationSettings(enabled: true, target: .claudeCode, launchCommand: "claude")
+        for tab in 0...4 {
             SedaSnapshotRenderer.renderView(
                 SettingsView(appState: demoState, initialTab: tab),
                 size: NSSize(width: 560, height: 420),

@@ -14,6 +14,7 @@ Native macOS (14.2+) menu bar meeting recorder and transcription app built in Sw
 - **Persian + English code-switching:** Splits stereo channels before calling ElevenLabs Scribe v2 (`Ch0` local without diarization, `Ch1` remote with diarization) and merges utterances chronologically.
 - **Speaker attribution:** Deterministic naming for you (`Ch0`) and 1-1 calls, LLM attendee inference for 3+ speaker calls, and 1-click inline renaming in the Split-Pane Native Inspector.
 - **Surgical Obsidian export:** Routes transcripts by calendar/title rules, co-locates `.m4a` beside the markdown file by default (configurable), and updates frontmatter + fenced transcript blocks in place without touching your manual notes.
+- **After-meeting automation (optional):** Settings → Automation hands each finished recording to an AI agent with your own prompt: a new T3 Code thread (runs `t3-dispatch` in the background by default), or an interactive Claude Code or Codex session in Terminal. Placeholders such as `{{transcript_path}}` and `{{audio_path}}` fill in the meeting; the launch command is editable.
 
 ## Build, Test & Quality Gates
 

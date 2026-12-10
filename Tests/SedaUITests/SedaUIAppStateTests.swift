@@ -59,6 +59,19 @@ private final class StubCalHTTP: HTTPClient, @unchecked Sendable {
     }
 }
 
+private final class MockAutomationLauncher: MeetingAutomationLaunching, @unchecked Sendable {
+    private let lock = NSLock()
+    let failure: Error?
+    private(set) var launched: [(MeetingRecord, MeetingAutomationSettings)] = []
+    init(failure: Error? = nil) { self.failure = failure }
+
+    func launch(meeting: MeetingRecord, settings: MeetingAutomationSettings) async throws -> MeetingAutomationResult {
+        lock.withLock { launched.append((meeting, settings)) }
+        if let failure { throw failure }
+        return MeetingAutomationResult(target: settings.target, output: "http://127.0.0.1:3773/p/t")
+    }
+}
+
 @Suite("AppState unit and interaction tests")
 struct SedaUIAppStateTests {
     @MainActor
@@ -229,5 +242,62 @@ struct SedaUIAppStateTests {
         #expect(demo.statusBannerMessage?.contains("--demo") == true)
         demo.renameSpeaker(meetingId: demo.meetings[0].id, speakerId: "ch1_speaker_2", newName: "Payam")
         #expect(demo.meetings[0].status == .synced)
+    }
+
+    @MainActor
+    @Test("A finished recording is sent to the agent only when automation is on; failures show a banner")
+    func meetingAutomationAfterRecording() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        func makeState(_ launcher: MockAutomationLauncher) -> AppState {
+            let secrets = InMemorySecretStore()
+            let store = MeetingStore(baseDirectory: tmp.appendingPathComponent("store-\(UUID().uuidString)"))
+            let oauth = GoogleOAuthClient(secrets: secrets)
+            let state = AppState(
+                isDemoMode: false,
+                configManager: ConfigManager(configURL: tmp.appendingPathComponent("config-\(UUID().uuidString).json")),
+                secrets: secrets,
+                store: store,
+                audioEngine: MockAudioCapture(),
+                oauthClient: oauth,
+                calendarService: GoogleCalendarService(oauth: oauth, secrets: secrets),
+                callMonitor: CallAudioMonitor(),
+                detector: MeetingDetector(),
+                pipeline: MeetingPipeline(store: store, sttProvider: StubSTT(), llmProviderFactory: { _ in nil }),
+                stagingDirectory: tmp.appendingPathComponent("staging"),
+                autoBootstrap: false,
+                automationLauncher: launcher
+            )
+            state.config.defaultOutputFolder = tmp.appendingPathComponent("vault").path
+            return state
+        }
+
+        // Off by default: nothing launches.
+        let idle = MockAutomationLauncher()
+        let offState = makeState(idle)
+        await offState.beginCapture(title: "Standup", event: nil)
+        await offState.endCaptureAndProcess()
+        #expect(idle.launched.isEmpty)
+
+        // On: the processed meeting (with its exported note) goes to the launcher once.
+        let launcher = MockAutomationLauncher()
+        let onState = makeState(launcher)
+        onState.config.automation = MeetingAutomationSettings(enabled: true, target: .t3Code, prompt: "/finish-meeting {{transcript_path}}")
+        await onState.beginCapture(title: "1-1 Reza", event: nil)
+        await onState.endCaptureAndProcess()
+        #expect(launcher.launched.count == 1)
+        #expect(launcher.launched.first?.0.markdownPath != nil)
+        #expect(launcher.launched.first?.1.target == .t3Code)
+        #expect(onState.statusBannerMessage == nil)
+
+        // Launch failure surfaces in the banner.
+        let broken = MockAutomationLauncher(failure: MeetingAutomationError.commandFailed(exitCode: 127, message: "not found"))
+        let failState = makeState(broken)
+        failState.config.automation = MeetingAutomationSettings(enabled: true, target: .codex)
+        await failState.beginCapture(title: "Sync", event: nil)
+        await failState.endCaptureAndProcess()
+        #expect(failState.statusBannerMessage?.contains("Codex (Terminal) launch failed") == true)
     }
 }
