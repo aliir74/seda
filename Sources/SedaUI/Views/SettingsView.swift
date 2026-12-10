@@ -56,6 +56,14 @@ public struct SettingsView: View {
 
     private var generalTab: some View {
         Form {
+            Picker("Appearance", selection: $appState.config.appearance) {
+                ForEach(AppearanceMode.allCases, id: \.self) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: appState.config.appearance) { _, _ in appState.saveConfig() }
+
             TextField("Your Display Name (Channel 0 / Mic)", text: $appState.config.userDisplayName)
                 .onChange(of: appState.config.userDisplayName) { _, _ in appState.saveConfig() }
 
@@ -108,7 +116,7 @@ public struct SettingsView: View {
                                 if account.needsReauth {
                                     Text("Re-auth needed (refresh token expired)")
                                         .font(.caption)
-                                        .foregroundStyle(.orange)
+                                        .foregroundStyle(SedaTheme.amberText)
                                 }
                             }
                             Spacer()

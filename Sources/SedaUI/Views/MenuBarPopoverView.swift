@@ -96,9 +96,8 @@ public struct MenuBarPopoverView: View {
         }
         .padding(14)
         .frame(width: 296)
-        .background(Color(red: 0.095, green: 0.098, blue: 0.11))
+        .background(SedaTheme.popoverBackground)
         .foregroundStyle(SedaTheme.textPrimary)
-        .preferredColorScheme(.dark)
     }
 
     private var recordingBanner: some View {
@@ -121,7 +120,7 @@ public struct MenuBarPopoverView: View {
                 } label: {
                     Text("Stop")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(SedaTheme.onAccent)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
                         .background(SedaTheme.pink, in: Capsule())
@@ -156,7 +155,7 @@ public struct MenuBarPopoverView: View {
                 } label: {
                     Text("Record")
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(SedaTheme.onAccent)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
                         .background(SedaTheme.indigo, in: Capsule())
@@ -186,7 +185,7 @@ public struct MenuBarPopoverView: View {
             } label: {
                 Label("Record", systemImage: "record.circle")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(SedaTheme.onAccent)
                     .padding(.horizontal, 11)
                     .padding(.vertical, 6)
                     .background(SedaTheme.indigo, in: Capsule())
@@ -256,7 +255,7 @@ public struct MenuBarPopoverView: View {
         case .synced:
             badge("Synced", color: SedaTheme.mintText, fill: SedaTheme.mint)
         case .failed:
-            badge("Failed", color: SedaTheme.pinkText, fill: .red)
+            badge("Failed", color: SedaTheme.pinkText, fill: SedaTheme.pink)
         }
     }
 

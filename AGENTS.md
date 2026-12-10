@@ -1,7 +1,7 @@
 # Seda agent rules
 
-## UI colors (dark-only app)
-- Every color in `Sources/SedaUI/Views` comes from `SedaTheme` (`textPrimary`, `textSecondary`, `textMuted`, `windowBackground`, the `*Text` accents). Never use semantic colors (`.secondary`, `.tertiary`, `Color.primary`, `Color(nsColor:)`, `NSColor.labelColor`).
-- Why: on a Light Mode Mac the `MenuBarExtra` panel ignores `.preferredColorScheme(.dark)`, so semantic colors resolve to near-black on Seda's dark surfaces. `SedaApp` pins `NSApp.appearance` to Dark Aqua as the app-level fix; the tokens keep views correct even without it.
-- Each view root sets `.foregroundStyle(SedaTheme.textPrimary)`, so a `Text` with no style still renders light.
-- Guards (both run in CI): `scripts/check-ui-colors.sh` (source lint) and `Tests/SedaUITests/AppearanceIndependenceTests.swift` (renders each popover state on a dark host and a simulated light host and requires identical pixels). A new popover state or view gets a case in that test.
+## UI colors (Light, Dark and System themes)
+- Every color in `Sources/SedaUI/Views` comes from `SedaTheme` (`textPrimary`, `textSecondary`, `textMuted`, `windowBackground`, `popoverBackground`, `chipFill`, `trackFill`, `onAccent`, the `*Text` accents). Each token has a light and a dark value. Never use semantic colors (`.secondary`, `Color.primary`, `Color(nsColor:)`) or literals (`.white`, `Color.black`, `Color(red:)`) in views; add a token instead.
+- The theme comes only from `NSApp.appearance`, set by `SedaAppearance.apply` from `config.appearance` (System = `nil`, Light = Aqua, Dark = Dark Aqua). `AppState.config`'s `didSet` re-applies it. Never pin a view with `.preferredColorScheme` or a window/panel with `NSAppearance(named:)`: the `MenuBarExtra` panel ignores `.preferredColorScheme`, and a pin breaks the other theme.
+- Each view root sets `.foregroundStyle(SedaTheme.textPrimary)`, so a `Text` with no style still renders in the theme's text color.
+- Guards (both run in CI): `scripts/check-ui-colors.sh` (source lint for semantic colors, literals and pins) and `Tests/SedaUITests/ThemeAppearanceTests.swift` (renders each view in Light and Dark and requires a light and a dark result; checks every text token for 4.5:1 contrast on both themes). A new popover state or view gets a case in that test.

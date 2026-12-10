@@ -6,7 +6,11 @@ import SedaCore
 @MainActor
 @Observable
 public final class AppState {
-    public var config: SedaConfig = SedaConfig()
+    public var config: SedaConfig = SedaConfig() {
+        didSet {
+            if config.appearance != oldValue.appearance { SedaAppearance.apply(config.appearance) }
+        }
+    }
     public var meetings: [MeetingRecord] = []
     public var selectedMeetingId: UUID?
     public var upcomingEvents: [CalendarEventContext] = []

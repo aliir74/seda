@@ -37,7 +37,6 @@ public struct ReviewWindowView: View {
             detailArea
         }
         .background(SedaTheme.windowBackground)
-        .preferredColorScheme(.dark)
         .frame(minWidth: 820, minHeight: 560)
         .onDisappear {
             audioPlayer.stop()
@@ -61,7 +60,7 @@ public struct ReviewWindowView: View {
                     .foregroundStyle(SedaTheme.textSecondary)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
-                    .background(Color.white.opacity(0.10), in: Capsule())
+                    .background(SedaTheme.chipFill, in: Capsule())
             }
             .padding(.top, 36)
             .padding(.horizontal, 14)
@@ -79,7 +78,7 @@ public struct ReviewWindowView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(SedaTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(SedaTheme.hairline, lineWidth: 1)
@@ -166,9 +165,9 @@ public struct ReviewWindowView: View {
         case .failed:
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 12))
-                .foregroundStyle(.red)
+                .foregroundStyle(SedaTheme.dangerText)
         case .recording:
-            Circle().fill(.red).frame(width: 7, height: 7)
+            Circle().fill(SedaTheme.dangerText).frame(width: 7, height: 7)
         case .transcribing:
             ProgressView().controlSize(.mini)
         }
@@ -246,7 +245,7 @@ public struct ReviewWindowView: View {
                     } label: {
                         Label("Obsidian", systemImage: "arrow.up.right")
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(SedaTheme.onAccent)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
                             .background(SedaTheme.indigo, in: RoundedRectangle(cornerRadius: 8, style: .continuous))

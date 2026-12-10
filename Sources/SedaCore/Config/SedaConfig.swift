@@ -139,6 +139,21 @@ public struct LLMSettings: Codable, Sendable, Equatable {
     }
 }
 
+/// Which color theme Seda draws with. `.system` follows the macOS Light/Dark setting.
+public enum AppearanceMode: String, Codable, Sendable, Equatable, CaseIterable {
+    case system
+    case light
+    case dark
+
+    public var displayName: String {
+        switch self {
+        case .system: return "System"
+        case .light: return "Light"
+        case .dark: return "Dark"
+        }
+    }
+}
+
 public struct SedaConfig: Codable, Sendable, Equatable {
     public var userDisplayName: String
     public var defaultOutputFolder: String
@@ -156,6 +171,8 @@ public struct SedaConfig: Codable, Sendable, Equatable {
     public var hangupSilenceTimeoutSeconds: TimeInterval
     /// Optional so a config.json written before this setting existed still decodes.
     public var meetingAutomation: MeetingAutomationSettings?
+    /// Optional so a config.json written before this setting existed still decodes.
+    public var appearanceMode: AppearanceMode?
 
     public init(
         userDisplayName: String = NSFullUserName().isEmpty ? "Me" : NSFullUserName(),
@@ -172,7 +189,8 @@ public struct SedaConfig: Codable, Sendable, Equatable {
         autoStartScheduledMeetings: Bool = true,
         promptAdHocCalls: Bool = true,
         hangupSilenceTimeoutSeconds: TimeInterval = 20,
-        meetingAutomation: MeetingAutomationSettings? = nil
+        meetingAutomation: MeetingAutomationSettings? = nil,
+        appearanceMode: AppearanceMode? = nil
     ) {
         self.userDisplayName = userDisplayName
         self.defaultOutputFolder = defaultOutputFolder
@@ -189,12 +207,19 @@ public struct SedaConfig: Codable, Sendable, Equatable {
         self.promptAdHocCalls = promptAdHocCalls
         self.hangupSilenceTimeoutSeconds = hangupSilenceTimeoutSeconds
         self.meetingAutomation = meetingAutomation
+        self.appearanceMode = appearanceMode
     }
 
     /// Non-optional view of `meetingAutomation` for settings bindings.
     public var automation: MeetingAutomationSettings {
         get { meetingAutomation ?? MeetingAutomationSettings() }
         set { meetingAutomation = newValue }
+    }
+
+    /// Non-optional view of `appearanceMode` for settings bindings. Defaults to `.system`.
+    public var appearance: AppearanceMode {
+        get { appearanceMode ?? .system }
+        set { appearanceMode = newValue }
     }
 }
 

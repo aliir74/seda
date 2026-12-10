@@ -143,7 +143,6 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.isReleasedWhenClosed = false
-        panel.appearance = NSAppearance(named: .darkAqua)
         panel.title = ""
         return panel
     }
