@@ -16,9 +16,17 @@ public protocol RecordingIndicatorPresenting {
 public final class RecordingIndicatorController: RecordingIndicatorPresenting {
     private var panel: NSPanel?
     private let postsNotifications: Bool
+    private let defaults: UserDefaults
+    let mover: PanelDragMover
 
-    public init(postsNotifications: Bool = SedaNotifications.isRunningInsideAppBundle) {
+    /// Where the user last dropped the pill: its top-right corner, in screen coordinates.
+    static let savedAnchorKey = "RecordingPanelTopRight"
+
+    public init(postsNotifications: Bool = SedaNotifications.isRunningInsideAppBundle, defaults: UserDefaults = .standard) {
         self.postsNotifications = postsNotifications
+        self.defaults = defaults
+        self.mover = PanelDragMover()
+        mover.onDragEnded = { [weak self] frame in self?.saveAnchor(of: frame) }
     }
 
     public var isPanelVisible: Bool {
@@ -104,7 +112,8 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
         let panel = self.panel ?? Self.makePanel()
         self.panel = panel
 
-        let hosting = FirstClickHostingView(rootView: RecordingPanelView(appState: appState))
+        mover.panel = panel
+        let hosting = FirstClickHostingView(rootView: RecordingPanelView(appState: appState, mover: mover))
         // Report size only; with min/max constraints SwiftUI resizes the panel rightward, off the screen edge.
         hosting.sizingOptions = [.intrinsicContentSize]
         hosting.layoutSubtreeIfNeeded()
@@ -112,8 +121,28 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
         hosting.frame = NSRect(origin: .zero, size: size)
         panel.contentView = hosting
         panel.setContentSize(size)
-        panel.setFrameOrigin(Self.defaultOrigin(for: size, on: NSScreen.main))
+        panel.setFrameOrigin(Self.restoredOrigin(for: size, savedTopRight: savedAnchor, screens: NSScreen.screens.map(\.visibleFrame))
+            ?? Self.defaultOrigin(for: size, on: NSScreen.main))
         panel.orderFrontRegardless()
+    }
+
+    var savedAnchor: NSPoint? {
+        guard let xy = defaults.array(forKey: Self.savedAnchorKey) as? [Double], xy.count == 2 else { return nil }
+        return NSPoint(x: xy[0], y: xy[1])
+    }
+
+    private func saveAnchor(of frame: NSRect) {
+        defaults.set([Double(frame.maxX), Double(frame.maxY)], forKey: Self.savedAnchorKey)
+    }
+
+    /// The saved top-right corner, pulled inside the screen that holds it; `nil` when no screen does
+    /// (the display it was on is unplugged), so the pill falls back to the default corner.
+    static func restoredOrigin(for size: NSSize, savedTopRight: NSPoint?, screens: [NSRect]) -> NSPoint? {
+        guard let anchor = savedTopRight else { return nil }
+        // A drop flush against an edge puts the corner on the frame's max edge, which `contains` excludes.
+        guard let visible = screens.first(where: { $0.insetBy(dx: -1, dy: -1).contains(anchor) }) else { return nil }
+        let old = NSRect(x: anchor.x - size.width, y: anchor.y - size.height, width: size.width, height: size.height)
+        return refitFrame(old: old, newSize: size, visible: visible).origin
     }
 
     /// Top-right corner of the visible frame, just under the menu bar.
@@ -137,7 +166,7 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
         panel.hidesOnDeactivate = false
         panel.canHide = false // Cmd-H on the Inspector must not hide the pill mid-recording
         panel.worksWhenModal = true // Stop stays clickable while a folder picker is open
-        panel.isMovableByWindowBackground = true
+        // No `isMovableByWindowBackground`: the SwiftUI hosting view never lets it drag. `PanelDragMover` moves it.
         panel.becomesKeyOnlyIfNeeded = true
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -145,6 +174,28 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
         panel.isReleasedWhenClosed = false
         panel.title = ""
         return panel
+    }
+}
+
+/// Moves the floating panel with the mouse while the pill is dragged.
+/// Uses screen coordinates (`NSEvent.mouseLocation`): view-local ones shift as the window moves under them.
+@MainActor
+final class PanelDragMover {
+    weak var panel: NSWindow?
+    var onDragEnded: ((NSRect) -> Void)?
+    private var start: (mouse: NSPoint, origin: NSPoint)?
+
+    func drag(to mouse: NSPoint) {
+        guard let panel else { return }
+        if start == nil { start = (mouse, panel.frame.origin) }
+        guard let start else { return }
+        panel.setFrameOrigin(NSPoint(x: start.origin.x + mouse.x - start.mouse.x, y: start.origin.y + mouse.y - start.mouse.y))
+    }
+
+    func endDrag() {
+        guard start != nil else { return }
+        start = nil
+        if let panel { onDragEnded?(panel.frame) }
     }
 }
 
