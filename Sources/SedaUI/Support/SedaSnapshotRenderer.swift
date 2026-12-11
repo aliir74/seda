@@ -4,7 +4,11 @@ import SwiftUI
 
 @MainActor
 public enum SedaSnapshotRenderer {
-    public static func renderAll(appState: AppState, to dir: URL) {
+    /// Renders every screen to `dir`. Returns false and renders nothing for a non-demo state:
+    /// the renders rename speakers and flip recording state, which would change real meetings.
+    @discardableResult
+    public static func renderAll(appState: AppState, to dir: URL) -> Bool {
+        guard appState.isDemoMode else { return false }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
         appState.isRecording = true
@@ -49,6 +53,7 @@ public enum SedaSnapshotRenderer {
         appState.isRecording = false
         renderView(ReviewWindowView(appState: appState), size: NSSize(width: 960, height: 620), to: dir.appendingPathComponent("review-light.png"), windowAppearance: .aqua)
         renderView(SettingsView(appState: appState), size: NSSize(width: 640, height: 460), to: dir.appendingPathComponent("settings-light.png"), windowAppearance: .aqua)
+        return true
     }
 
     public static func renderView<V: View>(

@@ -210,6 +210,16 @@ public struct SedaConfig: Codable, Sendable, Equatable {
         self.appearanceMode = appearanceMode
     }
 
+    /// Every top-level key this build writes. `ConfigManager.save` keeps any other key already in
+    /// the file, so an older build never deletes a newer build's settings. A test checks this list
+    /// against a fully populated config, so a new property cannot be left out.
+    public static let knownKeys: Set<String> = [
+        "userDisplayName", "defaultOutputFolder", "defaultFilenameTemplate", "routingRules",
+        "audioRetentionMode", "voiceProcessingEnabled", "googleClientId", "googleAccounts",
+        "stt", "llm", "postExportHookCommand", "autoStartScheduledMeetings", "promptAdHocCalls",
+        "hangupSilenceTimeoutSeconds", "meetingAutomation", "appearanceMode"
+    ]
+
     /// Non-optional view of `meetingAutomation` for settings bindings.
     public var automation: MeetingAutomationSettings {
         get { meetingAutomation ?? MeetingAutomationSettings() }
@@ -255,7 +265,11 @@ public actor ConfigManager {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(config)
+        let data = try ForwardCompatibleJSON.preservingUnknownKeys(
+            encoded: try encoder.encode(config),
+            existingFileAt: configURL,
+            knownKeys: SedaConfig.knownKeys
+        )
         try data.write(to: configURL, options: .atomic)
         cached = config
     }
