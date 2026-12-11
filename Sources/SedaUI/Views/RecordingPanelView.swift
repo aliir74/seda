@@ -6,12 +6,19 @@ public struct RecordingPanelView: View {
     @Bindable var appState: AppState
     /// `false` freezes the pulse so offscreen snapshots are deterministic.
     let animatesPulse: Bool
+    /// Moves the floating panel while the user drags the pill; `nil` in snapshots and tests.
+    let mover: PanelDragMover?
 
     @State private var pulse = false
 
     public init(appState: AppState, animatesPulse: Bool = true) {
+        self.init(appState: appState, animatesPulse: animatesPulse, mover: nil)
+    }
+
+    init(appState: AppState, animatesPulse: Bool = true, mover: PanelDragMover?) {
         self.appState = appState
         self.animatesPulse = animatesPulse
+        self.mover = mover
     }
 
     public var body: some View {
@@ -74,6 +81,13 @@ public struct RecordingPanelView: View {
         )
         .fixedSize()
         .foregroundStyle(SedaTheme.textPrimary)
+        // The whole capsule is a drag handle; a plain click still reaches Stop (minimumDistance > 0).
+        .contentShape(Capsule(style: .continuous))
+        .gesture(
+            DragGesture(minimumDistance: 3, coordinateSpace: .global)
+                .onChanged { _ in mover?.drag(to: NSEvent.mouseLocation) }
+                .onEnded { _ in mover?.endDrag() }
+        )
         .onAppear {
             guard animatesPulse else { return }
             withAnimation(.easeOut(duration: 1.3).repeatForever(autoreverses: false)) {

@@ -242,6 +242,44 @@ struct RecordingIndicatorTests {
     }
 
     @MainActor
+    @Test("Dragging the pill moves the panel, and the next recording opens where it was dropped")
+    func dragMovesAndRemembersPanel() throws {
+        let suite = "seda-panel-drag-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = AppState(isDemoMode: true)
+
+        let controller = RecordingIndicatorController(postsNotifications: false, defaults: defaults)
+        controller.recordingDidStart(appState: state, title: "Drag")
+        let start = controller.panelFrame
+        controller.mover.drag(to: NSPoint(x: 500, y: 500)) // first event only records the grab point
+        #expect(controller.panelFrame.origin == start.origin)
+        controller.mover.drag(to: NSPoint(x: 380, y: 440))
+        #expect(controller.panelFrame.origin == NSPoint(x: start.minX - 120, y: start.minY - 60))
+        controller.mover.endDrag()
+        let dropped = controller.panelFrame
+        #expect(controller.savedAnchor == NSPoint(x: dropped.maxX, y: dropped.maxY))
+        controller.mover.endDrag() // a stray end with no drag changes nothing
+        controller.recordingDidStop()
+
+        let next = RecordingIndicatorController(postsNotifications: false, defaults: defaults)
+        next.recordingDidStart(appState: state, title: "Again")
+        #expect(abs(next.panelFrame.maxX - dropped.maxX) < 0.5)
+        #expect(abs(next.panelFrame.maxY - dropped.maxY) < 0.5)
+        next.recordingDidStop()
+
+        let size = NSSize(width: 300, height: 46)
+        let screen = NSRect(x: 0, y: 0, width: 1512, height: 944)
+        #expect(RecordingIndicatorController.restoredOrigin(for: size, savedTopRight: nil, screens: [screen]) == nil)
+        // Display unplugged: no screen holds the corner, fall back to the default.
+        #expect(RecordingIndicatorController.restoredOrigin(for: size, savedTopRight: NSPoint(x: 3000, y: 500), screens: [screen]) == nil)
+        #expect(RecordingIndicatorController.restoredOrigin(for: size, savedTopRight: NSPoint(x: 800, y: 600), screens: [screen]) == NSPoint(x: 500, y: 554))
+        // Dropped flush on the top-right edge, or hanging off the left: stays fully on screen.
+        #expect(RecordingIndicatorController.restoredOrigin(for: size, savedTopRight: NSPoint(x: 1512, y: 944), screens: [screen]) == NSPoint(x: 1212, y: 898))
+        #expect(RecordingIndicatorController.restoredOrigin(for: size, savedTopRight: NSPoint(x: 100, y: 600), screens: [screen])?.x == 0)
+    }
+
+    @MainActor
     @Test("Panel origin, timer format, and level meter math")
     func helpers() {
         let origin = RecordingIndicatorController.defaultOrigin(for: NSSize(width: 300, height: 40), on: nil)
