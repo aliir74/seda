@@ -17,7 +17,10 @@ final class SedaAppDelegate: NSObject, NSApplicationDelegate {
         if let idx = args.firstIndex(of: "--render-preview"), idx + 1 < args.count, let appState {
             let outDir = URL(fileURLWithPath: args[idx + 1], isDirectory: true)
             try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
-            SedaSnapshotRenderer.renderAll(appState: appState, to: outDir)
+            guard SedaSnapshotRenderer.renderAll(appState: appState, to: outDir) else {
+                FileHandle.standardError.write(Data("--render-preview refused: not running on demo data\n".utf8))
+                exit(1)
+            }
             NSApp.terminate(nil)
             return
         }
@@ -61,7 +64,7 @@ struct SedaApp: App {
     @State private var appState: AppState
 
     init() {
-        let isDemo = CommandLine.arguments.contains("--demo")
+        let isDemo = SedaLaunchMode.isDemo(arguments: CommandLine.arguments)
         let state = AppState(isDemoMode: isDemo)
         _appState = State(initialValue: state)
         delegate.appState = state

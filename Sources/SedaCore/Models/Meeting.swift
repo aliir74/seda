@@ -219,6 +219,14 @@ public struct MeetingRecord: Codable, Sendable, Equatable, Identifiable {
     public var notices: [String]?
     public var updatedAt: Date
 
+    /// Every top-level key this build writes. `MeetingStore.save` keeps any other key already in
+    /// the file (see `ForwardCompatibleJSON`); a test checks this list against a full record.
+    public static let knownKeys: Set<String> = [
+        "id", "title", "startedAt", "endedAt", "durationSeconds", "status", "calendarEvent",
+        "audioPath", "markdownPath", "transcript", "speakerMappings", "summaryMarkdown",
+        "pinAudio", "lastError", "notices", "updatedAt"
+    ]
+
     public init(
         id: UUID = UUID(),
         title: String,

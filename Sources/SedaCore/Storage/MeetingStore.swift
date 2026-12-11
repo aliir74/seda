@@ -26,8 +26,13 @@ public actor MeetingStore {
         try FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
         var updated = meeting
         updated.updatedAt = Date()
-        let data = try encoder.encode(updated)
-        try data.write(to: fileURL(for: meeting.id), options: .atomic)
+        let url = fileURL(for: meeting.id)
+        let data = try ForwardCompatibleJSON.preservingUnknownKeys(
+            encoded: try encoder.encode(updated),
+            existingFileAt: url,
+            knownKeys: MeetingRecord.knownKeys
+        )
+        try data.write(to: url, options: .atomic)
     }
 
     public func load(id: UUID) throws -> MeetingRecord? {

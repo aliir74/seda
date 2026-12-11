@@ -16,7 +16,7 @@ struct SedaUIViewTests {
 
         // 1. Render full demo suite via SedaSnapshotRenderer
         let demoState = AppState(isDemoMode: true)
-        SedaSnapshotRenderer.renderAll(appState: demoState, to: tmp)
+        #expect(SedaSnapshotRenderer.renderAll(appState: demoState, to: tmp))
         #expect(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("popover.png").path))
         #expect(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("review-before.png").path))
         #expect(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("review-after.png").path))
