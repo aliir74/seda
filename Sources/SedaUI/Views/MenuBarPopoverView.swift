@@ -14,8 +14,22 @@ public struct MenuBarPopoverView: View {
         VStack(alignment: .leading, spacing: 11) {
             if appState.isRecording {
                 recordingBanner
+            } else if let event = appState.scheduledPromptEvent {
+                recordingPromptBanner(
+                    title: "Meeting starting",
+                    detail: event.title,
+                    skipLabel: "Don't record",
+                    accept: { appState.acceptScheduledPrompt() },
+                    skip: { appState.declineScheduledPrompt() }
+                )
             } else if let bundleId = appState.adHocPromptBundleId {
-                adHocPromptBanner(bundleId: bundleId)
+                recordingPromptBanner(
+                    title: "Ad-hoc call detected",
+                    detail: bundleId,
+                    skipLabel: "Ignore",
+                    accept: { appState.acceptAdHocPrompt() },
+                    skip: { appState.dismissAdHocPrompt() }
+                )
             } else {
                 idleHeader
             }
@@ -141,18 +155,24 @@ public struct MenuBarPopoverView: View {
         )
     }
 
-    private func adHocPromptBanner(bundleId: String) -> some View {
+    /// "Record this?" banner, shared by the scheduled-meeting and ad-hoc call prompts.
+    private func recordingPromptBanner(
+        title: String,
+        detail: String,
+        skipLabel: String,
+        accept: @escaping () -> Void,
+        skip: @escaping () -> Void
+    ) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text("Ad-hoc call detected")
+            Text(title)
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(SedaTheme.textPrimary)
-            Text(bundleId)
+            Text(detail)
                 .font(.caption2)
                 .foregroundStyle(SedaTheme.textSecondary)
+                .lineLimit(2)
             HStack(spacing: 8) {
-                Button {
-                    appState.acceptAdHocPrompt()
-                } label: {
+                Button(action: accept) {
                     Text("Record")
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(SedaTheme.onAccent)
@@ -162,9 +182,7 @@ public struct MenuBarPopoverView: View {
                 }
                 .buttonStyle(.plain)
 
-                Button("Ignore") {
-                    appState.dismissAdHocPrompt()
-                }
+                Button(skipLabel, action: skip)
                 .buttonStyle(.plain)
                 .font(.system(size: 11.5))
                 .foregroundStyle(SedaTheme.textSecondary)

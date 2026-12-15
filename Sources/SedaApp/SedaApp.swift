@@ -54,6 +54,9 @@ final class SedaAppDelegate: NSObject, NSApplicationDelegate {
             if args.contains("--demo-record") {
                 appState.startManualRecording(event: AppState.demoLiveEvent(endingIn: 8))
             }
+            if args.contains("--demo-prompt") {
+                Task { await appState.showDemoMeetingPrompt() }
+            }
         }
     }
 }

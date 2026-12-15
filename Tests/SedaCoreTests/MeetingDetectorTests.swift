@@ -18,7 +18,7 @@ struct MeetingDetectorTests {
     @Test("Auto-starts on scheduled calendar event + active Chrome mic and auto-stops after hangup timeout")
     func scheduledAutoStartAndHangupStop() async {
         let detector = MeetingDetector(adHocPromptDelaySeconds: 5, eventGraceSeconds: 300)
-        let config = SedaConfig(autoStartScheduledMeetings: true, promptAdHocCalls: true, hangupSilenceTimeoutSeconds: 20)
+        let config = SedaConfig(scheduledMeetingStart: .autoStart, promptAdHocCalls: true, hangupSilenceTimeoutSeconds: 20)
         let t0 = Date(timeIntervalSince1970: 1_765_200_000)
         let event = CalendarEventContext(
             eventId: "e1",
@@ -52,7 +52,7 @@ struct MeetingDetectorTests {
     @Test("Manual stop never re-records the same scheduled call, but a later event still auto-starts")
     func manualStopSuppressesSameCall() async {
         let detector = MeetingDetector(adHocPromptDelaySeconds: 5, eventGraceSeconds: 300)
-        let config = SedaConfig(autoStartScheduledMeetings: true, promptAdHocCalls: true, hangupSilenceTimeoutSeconds: 20)
+        let config = SedaConfig(scheduledMeetingStart: .autoStart, promptAdHocCalls: true, hangupSilenceTimeoutSeconds: 20)
         let t0 = Date(timeIntervalSince1970: 1_765_200_000)
         let event = CalendarEventContext(eventId: "e1", accountEmail: "a@b.com", calendarId: "primary", calendarName: "Work", title: "Sync", startDate: t0, endDate: t0.addingTimeInterval(1800))
         let next = CalendarEventContext(eventId: "e2", accountEmail: "a@b.com", calendarId: "primary", calendarName: "Work", title: "Next", startDate: t0.addingTimeInterval(1800), endDate: t0.addingTimeInterval(3600))
@@ -76,7 +76,7 @@ struct MeetingDetectorTests {
     @Test("Manual stop of an ad-hoc call silences prompts until that call ends")
     func manualStopAdHocUntilCallEnds() async {
         let detector = MeetingDetector(adHocPromptDelaySeconds: 5)
-        let config = SedaConfig(autoStartScheduledMeetings: true, promptAdHocCalls: true)
+        let config = SedaConfig(scheduledMeetingStart: .autoStart, promptAdHocCalls: true)
         let t0 = Date(timeIntervalSince1970: 1_765_200_000)
         let chrome = [ActiveCallProcess(pid: 1, bundleId: "com.google.Chrome")]
 
@@ -107,7 +107,7 @@ struct MeetingDetectorTests {
     @Test("A stopped event in its grace window never hides the next event in the same call")
     func suppressedEventDoesNotShadowNext() async {
         let detector = MeetingDetector(adHocPromptDelaySeconds: 5, eventGraceSeconds: 300)
-        let config = SedaConfig(autoStartScheduledMeetings: true, promptAdHocCalls: true, hangupSilenceTimeoutSeconds: 20)
+        let config = SedaConfig(scheduledMeetingStart: .autoStart, promptAdHocCalls: true, hangupSilenceTimeoutSeconds: 20)
         let t0 = Date(timeIntervalSince1970: 1_765_200_000)
         let a = CalendarEventContext(eventId: "a", accountEmail: "a@b.com", calendarId: "primary", calendarName: "Work", title: "A", startDate: t0, endDate: t0.addingTimeInterval(1800))
         let b = CalendarEventContext(eventId: "b", accountEmail: "a@b.com", calendarId: "primary", calendarName: "Work", title: "B", startDate: t0.addingTimeInterval(1800), endDate: t0.addingTimeInterval(3600))
@@ -123,7 +123,7 @@ struct MeetingDetectorTests {
     @Test("A hang-up that auto-stops a later recording also clears earlier manual-stop suppression")
     func hangupDuringRecordingClearsSuppression() async {
         let detector = MeetingDetector(adHocPromptDelaySeconds: 5, eventGraceSeconds: 300)
-        let config = SedaConfig(autoStartScheduledMeetings: true, promptAdHocCalls: true, hangupSilenceTimeoutSeconds: 20)
+        let config = SedaConfig(scheduledMeetingStart: .autoStart, promptAdHocCalls: true, hangupSilenceTimeoutSeconds: 20)
         let t0 = Date(timeIntervalSince1970: 1_765_200_000)
         let a = CalendarEventContext(eventId: "a", accountEmail: "a@b.com", calendarId: "primary", calendarName: "Work", title: "A", startDate: t0, endDate: t0.addingTimeInterval(3600))
         let chrome = [ActiveCallProcess(pid: 1, bundleId: "com.google.Chrome")]
@@ -154,7 +154,7 @@ struct MeetingDetectorTests {
     @Test("After a stop (or failed start), rejoining the same meeting auto-starts again once the call ended")
     func rejoinAfterCallEndsAutoStarts() async {
         let detector = MeetingDetector(adHocPromptDelaySeconds: 5, eventGraceSeconds: 300)
-        let config = SedaConfig(autoStartScheduledMeetings: true, promptAdHocCalls: true, hangupSilenceTimeoutSeconds: 20)
+        let config = SedaConfig(scheduledMeetingStart: .autoStart, promptAdHocCalls: true, hangupSilenceTimeoutSeconds: 20)
         let t0 = Date(timeIntervalSince1970: 1_765_200_000)
         let event = CalendarEventContext(eventId: "e1", accountEmail: "a@b.com", calendarId: "primary", calendarName: "Work", title: "Sync", startDate: t0, endDate: t0.addingTimeInterval(1800))
         let chrome = [ActiveCallProcess(pid: 1, bundleId: "com.google.Chrome")]
@@ -170,7 +170,7 @@ struct MeetingDetectorTests {
     @Test("Ignores brief ad-hoc mic blip and prompts after 5 seconds")
     func adHocBlipAndPrompt() async {
         let detector = MeetingDetector(adHocPromptDelaySeconds: 5)
-        let config = SedaConfig(autoStartScheduledMeetings: true, promptAdHocCalls: true)
+        let config = SedaConfig(scheduledMeetingStart: .autoStart, promptAdHocCalls: true)
         let t0 = Date(timeIntervalSince1970: 1_765_200_000)
         let chrome = [ActiveCallProcess(pid: 4242, bundleId: "com.google.Chrome")]
 

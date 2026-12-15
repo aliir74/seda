@@ -218,16 +218,30 @@ public enum SedaNotifications {
 
     public static let meetingOverCategory = "seda-meeting-over"
     public static let stopRecordingAction = "seda-stop-recording"
+    /// "Meeting starting": Start recording / Don't record.
+    public static let meetingStartCategory = "seda-meeting-start"
+    /// "Call detected" with no calendar event: Start recording / Don't record.
+    public static let adHocCallCategory = "seda-adhoc-call"
+    public static let startRecordingAction = "seda-start-recording"
+    public static let skipRecordingAction = "seda-skip-recording"
 
     static let recordingIdKey = "recordingId"
+    static let eventIdKey = "eventId"
 
     /// Called with the banner's recording id when the user clicks "Stop recording" on the meeting-over banner.
     @MainActor public static var onStopRecordingRequested: (@MainActor (String) -> Void)?
+    /// Called when the user answers a "Meeting starting" or "Call detected" banner.
+    @MainActor public static var onRecordingPromptAnswered: (@MainActor (RecordingPromptAnswer) -> Void)?
 
     @MainActor
-    static func handleResponse(actionIdentifier: String, recordingId: String?) {
-        guard actionIdentifier == stopRecordingAction, let recordingId else { return }
-        onStopRecordingRequested?(recordingId)
+    static func handleResponse(actionIdentifier: String, categoryIdentifier: String = "", recordingId: String?, eventId: String? = nil) {
+        if actionIdentifier == stopRecordingAction, let recordingId {
+            onStopRecordingRequested?(recordingId)
+            return
+        }
+        if let answer = RecordingPromptAnswer(actionIdentifier: actionIdentifier, categoryIdentifier: categoryIdentifier, eventId: eventId) {
+            onRecordingPromptAnswered?(answer)
+        }
     }
 
     @MainActor
@@ -236,8 +250,13 @@ public enum SedaNotifications {
         let center = UNUserNotificationCenter.current()
         center.delegate = foregroundDelegate
         let stop = UNNotificationAction(identifier: stopRecordingAction, title: "Stop recording", options: [])
+        let start = UNNotificationAction(identifier: startRecordingAction, title: "Start recording", options: [])
+        let skip = UNNotificationAction(identifier: skipRecordingAction, title: "Don't record", options: [])
+        // This call replaces the whole set, so every category must be listed here.
         center.setNotificationCategories([
-            UNNotificationCategory(identifier: meetingOverCategory, actions: [stop], intentIdentifiers: [])
+            UNNotificationCategory(identifier: meetingOverCategory, actions: [stop], intentIdentifiers: []),
+            UNNotificationCategory(identifier: meetingStartCategory, actions: [start, skip], intentIdentifiers: []),
+            UNNotificationCategory(identifier: adHocCallCategory, actions: [start, skip], intentIdentifiers: [])
         ])
         Task.detached {
             _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
@@ -251,6 +270,7 @@ public enum SedaNotifications {
         body: String,
         categoryIdentifier: String? = nil,
         recordingId: String? = nil,
+        eventId: String? = nil,
         stillRelevant: (@MainActor @Sendable () -> Bool)? = nil
     ) {
         guard isRunningInsideAppBundle else { return }
@@ -268,11 +288,39 @@ public enum SedaNotifications {
             if let categoryIdentifier {
                 content.categoryIdentifier = categoryIdentifier
             }
-            if let recordingId {
-                content.userInfo = [SedaNotifications.recordingIdKey: recordingId]
-            }
+            var userInfo: [String: String] = [:]
+            if let recordingId { userInfo[SedaNotifications.recordingIdKey] = recordingId }
+            if let eventId { userInfo[SedaNotifications.eventIdKey] = eventId }
+            if !userInfo.isEmpty { content.userInfo = userInfo }
             let request = UNNotificationRequest(identifier: "\(identifier)-\(UUID().uuidString)", content: content, trigger: nil)
             try? await center.add(request)
+        }
+    }
+}
+
+/// The user's answer to a "Meeting starting" or "Call detected" banner.
+public enum RecordingPromptAnswer: Sendable, Equatable {
+    case startScheduled(eventId: String)
+    case skipScheduled(eventId: String)
+    case startAdHoc
+    case skipAdHoc
+
+    /// `nil` for any other banner or action (a plain click on the banner body, a dismiss).
+    init?(actionIdentifier: String, categoryIdentifier: String, eventId: String?) {
+        let start: Bool
+        switch actionIdentifier {
+        case SedaNotifications.startRecordingAction: start = true
+        case SedaNotifications.skipRecordingAction: start = false
+        default: return nil
+        }
+        switch categoryIdentifier {
+        case SedaNotifications.meetingStartCategory:
+            guard let eventId else { return nil }
+            self = start ? .startScheduled(eventId: eventId) : .skipScheduled(eventId: eventId)
+        case SedaNotifications.adHocCallCategory:
+            self = start ? .startAdHoc : .skipAdHoc
+        default:
+            return nil
         }
     }
 }
@@ -295,9 +343,12 @@ private final class ForegroundBannerDelegate: NSObject, UNUserNotificationCenter
         didReceive response: UNNotificationResponse
     ) async {
         let action = response.actionIdentifier
-        let recordingId = response.notification.request.content.userInfo[SedaNotifications.recordingIdKey] as? String
+        let content = response.notification.request.content
+        let category = content.categoryIdentifier
+        let recordingId = content.userInfo[SedaNotifications.recordingIdKey] as? String
+        let eventId = content.userInfo[SedaNotifications.eventIdKey] as? String
         await MainActor.run {
-            SedaNotifications.handleResponse(actionIdentifier: action, recordingId: recordingId)
+            SedaNotifications.handleResponse(actionIdentifier: action, categoryIdentifier: category, recordingId: recordingId, eventId: eventId)
         }
     }
 }

@@ -1,0 +1,99 @@
+import Foundation
+import SedaCore
+@testable import SedaUI
+import Testing
+
+@Suite("Meeting-starting prompt: banner actions and popover answers")
+struct MeetingStartPromptTests {
+    static let event = CalendarEventContext(
+        eventId: "e1", accountEmail: "demo@example.com", calendarId: "primary", calendarName: "Work",
+        title: "Design Review", startDate: Date().addingTimeInterval(120), endDate: Date().addingTimeInterval(1920)
+    )
+
+    @Test("Banner actions map to answers only for the two prompt categories")
+    func answerParsing() {
+        let start = SedaNotifications.startRecordingAction
+        let skip = SedaNotifications.skipRecordingAction
+        let meeting = SedaNotifications.meetingStartCategory
+        let adHoc = SedaNotifications.adHocCallCategory
+        #expect(RecordingPromptAnswer(actionIdentifier: start, categoryIdentifier: meeting, eventId: "e1") == .startScheduled(eventId: "e1"))
+        #expect(RecordingPromptAnswer(actionIdentifier: skip, categoryIdentifier: meeting, eventId: "e1") == .skipScheduled(eventId: "e1"))
+        #expect(RecordingPromptAnswer(actionIdentifier: start, categoryIdentifier: adHoc, eventId: nil) == .startAdHoc)
+        #expect(RecordingPromptAnswer(actionIdentifier: skip, categoryIdentifier: adHoc, eventId: nil) == .skipAdHoc)
+        #expect(RecordingPromptAnswer(actionIdentifier: start, categoryIdentifier: meeting, eventId: nil) == nil)
+        #expect(RecordingPromptAnswer(actionIdentifier: start, categoryIdentifier: SedaNotifications.meetingOverCategory, eventId: "e1") == nil)
+        #expect(RecordingPromptAnswer(actionIdentifier: "com.apple.UNNotificationDefaultActionIdentifier", categoryIdentifier: meeting, eventId: "e1") == nil)
+    }
+
+    @MainActor
+    @Test("handleResponse routes prompt answers, and AppState wires itself as the receiver")
+    func responseRouting() {
+        var received: [RecordingPromptAnswer] = []
+        SedaNotifications.onRecordingPromptAnswered = { received.append($0) }
+        SedaNotifications.handleResponse(actionIdentifier: SedaNotifications.startRecordingAction, categoryIdentifier: SedaNotifications.meetingStartCategory, recordingId: nil, eventId: "e1")
+        SedaNotifications.handleResponse(actionIdentifier: SedaNotifications.stopRecordingAction, categoryIdentifier: SedaNotifications.meetingStartCategory, recordingId: nil, eventId: "e1")
+        #expect(received == [.startScheduled(eventId: "e1")])
+
+        let state = AppState(isDemoMode: true)
+        SedaNotifications.handleResponse(actionIdentifier: SedaNotifications.skipRecordingAction, categoryIdentifier: SedaNotifications.adHocCallCategory, recordingId: nil)
+        #expect(received.count == 1) // AppState replaced the receiver
+        #expect(!state.isRecording)
+        SedaNotifications.onRecordingPromptAnswered = nil
+        #expect(AppState.meetingStartBody(event: Self.event) == "Design Review: record it in Seda?")
+    }
+
+    @MainActor
+    @Test("Start recording on a stale banner does nothing; on the current one it records that meeting")
+    func acceptScheduled() async {
+        let state = AppState(isDemoMode: true)
+        await state.handleDetectorAction(.promptAdHocCall(bundleId: "com.google.Chrome"))
+        await state.handleDetectorAction(.promptScheduledRecording(Self.event))
+        #expect(state.scheduledPromptEvent == Self.event)
+        #expect(state.adHocPromptBundleId == nil)
+
+        state.handlePromptAnswer(.startScheduled(eventId: "old"))
+        #expect(!state.isRecording)
+        #expect(state.scheduledPromptEvent == Self.event)
+
+        state.handlePromptAnswer(.startScheduled(eventId: "e1"))
+        #expect(state.isRecording)
+        #expect(state.activeMeetingRecord?.calendarEvent == Self.event)
+        #expect(state.scheduledPromptEvent == nil)
+        // A second click on the same banner does not start a second recording.
+        let first = state.activeMeetingRecord?.id
+        state.handlePromptAnswer(.startScheduled(eventId: "e1"))
+        #expect(state.activeMeetingRecord?.id == first)
+        state.stopRecording()
+    }
+
+    @MainActor
+    @Test("Don't record, a cleared prompt, and ad-hoc answers take the prompt down without recording")
+    func declineAndClear() async {
+        let state = AppState(isDemoMode: true)
+        await state.handleDetectorAction(.promptScheduledRecording(Self.event))
+        state.handlePromptAnswer(.skipScheduled(eventId: "other"))
+        #expect(state.scheduledPromptEvent == Self.event)
+        state.declineScheduledPrompt()
+        #expect(state.scheduledPromptEvent == nil)
+        state.declineScheduledPrompt() // nothing pending: no-op
+        #expect(!state.isRecording)
+
+        await state.handleDetectorAction(.promptScheduledRecording(Self.event))
+        await state.handleDetectorAction(.clearPrompt)
+        #expect(state.scheduledPromptEvent == nil)
+        state.acceptScheduledPrompt() // nothing pending: no-op
+        #expect(!state.isRecording)
+
+        // Ad-hoc answers only act while an ad-hoc prompt is up.
+        state.handlePromptAnswer(.skipAdHoc)
+        state.handlePromptAnswer(.startAdHoc)
+        #expect(!state.isRecording)
+        await state.handleDetectorAction(.promptAdHocCall(bundleId: "com.google.Chrome"))
+        #expect(state.adHocPromptBundleId == "com.google.Chrome")
+        state.handlePromptAnswer(.skipAdHoc)
+        #expect(state.adHocPromptBundleId == nil)
+
+        await state.showDemoMeetingPrompt()
+        #expect(state.scheduledPromptEvent?.title == "Design Review")
+    }
+}

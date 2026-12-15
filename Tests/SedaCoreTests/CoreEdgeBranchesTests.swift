@@ -25,7 +25,7 @@ struct CoreEdgeBranchesTests {
     @Test("MeetingDetector handles manual start/stop, ad-hoc accept/dismiss/snooze, and upgrade to scheduled")
     func detectorAllBranches() async {
         let detector = MeetingDetector(adHocPromptDelaySeconds: 5)
-        let cfg = SedaConfig(autoStartScheduledMeetings: true, promptAdHocCalls: true, hangupSilenceTimeoutSeconds: 20)
+        let cfg = SedaConfig(scheduledMeetingStart: .autoStart, promptAdHocCalls: true, hangupSilenceTimeoutSeconds: 20)
         let t0 = Date(timeIntervalSince1970: 1_765_200_000)
         let proc = [ActiveCallProcess(pid: 99, bundleId: "com.google.Chrome")]
         let event = CalendarEventContext(
@@ -52,7 +52,7 @@ struct CoreEdgeBranchesTests {
         _ = await detector.tick(now: t0.addingTimeInterval(90), activeProcesses: proc, calendarEvents: [], config: cfg)
         _ = await detector.tick(now: t0.addingTimeInterval(96), activeProcesses: proc, calendarEvents: [], config: cfg)
         let upgraded = await detector.tick(now: t0.addingTimeInterval(97), activeProcesses: proc, calendarEvents: [event], config: cfg)
-        #expect(upgraded == [.startScheduledRecording(event)])
+        #expect(upgraded == [.clearPrompt, .startScheduledRecording(event)])
 
         // Manual stop & manual start & acceptAdHoc
         await detector.manualStop()

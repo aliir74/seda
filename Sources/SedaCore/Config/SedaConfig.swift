@@ -154,6 +154,24 @@ public enum AppearanceMode: String, Codable, Sendable, Equatable, CaseIterable {
     }
 }
 
+/// What Seda does when a call starts during a scheduled calendar meeting.
+public enum ScheduledMeetingStart: String, Codable, Sendable, Equatable, CaseIterable {
+    /// Post a "Start recording / Don't record" notification and wait for the user.
+    case ask
+    /// Start recording without asking.
+    case autoStart
+    /// Do nothing; the call is treated like any other call.
+    case off
+
+    public var displayName: String {
+        switch self {
+        case .ask: return "Ask me"
+        case .autoStart: return "Start recording"
+        case .off: return "Do nothing"
+        }
+    }
+}
+
 public struct SedaConfig: Codable, Sendable, Equatable {
     public var userDisplayName: String
     public var defaultOutputFolder: String
@@ -166,6 +184,9 @@ public struct SedaConfig: Codable, Sendable, Equatable {
     public var stt: STTSettings
     public var llm: LLMSettings
     public var postExportHookCommand: String?
+    /// Legacy flag, kept only so builds before 0.6 still decode the file. It mirrors
+    /// `scheduledMeetingStart == .autoStart`; this build never reads it, so a stored `true`
+    /// from the old default does not keep auto-starting.
     public var autoStartScheduledMeetings: Bool
     public var promptAdHocCalls: Bool
     public var hangupSilenceTimeoutSeconds: TimeInterval
@@ -173,6 +194,8 @@ public struct SedaConfig: Codable, Sendable, Equatable {
     public var meetingAutomation: MeetingAutomationSettings?
     /// Optional so a config.json written before this setting existed still decodes.
     public var appearanceMode: AppearanceMode?
+    /// Optional so a config.json written before this setting existed still decodes (as `.ask`).
+    public var scheduledMeetingStartMode: ScheduledMeetingStart?
 
     public init(
         userDisplayName: String = NSFullUserName().isEmpty ? "Me" : NSFullUserName(),
@@ -186,12 +209,14 @@ public struct SedaConfig: Codable, Sendable, Equatable {
         stt: STTSettings = STTSettings(),
         llm: LLMSettings = LLMSettings(),
         postExportHookCommand: String? = nil,
-        autoStartScheduledMeetings: Bool = true,
+        scheduledMeetingStart: ScheduledMeetingStart = .ask,
         promptAdHocCalls: Bool = true,
         hangupSilenceTimeoutSeconds: TimeInterval = 20,
         meetingAutomation: MeetingAutomationSettings? = nil,
         appearanceMode: AppearanceMode? = nil
     ) {
+        self.scheduledMeetingStartMode = scheduledMeetingStart
+        self.autoStartScheduledMeetings = scheduledMeetingStart == .autoStart
         self.userDisplayName = userDisplayName
         self.defaultOutputFolder = defaultOutputFolder
         self.defaultFilenameTemplate = defaultFilenameTemplate
@@ -203,7 +228,6 @@ public struct SedaConfig: Codable, Sendable, Equatable {
         self.stt = stt
         self.llm = llm
         self.postExportHookCommand = postExportHookCommand
-        self.autoStartScheduledMeetings = autoStartScheduledMeetings
         self.promptAdHocCalls = promptAdHocCalls
         self.hangupSilenceTimeoutSeconds = hangupSilenceTimeoutSeconds
         self.meetingAutomation = meetingAutomation
@@ -217,13 +241,22 @@ public struct SedaConfig: Codable, Sendable, Equatable {
         "userDisplayName", "defaultOutputFolder", "defaultFilenameTemplate", "routingRules",
         "audioRetentionMode", "voiceProcessingEnabled", "googleClientId", "googleAccounts",
         "stt", "llm", "postExportHookCommand", "autoStartScheduledMeetings", "promptAdHocCalls",
-        "hangupSilenceTimeoutSeconds", "meetingAutomation", "appearanceMode"
+        "hangupSilenceTimeoutSeconds", "meetingAutomation", "appearanceMode", "scheduledMeetingStartMode"
     ]
 
     /// Non-optional view of `meetingAutomation` for settings bindings.
     public var automation: MeetingAutomationSettings {
         get { meetingAutomation ?? MeetingAutomationSettings() }
         set { meetingAutomation = newValue }
+    }
+
+    /// What to do when a scheduled meeting's call starts. Defaults to `.ask`.
+    public var scheduledMeetingStart: ScheduledMeetingStart {
+        get { scheduledMeetingStartMode ?? .ask }
+        set {
+            scheduledMeetingStartMode = newValue
+            autoStartScheduledMeetings = newValue == .autoStart
+        }
     }
 
     /// Non-optional view of `appearanceMode` for settings bindings. Defaults to `.system`.
