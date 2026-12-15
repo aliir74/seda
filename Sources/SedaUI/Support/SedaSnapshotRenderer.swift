@@ -30,6 +30,10 @@ public enum SedaSnapshotRenderer {
         appState.scheduledEndPassed = false
         appState.isRecording = false
 
+        appState.scheduledPromptEvent = AppState.demoLiveEvent(endingIn: 1800)
+        renderView(MenuBarPopoverView(appState: appState), size: NSSize(width: 296, height: 356), to: dir.appendingPathComponent("popover-meeting-prompt.png"))
+        appState.scheduledPromptEvent = nil
+
         renderView(ReviewWindowView(appState: appState), size: NSSize(width: 960, height: 620), to: dir.appendingPathComponent("review-before.png"))
 
         if let first = appState.meetings.first {

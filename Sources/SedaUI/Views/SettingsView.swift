@@ -67,8 +67,13 @@ public struct SettingsView: View {
             TextField("Your Display Name (Channel 0 / Mic)", text: $appState.config.userDisplayName)
                 .onChange(of: appState.config.userDisplayName) { _, _ in appState.saveConfig() }
 
-            Toggle("Auto-start recording on scheduled calendar meetings", isOn: $appState.config.autoStartScheduledMeetings)
-                .onChange(of: appState.config.autoStartScheduledMeetings) { _, _ in appState.saveConfig() }
+            Picker("When a calendar meeting's call starts", selection: $appState.config.scheduledMeetingStart) {
+                ForEach(ScheduledMeetingStart.allCases, id: \.self) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            }
+            .onChange(of: appState.config.scheduledMeetingStart) { _, _ in appState.saveConfig() }
+            .help("Ask me: a notification with Start recording and Don't record. Start recording: record without asking.")
 
             Toggle("Show 1-click prompt for ad-hoc calls", isOn: $appState.config.promptAdHocCalls)
                 .onChange(of: appState.config.promptAdHocCalls) { _, _ in appState.saveConfig() }

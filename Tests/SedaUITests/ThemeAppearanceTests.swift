@@ -33,6 +33,8 @@ struct ThemeAppearanceTests {
         recording.levelSnapshot = AudioLevelSnapshot(micRMS: 0.2, systemRMS: 0.1, durationSeconds: 229, possibleSystemAudioPermissionDenied: true)
         let adHoc = base()
         adHoc.adHocPromptBundleId = "com.google.Chrome"
+        let scheduled = base()
+        scheduled.scheduledPromptEvent = CalendarEventContext(eventId: "p1", accountEmail: "demo@example.com", calendarId: "primary", calendarName: "Work", title: "Design Review", startDate: now.addingTimeInterval(60), endDate: now.addingTimeInterval(1860))
         let statuses = base()
         statuses.statusBannerMessage = "Test banner"
         statuses.meetings = [
@@ -41,7 +43,7 @@ struct ThemeAppearanceTests {
             MeetingRecord(title: "Fail", startedAt: now, status: .failed, lastError: "API 401"),
             MeetingRecord(title: "Synced", startedAt: now, status: .synced)
         ]
-        return [("idle", idle), ("empty", empty), ("recording", recording), ("adhoc", adHoc), ("statuses", statuses)]
+        return [("idle", idle), ("empty", empty), ("recording", recording), ("adhoc", adHoc), ("scheduled-prompt", scheduled), ("statuses", statuses)]
     }
 
     @MainActor

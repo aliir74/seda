@@ -3,6 +3,7 @@ import Foundation
 public enum MeetingDetectorState: Sendable, Equatable {
     case idle
     case promptingAdHoc(bundleId: String)
+    case promptingScheduled(event: CalendarEventContext)
     case recordingScheduled(event: CalendarEventContext)
     case recordingAdHoc(title: String)
 }
@@ -10,15 +11,21 @@ public enum MeetingDetectorState: Sendable, Equatable {
 public enum MeetingDetectorAction: Sendable, Equatable {
     case startScheduledRecording(CalendarEventContext)
     case promptAdHocCall(bundleId: String)
+    /// Ask the user whether to record this scheduled meeting (Settings: "Ask me").
+    case promptScheduledRecording(CalendarEventContext)
+    /// The call or the event window ended while a prompt was showing: take the prompt down.
+    case clearPrompt
     case stopRecording
 }
 
 /// Pure, clock-injectable state machine for meeting detection:
-/// - Active calendar event + target call app mic active -> auto-start recording
+/// - Active calendar event (from 5 min before its start) + target call app mic active ->
+///   ask "Start recording?" once (default), auto-start, or nothing, per `config.scheduledMeetingStart`
 /// - No calendar event + target call app mic active for >5s -> 1-click ad-hoc prompt
 /// - Target call app mic inactive for >hangupSilenceTimeoutSeconds -> auto-stop recording
-/// - Manual stop -> no auto-start of that calendar event and no ad-hoc prompt until the call ends
-///   (call audio quiet for hangupSilenceTimeoutSeconds); other events in the same call still auto-start
+/// - Manual stop or "Don't record" -> no start or prompt for that calendar event and no ad-hoc prompt
+///   until the call ends (call audio quiet for hangupSilenceTimeoutSeconds); other events in the same
+///   call still start or prompt
 public actor MeetingDetector {
     public private(set) var state: MeetingDetectorState = .idle
     private var adHocMicStartedAt: Date?
@@ -66,10 +73,8 @@ public actor MeetingDetector {
             }
             suppressionQuietSince = nil
 
-            if let event = matchingEvent, config.autoStartScheduledMeetings {
-                adHocMicStartedAt = nil
-                state = .recordingScheduled(event: event)
-                return [.startScheduledRecording(event)]
+            if let event = matchingEvent, let action = scheduledAction(for: event, config: config) {
+                return [action]
             }
 
             if suppressedUntilCallEnds {
@@ -96,13 +101,24 @@ public actor MeetingDetector {
             if !isCallAudioActive {
                 adHocMicStartedAt = nil
                 state = .idle
-                return []
+                return [.clearPrompt]
             }
-            // If a scheduled event comes into window while prompting, upgrade to auto-start
-            if let event = matchingEvent, config.autoStartScheduledMeetings {
+            // A scheduled event came into its window while prompting: it replaces the ad-hoc prompt.
+            if let event = matchingEvent, let action = scheduledAction(for: event, config: config) {
+                return [.clearPrompt, action]
+            }
+            return []
+
+        case .promptingScheduled(let event):
+            // The call ended, the window passed, or the setting changed: the question no longer applies.
+            guard isCallAudioActive, matchingEvent?.eventId == event.eventId, config.scheduledMeetingStart != .off else {
                 adHocMicStartedAt = nil
+                state = .idle
+                return [.clearPrompt]
+            }
+            if config.scheduledMeetingStart == .autoStart {
                 state = .recordingScheduled(event: event)
-                return [.startScheduledRecording(event)]
+                return [.clearPrompt, .startScheduledRecording(event)]
             }
             return []
 
@@ -126,6 +142,34 @@ public actor MeetingDetector {
                 return [.stopRecording]
             }
             return []
+        }
+    }
+
+    /// `nil` when the setting is `.off`, so the call falls through to the ad-hoc rules.
+    private func scheduledAction(for event: CalendarEventContext, config: SedaConfig) -> MeetingDetectorAction? {
+        switch config.scheduledMeetingStart {
+        case .autoStart:
+            adHocMicStartedAt = nil
+            state = .recordingScheduled(event: event)
+            return .startScheduledRecording(event)
+        case .ask:
+            adHocMicStartedAt = nil
+            state = .promptingScheduled(event: event)
+            return .promptScheduledRecording(event)
+        case .off:
+            return nil
+        }
+    }
+
+    /// "Don't record": no prompt for this event, and no ad-hoc prompt, until the call ends.
+    /// Takes the event id so a late click on an old banner still silences only that event.
+    public func declineScheduledRecording(eventId: String) {
+        suppressedEventIds.insert(eventId)
+        suppressedUntilCallEnds = true
+        suppressionQuietSince = nil
+        if case .promptingScheduled(let event) = state, event.eventId == eventId {
+            adHocMicStartedAt = nil
+            state = .idle
         }
     }
 
