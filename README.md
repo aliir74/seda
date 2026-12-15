@@ -27,7 +27,8 @@ python3 scripts/check-type-coverage.py
 swift build -Xswiftc -warnings-as-errors
 ./scripts/check-coverage.sh
 
-# Build Seda.app bundle
+# Build Seda.app bundle (debug builds use bundle ID com.aliirani.seda.dev;
+# BUILD_CONFIG=release builds the real com.aliirani.seda app)
 ./scripts/build-app.sh
 
 # Launch with sample bilingual fixtures (never touches your vault)
