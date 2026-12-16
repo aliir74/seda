@@ -225,6 +225,12 @@ struct RecordingIndicatorTests {
         let before = controller.panelFrame
         controller.mover.onClick?()
         #expect(controller.panelFrame.width < before.width)
+        #expect(controller.panelFrame.height > controller.panelFrame.width)
+        if let screen = controller.mover.panel?.screen {
+            let visible = screen.visibleFrame
+            let edge = controller.mover.dockLeft ? controller.panelFrame.minX : controller.panelFrame.maxX
+            #expect(abs(edge - (controller.mover.dockLeft ? visible.minX : visible.maxX)) < 1)
+        }
         controller.mover.onClick?()
         #expect(controller.panelFrame == before)
         state.scheduledEndPassed = true
@@ -277,6 +283,17 @@ struct RecordingIndicatorTests {
         next.recordingDidStart(appState: state, title: "Again")
         #expect(abs(next.panelFrame.maxX - dropped.maxX) < 0.5)
         #expect(abs(next.panelFrame.maxY - dropped.maxY) < 0.5)
+        next.mover.onClick?()
+        let visible = try #require(next.mover.panel?.screen?.visibleFrame)
+        #expect(next.panelFrame.maxX == visible.maxX)
+        next.mover.drag(to: .zero)
+        next.mover.drag(to: NSPoint(x: visible.minX + 50 - next.panelFrame.minX, y: 0))
+        next.mover.endDrag()
+        #expect(next.mover.dockLeft)
+        #expect(next.panelFrame.minX == visible.minX)
+        next.mover.onClick?()
+        next.mover.onClick?()
+        #expect(next.panelFrame.minX == visible.minX)
         next.recordingDidStop()
 
         let size = NSSize(width: 300, height: 46)

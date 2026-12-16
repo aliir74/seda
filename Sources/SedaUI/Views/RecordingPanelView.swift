@@ -25,7 +25,15 @@ public struct RecordingPanelView: View {
     }
 
     public var body: some View {
-        HStack(spacing: 10) {
+        let layout = compact ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 10))
+        let left = mover?.dockLeft == true
+        let leading: CGFloat = compact ? (left ? 0 : 15) : 23
+        let trailing: CGFloat = compact ? (left ? 15 : 0) : 23
+        let outline = UnevenRoundedRectangle(
+            topLeadingRadius: leading, bottomLeadingRadius: leading,
+            bottomTrailingRadius: trailing, topTrailingRadius: trailing, style: .circular
+        )
+        layout {
             HStack(spacing: 10) {
                 if appState.isPaused {
                     Image(systemName: "pause.circle.fill")
@@ -67,6 +75,7 @@ public struct RecordingPanelView: View {
                     LevelMeter(level: appState.isPaused ? 0 : appState.levelSnapshot.systemRMS, color: SedaTheme.mintText)
                 }
             }
+            .frame(width: compact ? 28 : nil, height: compact ? 26 : nil)
             .contentShape(Rectangle())
             .onTapGesture { mover?.onClick?() }
             .help(compact ? "Expand recording controls" : "Minimize to screen edge")
@@ -96,21 +105,21 @@ public struct RecordingPanelView: View {
                 .help("Stop recording")
             }
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 8)
+        .padding(.leading, compact ? 6 : 12)
+        .padding(.trailing, compact ? 6 : 8)
         .padding(.vertical, 8)
         .background(
-            Capsule(style: .continuous)
+            outline
                 .fill(SedaTheme.panelBackground)
         )
         .overlay(
-            Capsule(style: .continuous)
+            outline
                 .strokeBorder(SedaTheme.pink.opacity(0.45), lineWidth: 1)
         )
         .fixedSize()
         .foregroundStyle(SedaTheme.textPrimary)
-        // The whole capsule is a drag handle; a plain click still reaches Stop (minimumDistance > 0).
-        .contentShape(Capsule(style: .continuous))
+        // A drag moves the panel while a click still reaches each control.
+        .contentShape(outline)
         .gesture(
             DragGesture(minimumDistance: 3, coordinateSpace: .global)
                 .onChanged { _ in mover?.drag(to: NSEvent.mouseLocation) }

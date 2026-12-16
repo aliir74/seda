@@ -42,6 +42,7 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
     private func dock() {
         guard let panel, let visible = panel.screen?.visibleFrame else { return }
         let left = defaults.bool(forKey: "RecordingDockLeft")
+        mover.dockLeft = left
         let top = defaults.object(forKey: "RecordingDockTop") as? Double ?? panel.frame.maxY
         let x = left ? visible.minX : visible.maxX - panel.frame.width
         let y = min(max(top - panel.frame.height, visible.minY), visible.maxY - panel.frame.height)
@@ -219,7 +220,9 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
 /// Moves the floating panel with the mouse while the pill is dragged.
 /// Uses screen coordinates (`NSEvent.mouseLocation`): view-local ones shift as the window moves under them.
 @MainActor
+@Observable
 final class PanelDragMover {
+    var dockLeft = false
     weak var panel: NSWindow?
     var onClick: (() -> Void)?
     var onDragEnded: ((NSRect) -> Void)?
