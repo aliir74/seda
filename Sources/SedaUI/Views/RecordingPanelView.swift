@@ -9,64 +9,92 @@ public struct RecordingPanelView: View {
     /// Moves the floating panel while the user drags the pill; `nil` in snapshots and tests.
     let mover: PanelDragMover?
 
+    let compact: Bool
+
     @State private var pulse = false
 
     public init(appState: AppState, animatesPulse: Bool = true) {
         self.init(appState: appState, animatesPulse: animatesPulse, mover: nil)
     }
 
-    init(appState: AppState, animatesPulse: Bool = true, mover: PanelDragMover?) {
+    init(appState: AppState, animatesPulse: Bool = true, mover: PanelDragMover?, compact: Bool = false) {
         self.appState = appState
         self.animatesPulse = animatesPulse
         self.mover = mover
+        self.compact = compact
     }
 
     public var body: some View {
         HStack(spacing: 10) {
-            ZStack {
-                Circle()
-                    .fill(SedaTheme.pink.opacity(0.35))
-                    .frame(width: 18, height: 18)
-                    .scaleEffect(pulse ? 1.0 : 0.55)
-                    .opacity(pulse ? 0 : 1)
-                Circle()
-                    .fill(SedaTheme.pink)
-                    .frame(width: 9, height: 9)
-                    .shadow(color: SedaTheme.pink.opacity(0.9), radius: 4)
-            }
-            .frame(width: 18, height: 18)
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(appState.activeMeetingTitle ?? "Recording")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(SedaTheme.textPrimary)
-                    .lineLimit(1)
-                    .frame(maxWidth: 150, alignment: .leading)
-                HStack(spacing: 5) {
-                    timerText
-                    if appState.scheduledEndPassed {
-                        Text("Meeting over")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(SedaTheme.amberText)
-                            .lineLimit(1)
+            HStack(spacing: 10) {
+                if appState.isPaused {
+                    Image(systemName: "pause.circle.fill")
+                        .foregroundStyle(SedaTheme.amberText)
+                        .frame(width: 18, height: 18)
+                } else {
+                    ZStack {
+                        Circle()
+                            .fill(SedaTheme.pink.opacity(0.35))
+                            .frame(width: 18, height: 18)
+                            .scaleEffect(pulse ? 1.0 : 0.55)
+                            .opacity(pulse ? 0 : 1)
+                        Circle()
+                            .fill(SedaTheme.pink)
+                            .frame(width: 9, height: 9)
+                            .shadow(color: SedaTheme.pink.opacity(0.9), radius: 4)
                     }
+                    .frame(width: 18, height: 18)
+                }
+                if !compact {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(appState.isPaused ? "Paused" : (appState.activeMeetingTitle ?? "Recording"))
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(SedaTheme.textPrimary)
+                            .lineLimit(1)
+                            .frame(maxWidth: 150, alignment: .leading)
+                        HStack(spacing: 5) {
+                            timerText
+                            if appState.scheduledEndPassed {
+                                Text("Meeting over")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(SedaTheme.amberText)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+
+                    LevelMeter(level: appState.isPaused ? 0 : appState.levelSnapshot.micRMS, color: SedaTheme.indigoText)
+                    LevelMeter(level: appState.isPaused ? 0 : appState.levelSnapshot.systemRMS, color: SedaTheme.mintText)
                 }
             }
-
-            LevelMeter(level: appState.levelSnapshot.micRMS, color: SedaTheme.indigoText)
-            LevelMeter(level: appState.levelSnapshot.systemRMS, color: SedaTheme.mintText)
+            .contentShape(Rectangle())
+            .onTapGesture { mover?.onClick?() }
+            .help(compact ? "Expand recording controls" : "Minimize to screen edge")
 
             Button {
-                appState.stopRecording()
+                Task { await appState.togglePause() }
             } label: {
-                Image(systemName: "stop.fill")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(SedaTheme.onAccent)
+                Image(systemName: appState.isPaused ? "play.fill" : "pause.fill")
+                    .font(.system(size: 12, weight: .bold))
                     .frame(width: 24, height: 24)
-                    .background(SedaTheme.pink, in: Circle())
+                    .background(SedaTheme.trackFill, in: Circle())
             }
             .buttonStyle(.plain)
-            .help("Stop recording")
+            .help(appState.isPaused ? "Resume recording" : "Pause recording")
+
+            if !compact {
+                Button {
+                    appState.stopRecording()
+                } label: {
+                    Image(systemName: "stop.fill")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(SedaTheme.onAccent)
+                        .frame(width: 24, height: 24)
+                        .background(SedaTheme.pink, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Stop recording")
+            }
         }
         .padding(.leading, 12)
         .padding(.trailing, 8)
@@ -101,7 +129,7 @@ public struct RecordingPanelView: View {
     private var timerText: some View {
         if let started = appState.captureStartedAt {
             TimelineView(.periodic(from: started, by: 1)) { context in
-                elapsedLabel(context.date.timeIntervalSince(started))
+                elapsedLabel((appState.pausedAt ?? context.date).timeIntervalSince(started) - appState.pausedDuration)
             }
         } else {
             elapsedLabel(appState.levelSnapshot.durationSeconds)

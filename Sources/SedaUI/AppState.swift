@@ -17,6 +17,23 @@ public final class AppState {
 
     public var isRecording: Bool = false
     /// Set once audio capture has actually started; drives the floating panel's timer.
+    public private(set) var pausedAt: Date?
+    public private(set) var pausedDuration: TimeInterval = 0
+    public var isPaused: Bool { pausedAt != nil }
+
+    public func togglePause() async {
+        guard isRecording, let id = activeMeetingRecord?.id else { return }
+        let pause = !isPaused
+        if !isDemoMode { await audioEngine.setPaused(pause) }
+        guard isRecording, activeMeetingRecord?.id == id else { return }
+        if pause {
+            pausedAt = Date()
+        } else if let pausedAt {
+            pausedDuration += Date().timeIntervalSince(pausedAt)
+            self.pausedAt = nil
+        }
+    }
+
     public var captureStartedAt: Date?
     /// True once the recorded calendar event's end time has passed; the pill shows "Meeting over".
     public var scheduledEndPassed: Bool = false
@@ -414,6 +431,8 @@ public final class AppState {
         isRecording = false
         activeMeetingTitle = nil
         activeMeetingRecord = nil
+        pausedAt = nil
+        pausedDuration = 0
         captureStartedAt = nil
         scheduledEndPassed = false
         stopLevelPolling()
@@ -524,7 +543,7 @@ public final class AppState {
                 self.levelSnapshot = AudioLevelSnapshot(
                     micRMS: Float(0.11 + 0.09 * sin(tick * 0.9)),
                     systemRMS: Float(0.09 + 0.08 * sin(tick * 0.55 + 1.3)),
-                    durationSeconds: Date().timeIntervalSince(started)
+                    durationSeconds: (self.pausedAt ?? Date()).timeIntervalSince(started) - self.pausedDuration
                 )
                 self.checkScheduledEnd(now: Date())
                 try? await Task.sleep(nanoseconds: 150_000_000)
@@ -537,6 +556,8 @@ public final class AppState {
         isRecording = false
         activeMeetingTitle = nil
         activeMeetingRecord = nil
+        pausedAt = nil
+        pausedDuration = 0
         captureStartedAt = nil
         scheduledEndPassed = false
         stopLevelPolling()

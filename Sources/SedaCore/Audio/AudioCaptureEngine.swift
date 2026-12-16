@@ -90,6 +90,8 @@ private final class AudioCaptureCoordinator: @unchecked Sendable {
         micDownmixer = nil
     }
 
+    func setPaused(_ paused: Bool) { writer?.setPaused(paused, discardBoundaryBuffers: true) }
+
     func levelSnapshot() -> AudioLevelSnapshot {
         writer?.levelSnapshot() ?? AudioLevelSnapshot()
     }
@@ -109,6 +111,7 @@ private final class AudioCaptureCoordinator: @unchecked Sendable {
 public protocol AudioCapturing: Sendable {
     var isRecording: Bool { get async }
     func startRecording(to outputURL: URL, voiceProcessingEnabled: Bool) async throws
+    func setPaused(_ paused: Bool) async
     func currentLevels() async -> AudioLevelSnapshot
     func stopRecording() async throws -> URL
 }
@@ -129,6 +132,8 @@ public actor AudioCaptureEngine: AudioCapturing {
         self.coordinator = coord
         self.isRecording = true
     }
+
+    public func setPaused(_ paused: Bool) { coordinator?.setPaused(paused) }
 
     public func currentLevels() -> AudioLevelSnapshot {
         coordinator?.levelSnapshot() ?? AudioLevelSnapshot()

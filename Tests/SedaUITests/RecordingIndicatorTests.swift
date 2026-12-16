@@ -28,6 +28,7 @@ private actor ToggleAudioCapture: AudioCapturing {
         url = outputURL
     }
 
+    func setPaused(_ paused: Bool) {}
     func currentLevels() async -> AudioLevelSnapshot {
         AudioLevelSnapshot(micRMS: 0.15, systemRMS: 0.05, durationSeconds: 3)
     }
@@ -93,6 +94,7 @@ struct RecordingIndicatorTests {
         await state.endCaptureAndProcess()
         #expect(spy.stopCount == 1)
         #expect(!state.isRecording)
+        #expect(!state.isPaused)
         #expect(state.captureStartedAt == nil)
         #expect(state.levelSnapshot == AudioLevelSnapshot())
     }
@@ -178,6 +180,11 @@ struct RecordingIndicatorTests {
         #expect(state.activeMeetingTitle == "Ad-hoc Meeting")
         try await Task.sleep(nanoseconds: 350_000_000)
         #expect(state.levelSnapshot.micRMS > 0)
+        await state.togglePause()
+        #expect(state.isPaused)
+        await state.togglePause()
+        #expect(!state.isPaused)
+        await state.togglePause()
 
         state.stopRecording()
         #expect(!state.isRecording)
@@ -216,6 +223,10 @@ struct RecordingIndicatorTests {
         #expect(controller.isPanelVisible)
         #expect(controller.installedContentAcceptsFirstMouse)
         let before = controller.panelFrame
+        controller.mover.onClick?()
+        #expect(controller.panelFrame.width < before.width)
+        controller.mover.onClick?()
+        #expect(controller.panelFrame == before)
         state.scheduledEndPassed = true
         controller.meetingDidReachScheduledEnd(appState: state, title: "Panel", endedAt: Date())
         RunLoop.current.run(until: Date().addingTimeInterval(0.15))

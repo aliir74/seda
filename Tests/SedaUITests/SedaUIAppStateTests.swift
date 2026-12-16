@@ -27,6 +27,7 @@ private actor MockAudioCapture: AudioCapturing {
         isRecording = true
     }
 
+    func setPaused(_ paused: Bool) {}
     func currentLevels() async -> AudioLevelSnapshot {
         AudioLevelSnapshot(micRMS: 0.1, systemRMS: 0.1, durationSeconds: 12)
     }

@@ -129,6 +129,10 @@ public struct MenuBarPopoverView: View {
                 Text(formatDuration(appState.levelSnapshot.durationSeconds))
                     .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(SedaTheme.textSecondary)
+                Button(appState.isPaused ? "Resume" : "Pause") {
+                    Task { await appState.togglePause() }
+                }
+                .controlSize(.small)
                 Button {
                     appState.stopRecording()
                 } label: {
