@@ -62,6 +62,9 @@ public final class DualChannelWriter: @unchecked Sendable {
         var micRMS: Float = 0
         var systemRMS: Float = 0
         var totalFramesWritten: Int64 = 0
+        var paused = false
+        var discardLeft = false
+        var discardRight = false
         var isClosed: Bool = false
         var nonZeroRightFrames: Int = 0
         var totalRightFrames: Int = 0
@@ -134,11 +137,23 @@ public final class DualChannelWriter: @unchecked Sendable {
         }
     }
 
+    public func setPaused(_ paused: Bool, discardBoundaryBuffers: Bool = false) {
+        state.withLock { s in
+            // The first hardware buffers after resume can straddle the paused interval.
+            s.discardLeft = !paused && discardBoundaryBuffers
+            s.discardRight = s.discardLeft
+            s.paused = paused
+            s.micRMS = 0
+            s.systemRMS = 0
+        }
+    }
+
     public func appendLeft(_ samples: [Float]) {
         guard !samples.isEmpty else { return }
         let rms = Self.computeRMS(samples)
         let shouldDrain = state.withLock { s -> Bool in
-            guard !s.isClosed else { return false }
+            guard !s.paused, !s.isClosed else { return false }
+            if s.discardLeft { s.discardLeft = false; return false }
             s.left.append(contentsOf: samples)
             if s.left.count > Self.maxBufferedFrames {
                 s.left.removeFirst(s.left.count - Self.maxBufferedFrames)
@@ -155,7 +170,8 @@ public final class DualChannelWriter: @unchecked Sendable {
         guard !samples.isEmpty else { return }
         let rms = Self.computeRMS(samples)
         let shouldDrain = state.withLock { s -> Bool in
-            guard !s.isClosed else { return false }
+            guard !s.paused, !s.isClosed else { return false }
+            if s.discardRight { s.discardRight = false; return false }
             s.right.append(contentsOf: samples)
             if s.right.count > Self.maxBufferedFrames {
                 s.right.removeFirst(s.right.count - Self.maxBufferedFrames)

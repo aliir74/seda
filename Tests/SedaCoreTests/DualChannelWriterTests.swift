@@ -5,6 +5,25 @@ import Testing
 
 @Suite("DualChannelWriter stereo AAC encoding")
 struct DualChannelWriterTests {
+    @Test func pauseExcludesBothChannelsFromJournal() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".m4a")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let writer = try DualChannelWriter(outputURL: url)
+        for paused in [false, true, false] {
+            writer.setPaused(paused, discardBoundaryBuffers: true)
+            writer.appendLeft([1])
+            writer.appendRight([1])
+            let samples = [Float](repeating: paused ? 1 : 0, count: 4096)
+            writer.appendLeft(samples)
+            writer.appendRight(samples)
+        }
+        writer.flushJournalSync()
+        let data = try Data(contentsOf: writer.journalURL)
+        #expect(data.count == 8192 * 4)
+        #expect(data.allSatisfy { $0 == 0 })
+        _ = try await writer.finish()
+    }
+
     @Test("Writes valid stereo .m4a with isolated 440Hz Left and 880Hz Right channels")
     func writesIsolatedStereoM4A() async throws {
         let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

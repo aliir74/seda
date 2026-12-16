@@ -15,6 +15,7 @@ public protocol RecordingIndicatorPresenting {
 @MainActor
 public final class RecordingIndicatorController: RecordingIndicatorPresenting {
     private var panel: NSPanel?
+    private var expandedFrame: NSRect?
     private let postsNotifications: Bool
     private let defaults: UserDefaults
     let mover: PanelDragMover
@@ -26,7 +27,42 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
         self.postsNotifications = postsNotifications
         self.defaults = defaults
         self.mover = PanelDragMover()
-        mover.onDragEnded = { [weak self] frame in self?.saveAnchor(of: frame) }
+        mover.onDragEnded = { [weak self] frame in
+            guard let self else { return }
+            if expandedFrame == nil {
+                saveAnchor(of: frame)
+            } else if let screen = panel?.screen {
+                defaults.set(frame.midX < screen.visibleFrame.midX, forKey: "RecordingDockLeft")
+                defaults.set(Double(frame.maxY), forKey: "RecordingDockTop")
+                dock()
+            }
+        }
+    }
+
+    private func dock() {
+        guard let panel, let visible = panel.screen?.visibleFrame else { return }
+        let left = defaults.bool(forKey: "RecordingDockLeft")
+        mover.dockLeft = left
+        let top = defaults.object(forKey: "RecordingDockTop") as? Double ?? panel.frame.maxY
+        let x = left ? visible.minX : visible.maxX - panel.frame.width
+        let y = min(max(top - panel.frame.height, visible.minY), visible.maxY - panel.frame.height)
+        panel.setFrameOrigin(NSPoint(x: x, y: y))
+    }
+
+    private func toggleDock(_ state: AppState) {
+        guard let panel else { return }
+        let previous = expandedFrame
+        expandedFrame = previous == nil ? panel.frame : nil
+        let view = RecordingPanelView(appState: state, mover: mover, compact: expandedFrame != nil)
+        let hosting = FirstClickHostingView(rootView: view)
+        hosting.sizingOptions = [.intrinsicContentSize]
+        panel.contentView = hosting
+        refitPanel()
+        if let previous {
+            panel.setFrame(Self.refitFrame(old: previous, newSize: panel.frame.size, visible: panel.screen?.visibleFrame), display: true)
+        } else {
+            dock()
+        }
     }
 
     public var isPanelVisible: Bool {
@@ -112,6 +148,10 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
         let panel = self.panel ?? Self.makePanel()
         self.panel = panel
 
+        expandedFrame = nil
+        mover.onClick = { [weak self, weak appState] in
+            if let appState { self?.toggleDock(appState) }
+        }
         mover.panel = panel
         let hosting = FirstClickHostingView(rootView: RecordingPanelView(appState: appState, mover: mover))
         // Report size only; with min/max constraints SwiftUI resizes the panel rightward, off the screen edge.
@@ -180,8 +220,11 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
 /// Moves the floating panel with the mouse while the pill is dragged.
 /// Uses screen coordinates (`NSEvent.mouseLocation`): view-local ones shift as the window moves under them.
 @MainActor
+@Observable
 final class PanelDragMover {
+    var dockLeft = false
     weak var panel: NSWindow?
+    var onClick: (() -> Void)?
     var onDragEnded: ((NSRect) -> Void)?
     private var start: (mouse: NSPoint, origin: NSPoint)?
 
