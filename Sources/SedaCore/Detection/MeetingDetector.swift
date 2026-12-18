@@ -15,6 +15,7 @@ public enum MeetingDetectorAction: Sendable, Equatable {
     case promptScheduledRecording(CalendarEventContext)
     /// The call or the event window ended while a prompt was showing: take the prompt down.
     case clearPrompt
+    case expireScheduledPrompt
     case stopRecording
 }
 
@@ -110,11 +111,19 @@ public actor MeetingDetector {
             return []
 
         case .promptingScheduled(let event):
-            // The call ended, the window passed, or the setting changed: the question no longer applies.
-            guard isCallAudioActive, matchingEvent?.eventId == event.eventId, config.scheduledMeetingStart != .off else {
+            // Audio gaps and calendar refreshes must not dismiss an unanswered reminder.
+            if config.scheduledMeetingStart == .off {
                 adHocMicStartedAt = nil
                 state = .idle
                 return [.clearPrompt]
+            }
+            if matchingEvent?.eventId != event.eventId, now > event.endDate.addingTimeInterval(eventGraceSeconds) {
+                state = .idle
+                return [.expireScheduledPrompt] + tick(now: now, activeProcesses: activeProcesses, calendarEvents: calendarEvents, config: config)
+            }
+            guard isCallAudioActive, let current = matchingEvent else { return [] }
+            if current.eventId != event.eventId, let action = scheduledAction(for: current, config: config) {
+                return [action]
             }
             if config.scheduledMeetingStart == .autoStart {
                 state = .recordingScheduled(event: event)
@@ -162,15 +171,14 @@ public actor MeetingDetector {
     }
 
     /// "Don't record": no prompt for this event, and no ad-hoc prompt, until the call ends.
-    /// Takes the event id so a late click on an old banner still silences only that event.
+    /// Ignore stale answers, including ones queued before the current call.
     public func declineScheduledRecording(eventId: String) {
+        guard case .promptingScheduled(let event) = state, event.eventId == eventId else { return }
         suppressedEventIds.insert(eventId)
         suppressedUntilCallEnds = true
         suppressionQuietSince = nil
-        if case .promptingScheduled(let event) = state, event.eventId == eventId {
-            adHocMicStartedAt = nil
-            state = .idle
-        }
+        adHocMicStartedAt = nil
+        state = .idle
     }
 
     public func acceptAdHocRecording(title: String = "Ad-hoc Meeting") {

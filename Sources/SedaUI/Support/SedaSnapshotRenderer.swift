@@ -32,6 +32,9 @@ public enum SedaSnapshotRenderer {
 
         appState.scheduledPromptEvent = AppState.demoLiveEvent(endingIn: 1800)
         renderView(MenuBarPopoverView(appState: appState), size: NSSize(width: 296, height: 356), to: dir.appendingPathComponent("popover-meeting-prompt.png"))
+        let reminder = MeetingReminderView(title: "Design Review", record: {}, dismiss: {})
+        renderView(reminder, size: NSSize(width: 340, height: 132), to: dir.appendingPathComponent("meeting-reminder.png"))
+        renderView(reminder, size: NSSize(width: 340, height: 132), to: dir.appendingPathComponent("meeting-reminder-light.png"), windowAppearance: .aqua)
         appState.scheduledPromptEvent = nil
 
         renderView(ReviewWindowView(appState: appState), size: NSSize(width: 960, height: 620), to: dir.appendingPathComponent("review-before.png"))

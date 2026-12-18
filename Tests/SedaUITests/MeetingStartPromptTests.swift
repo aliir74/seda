@@ -39,7 +39,7 @@ struct MeetingStartPromptTests {
         #expect(received.count == 1) // AppState replaced the receiver
         #expect(!state.isRecording)
         SedaNotifications.onRecordingPromptAnswered = nil
-        #expect(AppState.meetingStartBody(event: Self.event) == "Design Review: record it in Seda?")
+
     }
 
     @MainActor
@@ -49,6 +49,7 @@ struct MeetingStartPromptTests {
         await state.handleDetectorAction(.promptAdHocCall(bundleId: "com.google.Chrome"))
         await state.handleDetectorAction(.promptScheduledRecording(Self.event))
         #expect(state.scheduledPromptEvent == Self.event)
+        #expect(state.meetingReminder.panel?.hidesOnDeactivate == false)
         #expect(state.adHocPromptBundleId == nil)
 
         state.handlePromptAnswer(.startScheduled(eventId: "old"))
@@ -59,6 +60,7 @@ struct MeetingStartPromptTests {
         #expect(state.isRecording)
         #expect(state.activeMeetingRecord?.calendarEvent == Self.event)
         #expect(state.scheduledPromptEvent == nil)
+        #expect(state.meetingReminder.panel == nil)
         // A second click on the same banner does not start a second recording.
         let first = state.activeMeetingRecord?.id
         state.handlePromptAnswer(.startScheduled(eventId: "e1"))
@@ -75,12 +77,14 @@ struct MeetingStartPromptTests {
         #expect(state.scheduledPromptEvent == Self.event)
         state.declineScheduledPrompt()
         #expect(state.scheduledPromptEvent == nil)
+        #expect(state.meetingReminder.panel == nil)
         state.declineScheduledPrompt() // nothing pending: no-op
         #expect(!state.isRecording)
 
         await state.handleDetectorAction(.promptScheduledRecording(Self.event))
         await state.handleDetectorAction(.clearPrompt)
         #expect(state.scheduledPromptEvent == nil)
+        #expect(state.meetingReminder.panel == nil)
         state.acceptScheduledPrompt() // nothing pending: no-op
         #expect(!state.isRecording)
 
@@ -95,5 +99,14 @@ struct MeetingStartPromptTests {
 
         await state.showDemoMeetingPrompt()
         #expect(state.scheduledPromptEvent?.title == "Design Review")
+        await state.handleDetectorAction(.expireScheduledPrompt)
+        #expect(state.meetingReminder.panel != nil)
+        #expect(state.scheduledPromptEvent == nil)
+        state.acceptScheduledPrompt()
+        #expect(!state.isRecording)
+        let expired = state.meetingReminder.panel
+        await state.handleDetectorAction(.promptAdHocCall(bundleId: "com.google.Chrome"))
+        await state.handleDetectorAction(.clearPrompt)
+        #expect(state.meetingReminder.panel === expired)
     }
 }

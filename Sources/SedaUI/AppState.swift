@@ -41,8 +41,12 @@ public final class AppState {
     public var activeMeetingRecord: MeetingRecord?
     public var levelSnapshot: AudioLevelSnapshot = AudioLevelSnapshot()
     public var adHocPromptBundleId: String?
-    /// The scheduled meeting Seda is asking about ("Start recording?"), shown in the popover and a banner.
-    public var scheduledPromptEvent: CalendarEventContext?
+    let meetingReminder = MeetingReminder()
+    public var scheduledPromptEvent: CalendarEventContext? {
+        didSet {
+            if oldValue != nil, scheduledPromptEvent == nil { meetingReminder.dismiss() }
+        }
+    }
     public var statusBannerMessage: String?
 
     public let isDemoMode: Bool
@@ -245,6 +249,7 @@ public final class AppState {
 
     public func startManualRecording(event: CalendarEventContext? = nil) {
         guard !isRecording else { return }
+        clearRecordingPrompts()
         let title = event?.title ?? "Ad-hoc Meeting"
         if isDemoMode {
             beginDemoRecording(title: title, event: event)
@@ -281,14 +286,13 @@ public final class AppState {
     /// a click on an old banner (another meeting, or one already answered) does nothing.
     func acceptScheduledPrompt(eventId: String? = nil) {
         guard let event = scheduledPromptEvent, eventId == nil || eventId == event.eventId else { return }
-        scheduledPromptEvent = nil
         startManualRecording(event: event)
     }
 
     /// "Don't record": no more prompts for this meeting or this call until the call ends.
     func declineScheduledPrompt(eventId: String? = nil) {
-        guard let id = eventId ?? scheduledPromptEvent?.eventId else { return }
-        if scheduledPromptEvent?.eventId == id { scheduledPromptEvent = nil }
+        guard let id = scheduledPromptEvent?.eventId, eventId == nil || eventId == id else { return }
+        scheduledPromptEvent = nil
         Task {
             await detector.declineScheduledRecording(eventId: id)
         }
@@ -603,11 +607,15 @@ public final class AppState {
         case .promptScheduledRecording(let event):
             adHocPromptBundleId = nil
             scheduledPromptEvent = event
-            postMeetingStartNotification(event: event)
+            meetingReminder.show(event, in: self)
         case .promptAdHocCall(let bundleId):
             scheduledPromptEvent = nil
             adHocPromptBundleId = bundleId
             postAdHocNotificationIfBundled(bundleId: bundleId)
+        case .expireScheduledPrompt:
+            guard let event = scheduledPromptEvent else { return }
+            scheduledPromptEvent = nil
+            meetingReminder.show(event, in: self, expired: true)
         case .clearPrompt:
             clearRecordingPrompts()
         case .stopRecording:
@@ -615,7 +623,7 @@ public final class AppState {
         }
     }
 
-    /// `--demo-prompt`: shows the "Meeting starting" prompt (banner + popover) on demo data.
+    /// `--demo-prompt`: shows the "Meeting starting" prompt (panel + popover) on demo data.
     public func showDemoMeetingPrompt(now: Date = Date()) async {
         guard isDemoMode else { return }
         await handleDetectorAction(.promptScheduledRecording(Self.demoLiveEvent(endingIn: 1800, now: now)))
@@ -658,21 +666,6 @@ public final class AppState {
     private func requestNotificationPermissionIfBundled() {
         SedaNotifications.onRecordingPromptAnswered = { [weak self] answer in self?.handlePromptAnswer(answer) }
         SedaNotifications.requestAuthorization()
-    }
-
-    private func postMeetingStartNotification(event: CalendarEventContext) {
-        SedaNotifications.post(
-            identifier: "seda-meeting-start",
-            title: "Meeting starting",
-            body: Self.meetingStartBody(event: event),
-            categoryIdentifier: SedaNotifications.meetingStartCategory,
-            eventId: event.eventId,
-            stillRelevant: { [weak self] in self?.scheduledPromptEvent?.eventId == event.eventId }
-        )
-    }
-
-    static func meetingStartBody(event: CalendarEventContext) -> String {
-        "\(event.title): record it in Seda?"
     }
 
     private func postAdHocNotificationIfBundled(bundleId: String) {

@@ -49,6 +49,8 @@ struct ThemeAppearanceTests {
     @MainActor
     @Test("MenuBarPopoverView follows the theme in every state")
     func popoverFollowsTheme() throws {
+        try Self.expectFollowsTheme(MeetingReminderView(title: "Design Review", record: {}, dismiss: {}), size: NSSize(width: 340, height: 132), name: "meeting-reminder")
+        try Self.expectFollowsTheme(MeetingReminderView(title: "Design Review", expired: true, record: {}, dismiss: {}), size: NSSize(width: 340, height: 132), name: "expired-reminder")
         for (name, state) in Self.popoverStates() {
             try Self.expectFollowsTheme(MenuBarPopoverView(appState: state), size: NSSize(width: 296, height: 420), name: "popover-\(name)")
         }
