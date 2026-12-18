@@ -80,19 +80,23 @@ struct ScheduledMeetingPromptTests {
         #expect(await detector.state == .promptingScheduled(event: e))
     }
 
-    @Test("The prompt comes down when the call ends, the window passes or the setting turns off")
+    @Test("The reminder survives silence and calendar expiry until answered or disabled")
     func promptClears() async {
         let e = event()
         let ask = SedaConfig(scheduledMeetingStart: .ask)
 
         let d1 = MeetingDetector()
         _ = await d1.tick(now: t0, activeProcesses: chrome, calendarEvents: [e], config: ask)
-        #expect(await d1.tick(now: t0.addingTimeInterval(1), activeProcesses: [], calendarEvents: [e], config: ask) == [.clearPrompt])
-        #expect(await d1.state == .idle)
+        #expect(await d1.tick(now: t0.addingTimeInterval(1), activeProcesses: [], calendarEvents: [e], config: ask) == [])
+        #expect(await d1.state == .promptingScheduled(event: e))
 
         let d2 = MeetingDetector()
         _ = await d2.tick(now: t0, activeProcesses: chrome, calendarEvents: [e], config: ask)
-        #expect(await d2.tick(now: t0.addingTimeInterval(1800 + 301), activeProcesses: chrome, calendarEvents: [e], config: ask) == [.clearPrompt])
+        #expect(await d2.tick(now: t0.addingTimeInterval(1800 + 301), activeProcesses: chrome, calendarEvents: [e], config: ask) == [])
+
+        #expect(await d2.state == .promptingScheduled(event: e))
+        let next = event("next", startOffset: 2200)
+        #expect(await d2.tick(now: t0.addingTimeInterval(2200), activeProcesses: chrome, calendarEvents: [next], config: ask) == [.promptScheduledRecording(next)])
 
         let d3 = MeetingDetector()
         _ = await d3.tick(now: t0, activeProcesses: chrome, calendarEvents: [e], config: ask)

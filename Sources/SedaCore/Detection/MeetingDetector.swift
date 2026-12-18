@@ -110,11 +110,15 @@ public actor MeetingDetector {
             return []
 
         case .promptingScheduled(let event):
-            // The call ended, the window passed, or the setting changed: the question no longer applies.
-            guard isCallAudioActive, matchingEvent?.eventId == event.eventId, config.scheduledMeetingStart != .off else {
+            // Audio gaps and calendar refreshes must not dismiss an unanswered reminder.
+            if config.scheduledMeetingStart == .off {
                 adHocMicStartedAt = nil
                 state = .idle
                 return [.clearPrompt]
+            }
+            guard isCallAudioActive, let current = matchingEvent else { return [] }
+            if current.eventId != event.eventId, let action = scheduledAction(for: current, config: config) {
+                return [action]
             }
             if config.scheduledMeetingStart == .autoStart {
                 state = .recordingScheduled(event: event)
