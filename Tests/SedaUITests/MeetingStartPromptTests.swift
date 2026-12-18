@@ -104,5 +104,9 @@ struct MeetingStartPromptTests {
         #expect(state.scheduledPromptEvent == nil)
         state.acceptScheduledPrompt()
         #expect(!state.isRecording)
+        let expired = state.meetingReminder.panel
+        await state.handleDetectorAction(.promptAdHocCall(bundleId: "com.google.Chrome"))
+        await state.handleDetectorAction(.clearPrompt)
+        #expect(state.meetingReminder.panel === expired)
     }
 }

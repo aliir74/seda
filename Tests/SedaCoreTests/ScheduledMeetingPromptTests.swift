@@ -77,6 +77,8 @@ struct ScheduledMeetingPromptTests {
         let e = event()
         _ = await detector.tick(now: t0, activeProcesses: chrome, calendarEvents: [e], config: SedaConfig())
         await detector.declineScheduledRecording(eventId: "old")
+        #expect(await detector.suppressedUntilCallEnds == false)
+        #expect(await detector.suppressedEventIds.isEmpty)
         #expect(await detector.state == .promptingScheduled(event: e))
     }
 

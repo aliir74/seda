@@ -171,15 +171,14 @@ public actor MeetingDetector {
     }
 
     /// "Don't record": no prompt for this event, and no ad-hoc prompt, until the call ends.
-    /// Takes the event id so a late click on an old banner still silences only that event.
+    /// Ignore stale answers, including ones queued before the current call.
     public func declineScheduledRecording(eventId: String) {
+        guard case .promptingScheduled(let event) = state, event.eventId == eventId else { return }
         suppressedEventIds.insert(eventId)
         suppressedUntilCallEnds = true
         suppressionQuietSince = nil
-        if case .promptingScheduled(let event) = state, event.eventId == eventId {
-            adHocMicStartedAt = nil
-            state = .idle
-        }
+        adHocMicStartedAt = nil
+        state = .idle
     }
 
     public func acceptAdHocRecording(title: String = "Ad-hoc Meeting") {

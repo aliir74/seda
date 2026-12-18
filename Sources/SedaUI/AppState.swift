@@ -44,7 +44,7 @@ public final class AppState {
     let meetingReminder = MeetingReminder()
     public var scheduledPromptEvent: CalendarEventContext? {
         didSet {
-            if scheduledPromptEvent == nil { meetingReminder.dismiss() }
+            if oldValue != nil, scheduledPromptEvent == nil { meetingReminder.dismiss() }
         }
     }
     public var statusBannerMessage: String?
@@ -291,8 +291,8 @@ public final class AppState {
 
     /// "Don't record": no more prompts for this meeting or this call until the call ends.
     func declineScheduledPrompt(eventId: String? = nil) {
-        guard let id = eventId ?? scheduledPromptEvent?.eventId else { return }
-        if scheduledPromptEvent?.eventId == id { scheduledPromptEvent = nil }
+        guard let id = scheduledPromptEvent?.eventId, eventId == nil || eventId == id else { return }
+        scheduledPromptEvent = nil
         Task {
             await detector.declineScheduledRecording(eventId: id)
         }
