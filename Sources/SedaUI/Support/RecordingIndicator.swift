@@ -53,16 +53,23 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
         guard let panel else { return }
         let previous = expandedFrame
         expandedFrame = previous == nil ? panel.frame : nil
-        let view = RecordingPanelView(appState: state, mover: mover, compact: expandedFrame != nil)
+        installControls(in: panel, state: state, compact: previous == nil, anchor: previous ?? panel.frame)
+        if previous == nil { dock() }
+    }
+
+    /// Size the window before attaching the new SwiftUI tree. Otherwise the
+    /// controls first appear centered in the previous layout's bounds.
+    private func installControls(in panel: NSPanel, state: AppState, compact: Bool, anchor: NSRect) {
+        let view = RecordingPanelView(appState: state, mover: mover, compact: compact)
         let hosting = FirstClickHostingView(rootView: view)
+        // Report size only. SwiftUI min/max constraints can push the panel offscreen.
         hosting.sizingOptions = [.intrinsicContentSize]
+        hosting.layoutSubtreeIfNeeded()
+        let size = hosting.fittingSize
+        hosting.frame = NSRect(origin: .zero, size: size)
+        panel.contentView = nil
+        panel.setFrame(Self.refitFrame(old: anchor, newSize: size, visible: panel.screen?.visibleFrame), display: false)
         panel.contentView = hosting
-        refitPanel()
-        if let previous {
-            panel.setFrame(Self.refitFrame(old: previous, newSize: panel.frame.size, visible: panel.screen?.visibleFrame), display: true)
-        } else {
-            dock()
-        }
     }
 
     public var isPanelVisible: Bool {
@@ -153,14 +160,8 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
             if let appState { self?.toggleDock(appState) }
         }
         mover.panel = panel
-        let hosting = FirstClickHostingView(rootView: RecordingPanelView(appState: appState, mover: mover))
-        // Report size only; with min/max constraints SwiftUI resizes the panel rightward, off the screen edge.
-        hosting.sizingOptions = [.intrinsicContentSize]
-        hosting.layoutSubtreeIfNeeded()
-        let size = hosting.fittingSize
-        hosting.frame = NSRect(origin: .zero, size: size)
-        panel.contentView = hosting
-        panel.setContentSize(size)
+        installControls(in: panel, state: appState, compact: false, anchor: panel.frame)
+        let size = panel.frame.size
         panel.setFrameOrigin(Self.restoredOrigin(for: size, savedTopRight: savedAnchor, screens: NSScreen.screens.map(\.visibleFrame))
             ?? Self.defaultOrigin(for: size, on: NSScreen.main))
         panel.orderFrontRegardless()

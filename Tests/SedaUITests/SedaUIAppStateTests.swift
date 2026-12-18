@@ -231,7 +231,13 @@ struct SedaUIAppStateTests {
         // Rename speaker on persisted meeting
         let meetingId = try #require(state.meetings.first?.id)
         state.renameSpeaker(meetingId: meetingId, speakerId: "ch1_speaker_0", newName: "Reza")
-        try await Task.sleep(nanoseconds: 80_000_000)
+        // The main actor may be busy rendering other tests. Wait for the
+        // rename task to publish the saved meeting before checking disk.
+        for _ in 0..<100 {
+            let meeting = state.meetings.first { $0.id == meetingId }
+            if meeting?.resolvedSpeakerName(for: "ch1_speaker_0") == "Reza" { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
         let reloaded = try await store.load(id: meetingId)
         #expect(reloaded?.resolvedSpeakerName(for: "ch1_speaker_0") == "Reza")
 

@@ -48,6 +48,16 @@ private struct FailingSTT: STTProvider {
 
 @Suite("Recording indicator: banner + floating panel")
 struct RecordingIndicatorTests {
+    // Rendering tests can hold the main actor past a fixed sleep. Give the
+    // polling task a chance to publish its first sample before asserting.
+    @MainActor
+    private func waitForMicSample(_ state: AppState) async throws {
+        for _ in 0..<100 {
+            if state.levelSnapshot.micRMS > 0 { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
     @MainActor
     private func makeState(tmp: URL, failStart: Bool, spy: SpyIndicator) -> AppState {
         let secrets = InMemorySecretStore()
@@ -83,7 +93,7 @@ struct RecordingIndicatorTests {
         #expect(state.captureStartedAt != nil)
         #expect(spy.stopCount == 0)
 
-        try await Task.sleep(nanoseconds: 250_000_000)
+        try await waitForMicSample(state)
         #expect(state.levelSnapshot.micRMS == 0.15)
 
         // A stop pinned to another recording id is a no-op (stale stop must not end this one).
@@ -178,7 +188,7 @@ struct RecordingIndicatorTests {
         #expect(state.isRecording)
         #expect(state.captureStartedAt != nil)
         #expect(state.activeMeetingTitle == "Ad-hoc Meeting")
-        try await Task.sleep(nanoseconds: 350_000_000)
+        try await waitForMicSample(state)
         #expect(state.levelSnapshot.micRMS > 0)
         await state.togglePause()
         #expect(state.isPaused)
