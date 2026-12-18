@@ -92,11 +92,12 @@ struct ScheduledMeetingPromptTests {
 
         let d2 = MeetingDetector()
         _ = await d2.tick(now: t0, activeProcesses: chrome, calendarEvents: [e], config: ask)
-        #expect(await d2.tick(now: t0.addingTimeInterval(1800 + 301), activeProcesses: chrome, calendarEvents: [e], config: ask) == [])
+        #expect(await d2.tick(now: t0.addingTimeInterval(1800 + 301), activeProcesses: chrome, calendarEvents: [e], config: ask) == [.expireScheduledPrompt])
 
-        #expect(await d2.state == .promptingScheduled(event: e))
+        #expect(await d2.state == .idle)
+        #expect(await d2.tick(now: t0.addingTimeInterval(2110), activeProcesses: chrome, calendarEvents: [], config: ask) == [.promptAdHocCall(bundleId: chrome[0].bundleId)])
         let next = event("next", startOffset: 2200)
-        #expect(await d2.tick(now: t0.addingTimeInterval(2200), activeProcesses: chrome, calendarEvents: [next], config: ask) == [.promptScheduledRecording(next)])
+        #expect(await d2.tick(now: t0.addingTimeInterval(2200), activeProcesses: chrome, calendarEvents: [next], config: ask) == [.clearPrompt, .promptScheduledRecording(next)])
 
         let d3 = MeetingDetector()
         _ = await d3.tick(now: t0, activeProcesses: chrome, calendarEvents: [e], config: ask)

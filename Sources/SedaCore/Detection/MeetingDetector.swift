@@ -15,6 +15,7 @@ public enum MeetingDetectorAction: Sendable, Equatable {
     case promptScheduledRecording(CalendarEventContext)
     /// The call or the event window ended while a prompt was showing: take the prompt down.
     case clearPrompt
+    case expireScheduledPrompt
     case stopRecording
 }
 
@@ -115,6 +116,10 @@ public actor MeetingDetector {
                 adHocMicStartedAt = nil
                 state = .idle
                 return [.clearPrompt]
+            }
+            if matchingEvent?.eventId != event.eventId, now > event.endDate.addingTimeInterval(eventGraceSeconds) {
+                state = .idle
+                return [.expireScheduledPrompt] + tick(now: now, activeProcesses: activeProcesses, calendarEvents: calendarEvents, config: config)
             }
             guard isCallAudioActive, let current = matchingEvent else { return [] }
             if current.eventId != event.eventId, let action = scheduledAction(for: current, config: config) {

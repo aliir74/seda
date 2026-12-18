@@ -7,14 +7,18 @@ import SwiftUI
 final class MeetingReminder {
     private(set) var panel: NSPanel?
 
-    func show(_ event: CalendarEventContext, in state: AppState) {
+    func show(_ event: CalendarEventContext, in state: AppState, expired: Bool = false) {
         dismiss()
         let view = MeetingReminderView(
             title: event.title,
+            expired: expired,
             record: { [weak state] in state?.acceptScheduledPrompt(eventId: event.eventId) },
-            dismiss: { [weak state] in state?.declineScheduledPrompt(eventId: event.eventId) }
+            dismiss: { [weak state, weak self] in
+                if expired { self?.dismiss() }
+                else { state?.declineScheduledPrompt(eventId: event.eventId) }
+            }
         )
-        let host = NSHostingView(rootView: view)
+        let host = ReminderHost(rootView: view)
         let panel = NSPanel(contentRect: NSRect(origin: .zero, size: host.fittingSize),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.contentView = host
@@ -36,4 +40,8 @@ final class MeetingReminder {
         panel?.orderOut(nil)
         panel = nil
     }
+}
+
+private final class ReminderHost: NSHostingView<MeetingReminderView> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }

@@ -99,5 +99,10 @@ struct MeetingStartPromptTests {
 
         await state.showDemoMeetingPrompt()
         #expect(state.scheduledPromptEvent?.title == "Design Review")
+        await state.handleDetectorAction(.expireScheduledPrompt)
+        #expect(state.meetingReminder.panel != nil)
+        #expect(state.scheduledPromptEvent == nil)
+        state.acceptScheduledPrompt()
+        #expect(!state.isRecording)
     }
 }

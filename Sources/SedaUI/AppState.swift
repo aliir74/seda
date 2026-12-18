@@ -612,6 +612,10 @@ public final class AppState {
             scheduledPromptEvent = nil
             adHocPromptBundleId = bundleId
             postAdHocNotificationIfBundled(bundleId: bundleId)
+        case .expireScheduledPrompt:
+            guard let event = scheduledPromptEvent else { return }
+            scheduledPromptEvent = nil
+            meetingReminder.show(event, in: self, expired: true)
         case .clearPrompt:
             clearRecordingPrompts()
         case .stopRecording:
