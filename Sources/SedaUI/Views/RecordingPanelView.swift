@@ -11,8 +11,6 @@ public struct RecordingPanelView: View {
 
     let compact: Bool
 
-    @State private var pulse = false
-
     public init(appState: AppState, animatesPulse: Bool = true) {
         self.init(appState: appState, animatesPulse: animatesPulse, mover: nil)
     }
@@ -40,18 +38,7 @@ public struct RecordingPanelView: View {
                         .foregroundStyle(SedaTheme.amberText)
                         .frame(width: 18, height: 18)
                 } else {
-                    ZStack {
-                        Circle()
-                            .fill(SedaTheme.pink.opacity(0.35))
-                            .frame(width: 18, height: 18)
-                            .scaleEffect(pulse ? 1.0 : 0.55)
-                            .opacity(pulse ? 0 : 1)
-                        Circle()
-                            .fill(SedaTheme.pink)
-                            .frame(width: 9, height: 9)
-                            .shadow(color: SedaTheme.pink.opacity(0.9), radius: 4)
-                    }
-                    .frame(width: 18, height: 18)
+                    RecordingDot(animatesPulse: animatesPulse)
                 }
                 if !compact {
                     VStack(alignment: .leading, spacing: 1) {
@@ -125,12 +112,6 @@ public struct RecordingPanelView: View {
                 .onChanged { _ in mover?.drag(to: NSEvent.mouseLocation) }
                 .onEnded { _ in mover?.endDrag() }
         )
-        .onAppear {
-            guard animatesPulse else { return }
-            withAnimation(.easeOut(duration: 1.3).repeatForever(autoreverses: false)) {
-                pulse = true
-            }
-        }
     }
 
     /// Wall clock from the moment capture started, so it never freezes if one audio input stalls.
@@ -160,6 +141,30 @@ public struct RecordingPanelView: View {
             return String(format: "%d:%02d:%02d", h, m, sec)
         }
         return String(format: "%02d:%02d", m, sec)
+    }
+}
+
+private struct RecordingDot: View {
+    let animatesPulse: Bool
+    @State private var pulse = false
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(SedaTheme.pink.opacity(0.35))
+                .frame(width: 18, height: 18)
+                .scaleEffect(pulse ? 1.0 : 0.55)
+                .opacity(pulse ? 0 : 1)
+                // Limit the repeating animation to the halo. The panel can
+                // still be resizing from its previous layout on appearance.
+                .animation(.easeOut(duration: 1.3).repeatForever(autoreverses: false), value: pulse)
+                .onAppear { pulse = animatesPulse }
+            Circle()
+                .fill(SedaTheme.pink)
+                .frame(width: 9, height: 9)
+                .shadow(color: SedaTheme.pink.opacity(0.9), radius: 4)
+        }
+        .frame(width: 18, height: 18)
     }
 }
 
