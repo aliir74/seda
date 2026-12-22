@@ -68,7 +68,7 @@ public final class AppState {
     private var monitorTask: Task<Void, Never>?
     private var calendarTask: Task<Void, Never>?
     private var levelTask: Task<Void, Never>?
-    private var startingCapture = false
+    private var changingCapture = false
     private static let log = Logger(subsystem: "com.aliirani.seda", category: "Recording")
 
     public convenience init(isDemoMode: Bool = false) {
@@ -251,7 +251,7 @@ public final class AppState {
     }
 
     public func startManualRecording(event: CalendarEventContext? = nil) {
-        guard !isRecording, !startingCapture else { return }
+        guard !isRecording, !changingCapture else { return }
         clearRecordingPrompts()
         let title = event?.title ?? "Ad-hoc Meeting"
         if isDemoMode {
@@ -276,9 +276,12 @@ public final class AppState {
         // Pin the recording now: the stop is async, and a new recording may start before it runs.
         let recordingId = activeMeetingRecord?.id
         Task {
-            guard activeMeetingRecord?.id == recordingId else { return }
+            guard activeMeetingRecord?.id == recordingId, !changingCapture else { return }
+            // A tick between manualStop and clearing the UI could silently consume the next prompt.
+            changingCapture = true
             Self.log.notice("Stop requested by user")
             await detector.manualStop()
+            changingCapture = false
             await endCaptureAndProcess(expectedRecordingId: recordingId)
         }
     }
@@ -309,7 +312,7 @@ public final class AppState {
     }
 
     func acceptAdHocPrompt() {
-        guard !isRecording, !startingCapture else { return }
+        guard !isRecording, !changingCapture else { return }
         adHocPromptBundleId = nil
         if isDemoMode { return startManualRecording() }
         Task { await beginCapture(title: "Ad-hoc Meeting", event: nil, source: .adHocPrompt) }
@@ -407,9 +410,9 @@ public final class AppState {
 
     func beginCapture(title: String, event: CalendarEventContext?, source: CaptureSource = .manual) async {
         // Hold the slot before the first suspension, including the detector and journal writes.
-        guard !isRecording, !startingCapture else { return }
-        startingCapture = true
-        defer { startingCapture = false }
+        guard !isRecording, !changingCapture else { return }
+        changingCapture = true
+        defer { changingCapture = false }
         switch source {
         case .manual: await detector.manualStart(title: title, event: event)
         case .adHocPrompt: await detector.acceptAdHocRecording(title: title)
@@ -620,10 +623,10 @@ public final class AppState {
     }
 
     func pollCalls(now: Date, activeProcesses: [ActiveCallProcess]) async {
-        guard !startingCapture else { return }
+        guard !changingCapture else { return }
         let recordingId = activeMeetingRecord?.id
         let actions = await detector.tick(now: now, activeProcesses: activeProcesses, calendarEvents: upcomingEvents, config: config)
-        guard !startingCapture, recordingId == activeMeetingRecord?.id else { return }
+        guard !changingCapture, recordingId == activeMeetingRecord?.id else { return }
         for action in actions {
             await handleDetectorAction(action)
         }

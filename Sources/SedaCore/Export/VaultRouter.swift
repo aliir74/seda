@@ -26,8 +26,14 @@ public struct ResolvedExportTarget: Sendable, Equatable {
     func availableForRecording(_ record: MeetingRecord) throws -> Self {
         let fm = FileManager.default
         if let path = record.markdownPath {
-            // Re-transcription must keep the chosen suffix even if an earlier take was moved.
-            return usingNote(URL(fileURLWithPath: path))
+            let note = URL(fileURLWithPath: path)
+            let audio = record.audioPath.map { URL(fileURLWithPath: $0) }
+            let prefix = note.deletingLastPathComponent().path + "/"
+            let link = audio.flatMap { url in
+                url.path.hasPrefix(prefix) ? String(url.path.dropFirst(prefix.count)) : nil
+            }
+            return Self(markdownURL: note, audioTargetURL: audio, audioWikilink: link,
+                        generateSummary: generateSummary, matchedRuleName: matchedRuleName)
         }
         var candidate = self
         var take = 1
@@ -48,12 +54,12 @@ public struct ResolvedExportTarget: Sendable, Equatable {
         }
     }
 
-    func usingNote(_ note: URL) -> Self {
+    private func usingNote(_ note: URL) -> Self {
         let audioName = note.deletingPathExtension().lastPathComponent + ".m4a"
         let audio = audioTargetURL?.deletingLastPathComponent().appendingPathComponent(audioName)
-        let link = audioWikilink.map { ($0 as NSString).deletingLastPathComponent as NSString }
+        let link = audioWikilink.map { ($0 as NSString).deletingLastPathComponent }
         return Self(markdownURL: note, audioTargetURL: audio,
-                    audioWikilink: link?.appendingPathComponent(audioName),
+                    audioWikilink: (link as NSString?)?.appendingPathComponent(audioName),
                     generateSummary: generateSummary, matchedRuleName: matchedRuleName)
     }
 }

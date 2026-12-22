@@ -1,5 +1,16 @@
 import Foundation
 
+enum RecordingUpdateError: LocalizedError {
+    case busy, sharedFiles
+
+    var errorDescription: String? {
+        switch self {
+        case .busy: return "This recording is still in progress. Wait for it to finish."
+        case .sharedFiles: return "Another recording uses these files. Seda left them unchanged to protect both transcripts."
+        }
+    }
+}
+
 public actor MeetingPipeline {
     private let store: MeetingStore
     private let router: VaultRouter
@@ -9,6 +20,7 @@ public actor MeetingPipeline {
     private let attributor: SpeakerAttributor
     private let summarizer: MeetingSummarizer
     private let hookRunner: PostExportHookRunning
+    private var inProgress: Set<UUID> = []
 
     public init(
         store: MeetingStore,
@@ -37,6 +49,12 @@ public actor MeetingPipeline {
         recordedAudioURL: URL,
         config: SedaConfig
     ) async throws -> MeetingRecord {
+        guard inProgress.insert(meeting.id).inserted else { throw RecordingUpdateError.busy }
+        defer { inProgress.remove(meeting.id) }
+        return try await process(meeting: meeting, recordedAudioURL: recordedAudioURL, config: config)
+    }
+
+    private func process(meeting: MeetingRecord, recordedAudioURL: URL, config: SedaConfig) async throws -> MeetingRecord {
         var record = meeting
         record.status = .transcribing
         record.audioPath = recordedAudioURL.path
@@ -91,12 +109,10 @@ public actor MeetingPipeline {
 
             // Apply audio retention mode (default: move .m4a next to transcript in vault)
             let target = try route.availableForRecording(record)
-            let finalAudioURL = try applyAudioRetention(
-                sourceAudioURL: recordedAudioURL,
-                target: target,
-                mode: config.audioRetentionMode,
-                pinAudio: record.pinAudio
-            )
+            // Re-transcribing an export edits the original files even if the routing rules changed.
+            let finalAudioURL = try record.markdownPath == nil
+                ? applyAudioRetention(sourceAudioURL: recordedAudioURL, target: target, mode: config.audioRetentionMode, pinAudio: record.pinAudio)
+                : recordedAudioURL
             record.audioPath = finalAudioURL?.path
             record.markdownPath = target.markdownURL.path
             record.status = record.unconfirmedSpeakerCount > 0 ? .needsReview : .synced
@@ -136,6 +152,8 @@ public actor MeetingPipeline {
         onlyThisId: Bool = false,
         config: SedaConfig
     ) async throws -> MeetingRecord? {
+        guard inProgress.insert(meetingId).inserted else { throw RecordingUpdateError.busy }
+        defer { inProgress.remove(meetingId) }
         guard let updated = try await store.updateSpeaker(
             meetingId: meetingId, speakerId: speakerId, newName: newName, onlyThisId: onlyThisId
         ) else {
@@ -143,21 +161,23 @@ public actor MeetingPipeline {
         }
         if let mdPath = updated.markdownPath {
             let mdURL = URL(fileURLWithPath: mdPath)
-            let target = router.resolve(meeting: updated, config: config).usingNote(mdURL)
-            let wikilink = updated.audioPath != nil ? target.audioWikilink : nil
-            try exporter.export(meeting: updated, to: mdURL, audioWikilink: wikilink)
+            let target = try router.resolve(meeting: updated, config: config).availableForRecording(updated)
+            try exporter.export(meeting: updated, to: mdURL, audioWikilink: target.audioWikilink)
         }
         return updated
     }
 
     /// Re-runs STT and attribution on the stored audio file and surgically updates the Obsidian markdown file.
     public func retranscribe(meetingId: UUID, config: SedaConfig) async throws -> MeetingRecord {
-        guard let existing = try await store.load(id: meetingId),
+        guard inProgress.insert(meetingId).inserted else { throw RecordingUpdateError.busy }
+        defer { inProgress.remove(meetingId) }
+        guard let existing = try await store.loadForEditing(id: meetingId),
               let audioPath = existing.audioPath else {
             throw STTError.emptyAudio
         }
+        guard existing.status != .recording else { throw RecordingUpdateError.busy }
         let audioURL = URL(fileURLWithPath: audioPath)
-        return try await processCompletedRecording(meeting: existing, recordedAudioURL: audioURL, config: config)
+        return try await process(meeting: existing, recordedAudioURL: audioURL, config: config)
     }
 
     private func applyAudioRetention(
@@ -167,7 +187,7 @@ public actor MeetingPipeline {
         pinAudio: Bool
     ) throws -> URL? {
         let fm = FileManager.default
-        guard fm.fileExists(atPath: sourceAudioURL.path) else { return nil }
+        guard fm.fileExists(atPath: sourceAudioURL.path) else { throw STTError.emptyAudio }
 
         switch mode {
         case .nextToTranscript, .appSupport:
