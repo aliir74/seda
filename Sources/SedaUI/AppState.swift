@@ -413,6 +413,8 @@ public final class AppState {
         guard !isRecording, !changingCapture else { return }
         changingCapture = true
         defer { changingCapture = false }
+        // A pending poll can finish after the button tap but before this task starts.
+        clearRecordingPrompts()
         switch source {
         case .manual: await detector.manualStart(title: title, event: event)
         case .adHocPrompt: await detector.acceptAdHocRecording(title: title)

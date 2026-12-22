@@ -88,7 +88,10 @@ struct RecordingIndicatorTests {
         let spy = SpyIndicator()
         let state = makeState(tmp: tmp, failStart: false, spy: spy)
 
+        await state.handleDetectorAction(.promptScheduledRecording(AppState.demoLiveEvent(endingIn: 1200)))
         await state.beginCapture(title: "1-1 Reza", event: nil)
+        #expect(state.scheduledPromptEvent == nil)
+        #expect(state.meetingReminder.panel == nil)
         #expect(spy.startedTitles == ["1-1 Reza"])
         #expect(state.captureStartedAt != nil)
         #expect(spy.stopCount == 0)

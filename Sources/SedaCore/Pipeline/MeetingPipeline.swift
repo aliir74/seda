@@ -169,13 +169,15 @@ public actor MeetingPipeline {
 
     /// Re-runs STT and attribution on the stored audio file and surgically updates the Obsidian markdown file.
     public func retranscribe(meetingId: UUID, config: SedaConfig) async throws -> MeetingRecord {
+        // Stop is still finalizing the file until the initial transcription saves .transcribing.
+        // A retry must never claim the slot ahead of that first export.
+        guard try await store.load(id: meetingId)?.status != .recording else { throw RecordingUpdateError.busy }
         guard inProgress.insert(meetingId).inserted else { throw RecordingUpdateError.busy }
         defer { inProgress.remove(meetingId) }
         guard let existing = try await store.loadForEditing(id: meetingId),
               let audioPath = existing.audioPath else {
             throw STTError.emptyAudio
         }
-        guard existing.status != .recording else { throw RecordingUpdateError.busy }
         let audioURL = URL(fileURLWithPath: audioPath)
         return try await process(meeting: existing, recordedAudioURL: audioURL, config: config)
     }

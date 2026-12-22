@@ -24,7 +24,11 @@ private actor SuspendedSTT: STTProvider {
     func transcribe(audioURL: URL, hints: TranscriptionHints) async throws -> TranscriptResult {
         guard !waiting else { throw STTError.emptyAudio }
         waiting = true
-        while !finished { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<500 {
+            if finished { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        guard finished else { throw STTError.emptyAudio }
         return TranscriptResult(engineName: engineName, utterances: [], durationSeconds: 5)
     }
 
@@ -56,9 +60,13 @@ struct MeetingPipelineTests {
         let stt = SuspendedSTT()
         let pipeline = MeetingPipeline(store: store, sttProvider: stt, llmProviderFactory: { _ in nil })
         let config = SedaConfig(defaultOutputFolder: dir.path)
-        let original = MeetingRecord(title: "Sync", startedAt: Date())
         let input = dir.appendingPathComponent("input.m4a")
+        let original = MeetingRecord(title: "Sync", startedAt: Date(), status: .recording, audioPath: input.path)
+        try await store.save(original)
         try Data([42]).write(to: input)
+        await #expect(throws: RecordingUpdateError.busy) {
+            try await pipeline.retranscribe(meetingId: original.id, config: config)
+        }
         async let first = pipeline.processCompletedRecording(meeting: original, recordedAudioURL: input, config: config)
         for _ in 0..<200 {
             if await stt.waiting { break }
