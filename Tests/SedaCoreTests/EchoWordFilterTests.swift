@@ -67,6 +67,35 @@ struct EchoWordFilterTests {
         #expect(micText(words("we should ship today", channel: 1, at: 1) + words(mine, channel: 0, at: 1)) == mine)
     }
 
+    @Test("A longer objection keeps its ending too", arguments: [
+        "we should not ship today after lunch",
+        "we should really not ship today after lunch"
+    ])
+    func keepsWholeLongObjection(mine: String) {
+        #expect(micText(words("we should ship today after lunch", channel: 1, at: 1, step: 0.2) + words(mine, channel: 0, at: 1, step: 0.2)) == mine)
+    }
+
+    @Test("An added word protects its own sentence, not a whole monologue of echo")
+    func addedWordProtectsLocally() {
+        let spoken = (0..<40).map { "word\($0)" }
+        var heard = spoken
+        heard.insert("not", at: 20)
+        let remote = words(spoken.joined(separator: " "), channel: 1, at: 1)
+        let mic = words(heard.joined(separator: " "), channel: 0, at: 1)
+        #expect(micText(remote + mic) == heard[12...28].joined(separator: " "))
+    }
+
+    @Test("An hour of unrelated speech is filtered quickly and unchanged")
+    func scalesToLongMeetings() {
+        let mic = (0..<9000).map { TimedWord(speakerId: "ch0_local", channel: 0, start: Double($0) * 0.4, end: Double($0) * 0.4 + 0.2, text: "m\($0)") }
+        let remote = (0..<9000).map { TimedWord(speakerId: "ch1_speaker_0", channel: 1, start: Double($0) * 0.4, end: Double($0) * 0.4 + 0.2, text: "s\($0)") }
+        let clock = ContinuousClock()
+        var result: [TimedWord] = []
+        let elapsed = clock.measure { result = EchoWordFilter.removingEcho(from: mic + remote) }
+        #expect(result.count == 18_000)
+        #expect(elapsed < .seconds(2))
+    }
+
     @Test("Short replies far apart never add up to an echo")
     func keepsRepliesAcrossSilence() {
         let both = [(1.0, "yes"), (20, "okay"), (45, "bye")]

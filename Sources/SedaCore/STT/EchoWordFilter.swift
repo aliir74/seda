@@ -14,6 +14,10 @@ enum EchoWordFilter {
     static let minMatchedWords = 3
     /// System words the mic may have missed or misheard between two matches.
     static let maxMissedWords = 2
+    /// Extra mic words in a row that still count as the user adding to a phrase ("we should REALLY NOT ship").
+    static let maxAddedWords = 3
+    /// Mic words on each side of an added word that stay, because the user is the one talking there.
+    static let protectedWords = 8
 
     static func removingEcho(from words: [TimedWord]) -> [TimedWord] {
         let mic = words.filter { $0.channel == 0 }.sorted { $0.start < $1.start }
@@ -30,18 +34,22 @@ enum EchoWordFilter {
         // Each system word explains at most one mic word, so a real repeat after an echo stays.
         var firstUnusedSystem = 0
         while index < mic.count {
-            var best: [Match] = []
+            while firstUnusedSystem < system.count,
+                  system[firstUnusedSystem].start < mic[index].start - maxLagSeconds {
+                firstUnusedSystem += 1
+            }
+            if firstUnusedSystem >= system.count { break }
+            var best = Run()
             for candidate in firstUnusedSystem..<system.count {
                 if system[candidate].start > mic[index].start + maxLeadSeconds { break }
                 guard tracks.matches(index, candidate) else { continue }
                 let run = followRun(from: Match(mic: index, system: candidate), in: tracks)
-                if run.count > best.count { best = run }
+                if run.matches.count > best.matches.count { best = run }
             }
-            if best.count >= minMatchedWords, let last = best.last {
-                echo.formUnion(best.map(\.mic))
+            if best.matches.count >= minMatchedWords, let last = best.matches.last {
+                echo.formUnion(best.echoIndices)
                 index = last.mic + 1
                 firstUnusedSystem = last.system + 1
-                if firstUnusedSystem >= system.count { break }
             } else {
                 index += 1
             }
@@ -56,6 +64,18 @@ enum EchoWordFilter {
         let system: Int
     }
 
+    private struct Run {
+        var matches: [Match] = []
+        /// Mic indices of words the system track does not have.
+        var added: [Int] = []
+
+        var echoIndices: [Int] {
+            matches.map(\.mic).filter { index in
+                added.allSatisfy { abs($0 - index) > protectedWords }
+            }
+        }
+    }
+
     private struct Tracks {
         let mic: [TimedWord]
         let system: [TimedWord]
@@ -67,29 +87,38 @@ enum EchoWordFilter {
             let lag = mic[m].start - system[s].start
             return lag >= -maxLeadSeconds && lag <= maxLagSeconds
         }
+
+        func isContinuous(_ last: Match, _ next: Match) -> Bool {
+            mic[next.mic].start - mic[last.mic].end <= maxPauseSeconds
+        }
     }
 
     /// Extends a match forward in both tracks.
-    private static func followRun(from start: Match, in tracks: Tracks) -> [Match] {
-        var run = [start]
+    private static func followRun(from start: Match, in tracks: Tracks) -> Run {
+        var run = Run(matches: [start])
         var last = start
         while let next = nextMatch(after: last, in: tracks) {
-            run.append(next)
+            // Skipping a mic word without skipping a system word means the user added it.
+            if next.system == last.system + 1 {
+                run.added.append(contentsOf: (last.mic + 1)..<next.mic)
+            }
+            run.matches.append(next)
             last = next
         }
         return run
     }
 
     private static func nextMatch(after last: Match, in tracks: Tracks) -> Match? {
-        // A misheard word replaces a system word, so skipping a mic word must skip a system word too.
-        // An extra mic word ("we should NOT ship") means the user is talking, and ends the run.
+        // First the echo shapes: the next word, missed system words, or one misheard word.
         for micStep in 1...2 {
             for systemStep in micStep...(maxMissedWords + 1) {
                 let next = Match(mic: last.mic + micStep, system: last.system + systemStep)
-                guard tracks.matches(next.mic, next.system) else { continue }
-                let pause = tracks.mic[next.mic].start - tracks.mic[last.mic].end
-                return pause <= maxPauseSeconds ? next : nil
+                if tracks.matches(next.mic, next.system) { return tracks.isContinuous(last, next) ? next : nil }
             }
+        }
+        for micStep in 2...(maxAddedWords + 1) {
+            let next = Match(mic: last.mic + micStep, system: last.system + 1)
+            if tracks.matches(next.mic, next.system) { return tracks.isContinuous(last, next) ? next : nil }
         }
         return nil
     }
