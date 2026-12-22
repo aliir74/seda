@@ -28,12 +28,12 @@ struct EchoWordFilterTests {
         #expect(result.filter { $0.channel == 0 } == reply)
     }
 
-    @Test("One misheard and one missed word do not hide an echo")
+    @Test("One misheard and one missed word do not hide an echo; the misheard word stays, it could be the user's")
     func toleratesRecognizerErrors() {
         let remote = words("we should ship the new build on Friday", channel: 1, at: 1)
         var echo = words("we should skip the new build on Friday", channel: 0, at: 1.1)
         echo.remove(at: 4)
-        #expect(micText(remote + echo).isEmpty)
+        #expect(micText(remote + echo) == "skip")
     }
 
     @Test("Persian echo is dropped")
@@ -59,5 +59,33 @@ struct EchoWordFilterTests {
     func keepsDoubleTalk() {
         let mine = "sorry let me stop you there"
         #expect(micText(words("and then the server went down again", channel: 1, at: 1) + words(mine, channel: 0, at: 1)) == mine)
+    }
+
+    @Test("An objection that differs by one added word stays whole")
+    func keepsNegation() {
+        let mine = "we should not ship today"
+        #expect(micText(words("we should ship today", channel: 1, at: 1) + words(mine, channel: 0, at: 1)) == mine)
+    }
+
+    @Test("Short replies far apart never add up to an echo")
+    func keepsRepliesAcrossSilence() {
+        let both = [(1.0, "yes"), (20, "okay"), (45, "bye")]
+        let all = both.flatMap { words($0.1, channel: 1, at: $0.0) + words($0.1, channel: 0, at: $0.0 + 0.1) }
+        #expect(micText(all) == "yes okay bye")
+    }
+
+    @Test("The user saying it first is not echo")
+    func keepsUserSpeakingFirst() {
+        let said = "I agree completely"
+        #expect(micText(words(said, channel: 0, at: 1, step: 0.2) + words(said, channel: 1, at: 1.7, step: 0.2)) == said)
+    }
+
+    @Test("One remote phrase hides one echo, not the user's repeat right after it")
+    func keepsRepeatAfterEcho() {
+        let said = "I agree completely"
+        let remote = words(said, channel: 1, at: 1, step: 0.18)
+        let echo = words(said, channel: 0, at: 1.05, step: 0.18)
+        let repeated = words(said, channel: 0, at: 1.65, step: 0.18)
+        #expect(EchoWordFilter.removingEcho(from: remote + echo + repeated).filter { $0.channel == 0 } == repeated)
     }
 }
