@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Observation
+import OSLog
 import SedaCore
 
 @MainActor
@@ -67,6 +68,8 @@ public final class AppState {
     private var monitorTask: Task<Void, Never>?
     private var calendarTask: Task<Void, Never>?
     private var levelTask: Task<Void, Never>?
+    private var changingCapture = false
+    private static let log = Logger(subsystem: "com.aliirani.seda", category: "Recording")
 
     public convenience init(isDemoMode: Bool = false) {
         let secrets = FileSecretStore()
@@ -248,17 +251,14 @@ public final class AppState {
     }
 
     public func startManualRecording(event: CalendarEventContext? = nil) {
-        guard !isRecording else { return }
+        guard !isRecording, !changingCapture else { return }
         clearRecordingPrompts()
         let title = event?.title ?? "Ad-hoc Meeting"
         if isDemoMode {
             beginDemoRecording(title: title, event: event)
             return
         }
-        Task {
-            await detector.manualStart(title: title, event: event)
-            await beginCapture(title: title, event: event)
-        }
+        Task { await beginCapture(title: title, event: event) }
     }
 
     /// Stops only if `recordingId` is the recording in progress, so a stale banner never stops a newer one.
@@ -276,8 +276,12 @@ public final class AppState {
         // Pin the recording now: the stop is async, and a new recording may start before it runs.
         let recordingId = activeMeetingRecord?.id
         Task {
-            guard activeMeetingRecord?.id == recordingId else { return }
+            guard activeMeetingRecord?.id == recordingId, !changingCapture else { return }
+            // A tick between manualStop and clearing the UI could silently consume the next prompt.
+            changingCapture = true
+            Self.log.notice("Stop requested by user")
             await detector.manualStop()
+            changingCapture = false
             await endCaptureAndProcess(expectedRecordingId: recordingId)
         }
     }
@@ -308,12 +312,10 @@ public final class AppState {
     }
 
     func acceptAdHocPrompt() {
-        guard !isRecording else { return }
+        guard !isRecording, !changingCapture else { return }
         adHocPromptBundleId = nil
-        Task {
-            await detector.acceptAdHocRecording(title: "Ad-hoc Meeting")
-            await beginCapture(title: "Ad-hoc Meeting", event: nil)
-        }
+        if isDemoMode { return startManualRecording() }
+        Task { await beginCapture(title: "Ad-hoc Meeting", event: nil, source: .adHocPrompt) }
     }
 
     func dismissAdHocPrompt() {
@@ -404,7 +406,20 @@ public final class AppState {
         return URL(string: "obsidian://open?path=\(encoded)")
     }
 
-    func beginCapture(title: String, event: CalendarEventContext?) async {
+    enum CaptureSource { case manual, adHocPrompt, autoStart }
+
+    func beginCapture(title: String, event: CalendarEventContext?, source: CaptureSource = .manual) async {
+        // Hold the slot before the first suspension, including the detector and journal writes.
+        guard !isRecording, !changingCapture else { return }
+        changingCapture = true
+        defer { changingCapture = false }
+        // A pending poll can finish after the button tap but before this task starts.
+        clearRecordingPrompts()
+        switch source {
+        case .manual: await detector.manualStart(title: title, event: event)
+        case .adHocPrompt: await detector.acceptAdHocRecording(title: title)
+        case .autoStart: break // tick already moved the detector to recording
+        }
         let stagingDir = stagingDirURL
         var record = MeetingRecord(title: title, startedAt: Date(), status: .recording, calendarEvent: event)
         let tempAudioURL = stagingDir.appendingPathComponent("\(record.id.uuidString).m4a")
@@ -412,8 +427,9 @@ public final class AppState {
 
         do {
             // Persist the .recording metadata to disk immediately so crash recovery knows its title & calendar
-            try? await store.save(record)
+            try await store.save(record)
             try await audioEngine.startRecording(to: tempAudioURL)
+            Self.log.notice("Audio capture started")
             isRecording = true
             activeMeetingTitle = title
             activeMeetingRecord = record
@@ -424,12 +440,17 @@ public final class AppState {
             startLevelPolling()
             recordingIndicator.recordingDidStart(appState: self, title: title)
         } catch {
+            Self.log.error("Audio capture failed to start: \(error.localizedDescription, privacy: .private)")
             statusBannerMessage = "Recording failed: \(error.localizedDescription)"
             await detector.manualStop()
+            record.status = .failed
+            record.lastError = error.localizedDescription
+            if !FileManager.default.fileExists(atPath: tempAudioURL.path) { record.audioPath = nil }
+            try? await store.save(record)
         }
     }
 
-    func endCaptureAndProcess(expectedRecordingId: UUID? = nil) async {
+    func endCaptureAndProcess(expectedRecordingId: UUID? = nil, processInBackground: Bool = false) async {
         guard var record = activeMeetingRecord else { return }
         if let expectedRecordingId, record.id != expectedRecordingId { return }
         isRecording = false
@@ -449,14 +470,27 @@ public final class AppState {
             record.status = .transcribing
             replaceMeetingInList(record)
 
-            let processed = try await pipeline.processCompletedRecording(
-                meeting: record,
-                recordedAudioURL: audioURL,
-                config: config
-            )
+            // A slow transcription must not block the next call's mic polls.
+            let task = Task { [config, record] in
+                await process(record, audioURL: audioURL, config: config)
+            }
+            if !processInBackground { await task.value }
+        } catch {
+            record.status = .failed
+            record.lastError = error.localizedDescription
+            replaceMeetingInList(record)
+            try? await store.save(record)
+            statusBannerMessage = "Recording failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func process(_ meeting: MeetingRecord, audioURL: URL, config: SedaConfig) async {
+        do {
+            let processed = try await pipeline.processCompletedRecording(meeting: meeting, recordedAudioURL: audioURL, config: config)
             replaceMeetingInList(processed)
             await runMeetingAutomation(for: processed)
         } catch {
+            var record = meeting
             record.status = .failed
             record.lastError = error.localizedDescription
             replaceMeetingInList(record)
@@ -584,18 +618,19 @@ public final class AppState {
         monitorTask?.cancel()
         monitorTask = Task {
             while !Task.isCancelled {
-                let activeProcs = callMonitor.activeCallProcesses()
-                let actions = await detector.tick(
-                    now: Date(),
-                    activeProcesses: activeProcs,
-                    calendarEvents: upcomingEvents,
-                    config: config
-                )
-                for action in actions {
-                    await handleDetectorAction(action)
-                }
+                await pollCalls(now: Date(), activeProcesses: callMonitor.activeCallProcesses())
                 try? await Task.sleep(nanoseconds: 1_000_000_000) // 1 second
             }
+        }
+    }
+
+    func pollCalls(now: Date, activeProcesses: [ActiveCallProcess]) async {
+        guard !changingCapture else { return }
+        let recordingId = activeMeetingRecord?.id
+        let actions = await detector.tick(now: now, activeProcesses: activeProcesses, calendarEvents: upcomingEvents, config: config)
+        guard !changingCapture, recordingId == activeMeetingRecord?.id else { return }
+        for action in actions {
+            await handleDetectorAction(action)
         }
     }
 
@@ -603,12 +638,14 @@ public final class AppState {
         switch action {
         case .startScheduledRecording(let event):
             clearRecordingPrompts()
-            await beginCapture(title: event.title, event: event)
+            await beginCapture(title: event.title, event: event, source: .autoStart)
         case .promptScheduledRecording(let event):
+            Self.log.notice("Showing scheduled recording prompt")
             adHocPromptBundleId = nil
             scheduledPromptEvent = event
             meetingReminder.show(event, in: self)
         case .promptAdHocCall(let bundleId):
+            Self.log.notice("Posting ad-hoc recording prompt")
             scheduledPromptEvent = nil
             adHocPromptBundleId = bundleId
             postAdHocNotificationIfBundled(bundleId: bundleId)
@@ -619,7 +656,8 @@ public final class AppState {
         case .clearPrompt:
             clearRecordingPrompts()
         case .stopRecording:
-            await endCaptureAndProcess()
+            Self.log.notice("Auto-stop after \(self.config.hangupSilenceTimeoutSeconds) seconds without a detected call mic")
+            await endCaptureAndProcess(processInBackground: true)
         }
     }
 

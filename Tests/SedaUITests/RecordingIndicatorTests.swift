@@ -88,7 +88,10 @@ struct RecordingIndicatorTests {
         let spy = SpyIndicator()
         let state = makeState(tmp: tmp, failStart: false, spy: spy)
 
+        await state.handleDetectorAction(.promptScheduledRecording(AppState.demoLiveEvent(endingIn: 1200)))
         await state.beginCapture(title: "1-1 Reza", event: nil)
+        #expect(state.scheduledPromptEvent == nil)
+        #expect(state.meetingReminder.panel == nil)
         #expect(spy.startedTitles == ["1-1 Reza"])
         #expect(state.captureStartedAt != nil)
         #expect(spy.stopCount == 0)
@@ -166,6 +169,51 @@ struct RecordingIndicatorTests {
     }
 
     @MainActor
+    @Test("Auto-stop returns to call detection before the previous transcription finishes")
+    func backToBackCalls() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let state = makeState(tmp: tmp, failStart: false, spy: SpyIndicator())
+        let now = Date()
+        let event = AppState.demoLiveEvent(endingIn: 1200, now: now)
+        state.upcomingEvents = [event]
+        state.config.scheduledMeetingStart = .autoStart
+        let active = [ActiveCallProcess(pid: 42, bundleId: "com.ardia.browser.helper")]
+        await state.pollCalls(now: now, activeProcesses: active)
+        #expect(state.isRecording)
+        await state.pollCalls(now: now.addingTimeInterval(1), activeProcesses: [])
+        await state.pollCalls(now: now.addingTimeInterval(21), activeProcesses: [])
+        #expect(!state.isRecording)
+        #expect(state.meetings.first?.status == .transcribing)
+        state.config.scheduledMeetingStart = .ask
+        await state.pollCalls(now: now.addingTimeInterval(22), activeProcesses: active)
+        #expect(state.scheduledPromptEvent == event)
+        #expect(state.meetingReminder.panel != nil)
+        for _ in 0..<100 {
+            if state.meetings.first?.status == .failed { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(state.meetings.first?.status == .failed) // FailingSTT finished independently.
+        #expect(state.scheduledPromptEvent == event)
+    }
+
+    @MainActor
+    @Test("Two starts in one UI turn create only one recording and one journal record")
+    func doubleStart() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let spy = SpyIndicator()
+        let state = makeState(tmp: tmp, failStart: false, spy: spy)
+        async let first: Void = state.beginCapture(title: "Sync", event: nil)
+        async let second: Void = state.beginCapture(title: "Sync", event: nil)
+        _ = await (first, second)
+        #expect(spy.startedTitles == ["Sync"])
+        let store = MeetingStore(baseDirectory: tmp.appendingPathComponent("store"))
+        #expect(try await store.listAll().count == 1)
+        await state.endCaptureAndProcess()
+    }
+
+    @MainActor
     @Test("Failed capture start never shows the indicator")
     func failedStartShowsNothing() async throws {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -177,6 +225,8 @@ struct RecordingIndicatorTests {
         #expect(spy.startedTitles.isEmpty)
         #expect(!state.isRecording)
         #expect(state.statusBannerMessage?.contains("Recording failed") == true)
+        let store = MeetingStore(baseDirectory: tmp.appendingPathComponent("store"))
+        #expect(try await store.listAll().first?.status == .failed)
     }
 
     @MainActor

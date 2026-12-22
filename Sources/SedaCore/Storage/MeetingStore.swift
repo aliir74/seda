@@ -60,9 +60,24 @@ public actor MeetingStore {
         return records.sorted { $0.startedAt > $1.startedAt }
     }
 
+    /// Earlier builds could give several takes the same paths. The note may even carry the
+    /// first take's ID while the audio belongs to the last, so the ID alone is insufficient.
+    func loadForEditing(id: UUID) throws -> MeetingRecord? {
+        guard let meeting = try load(id: id) else { return nil }
+        guard meeting.audioPath != nil || meeting.markdownPath != nil else { return meeting }
+        let shared = try listAll().contains { other in
+            other.id != id && (
+                (meeting.audioPath != nil && other.audioPath == meeting.audioPath) ||
+                (meeting.markdownPath != nil && other.markdownPath == meeting.markdownPath)
+            )
+        }
+        guard !shared else { throw RecordingUpdateError.sharedFiles }
+        return meeting
+    }
+
     /// Renames `speakerId` and, unless `onlyThisId`, every other ID shown as the same person.
     public func updateSpeaker(meetingId: UUID, speakerId: String, newName: String, onlyThisId: Bool = false) throws -> MeetingRecord? {
-        guard var meeting = try load(id: meetingId) else { return nil }
+        guard var meeting = try loadForEditing(id: meetingId) else { return nil }
         meeting.renameSpeakerGroup(containing: speakerId, to: newName, onlyThisId: onlyThisId)
         try save(meeting)
         return meeting

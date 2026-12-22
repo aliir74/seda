@@ -20,6 +20,48 @@ public struct ResolvedExportTarget: Sendable, Equatable {
         self.generateSummary = generateSummary
         self.matchedRuleName = matchedRuleName
     }
+
+    /// Allocate the note and audio together. A second start can have the exact same title and date.
+    /// Call immediately before moving the audio, with no suspension until the note is written.
+    func availableForRecording(_ record: MeetingRecord) throws -> Self {
+        let fm = FileManager.default
+        if let path = record.markdownPath {
+            let note = URL(fileURLWithPath: path)
+            let audio = record.audioPath.map { URL(fileURLWithPath: $0) }
+            let prefix = note.deletingLastPathComponent().path + "/"
+            let link = audio.flatMap { url in
+                url.path.hasPrefix(prefix) ? String(url.path.dropFirst(prefix.count)) : nil
+            }
+            return Self(markdownURL: note, audioTargetURL: audio, audioWikilink: link,
+                        generateSummary: generateSummary, matchedRuleName: matchedRuleName)
+        }
+        var candidate = self
+        var take = 1
+        while true {
+            let audioTaken = candidate.audioTargetURL.map {
+                $0.path != record.audioPath && fm.fileExists(atPath: $0.path)
+            } ?? false
+            let note = candidate.markdownURL
+            if !audioTaken {
+                if !fm.fileExists(atPath: note.path) { return candidate }
+                // A user's prep note without a Seda transcript still gets updated in place.
+                let text = try String(contentsOf: note, encoding: .utf8)
+                if !text.contains(MarkdownExporter.transcriptStart) && !text.contains("seda_id:") { return candidate }
+            }
+            take += 1
+            let stem = markdownURL.deletingPathExtension().lastPathComponent
+            candidate = usingNote(markdownURL.deletingLastPathComponent().appendingPathComponent("\(stem)-\(take).md"))
+        }
+    }
+
+    private func usingNote(_ note: URL) -> Self {
+        let audioName = note.deletingPathExtension().lastPathComponent + ".m4a"
+        let audio = audioTargetURL?.deletingLastPathComponent().appendingPathComponent(audioName)
+        let link = audioWikilink.map { ($0 as NSString).deletingLastPathComponent }
+        return Self(markdownURL: note, audioTargetURL: audio,
+                    audioWikilink: (link as NSString?)?.appendingPathComponent(audioName),
+                    generateSummary: generateSummary, matchedRuleName: matchedRuleName)
+    }
 }
 
 public struct VaultRouter: Sendable {
