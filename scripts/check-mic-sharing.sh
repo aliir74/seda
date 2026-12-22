@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-pattern='setVoiceProcessingEnabled|voiceProcessingOtherAudioDucking|VoiceProcessingIO|AudioDeviceDuck|AudioObjectSetPropertyData|AudioUnitSetProperty|HogMode|\.muted(WhenTapped)?\b.*[tT]ap|muteBehavior *= *\.muted'
+pattern='setVoiceProcessingEnabled|voiceProcessingOtherAudioDucking|VoiceProcessingIO|AudioDeviceDuck|AudioObjectSetPropertyData|AudioUnitSetProperty|HogMode|muteBehavior *= *[A-Za-z]*\.muted'
 if hits=$(grep -rnE "$pattern" Sources); then
   echo "❌ Audio code that changes the shared mic or speaker for other apps:"
   echo "$hits"

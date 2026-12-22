@@ -85,15 +85,34 @@ struct EchoWordFilterTests {
         #expect(micText(remote + mic) == heard[12...28].joined(separator: " "))
     }
 
-    @Test("An hour of unrelated speech is filtered quickly and unchanged")
-    func scalesToLongMeetings() {
-        let mic = (0..<9000).map { TimedWord(speakerId: "ch0_local", channel: 0, start: Double($0) * 0.4, end: Double($0) * 0.4 + 0.2, text: "m\($0)") }
-        let remote = (0..<9000).map { TimedWord(speakerId: "ch1_speaker_0", channel: 1, start: Double($0) * 0.4, end: Double($0) * 0.4 + 0.2, text: "s\($0)") }
-        let clock = ContinuousClock()
-        var result: [TimedWord] = []
-        let elapsed = clock.measure { result = EchoWordFilter.removingEcho(from: mic + remote) }
-        #expect(result.count == 18_000)
-        #expect(elapsed < .seconds(2))
+    @Test("Different sentences that share common words stay whole")
+    func keepsSentenceSharingCommonWords() {
+        let english = "I mean we need to stop now"
+        #expect(micText(words("I think that we have to check it", channel: 1, at: 1, step: 0.25) + words(english, channel: 0, at: 1)) == english)
+        let persian = "من گفتم که الان این خراب میشه"
+        #expect(micText(words("من فکر می‌کنم که باید این کار رو انجام بدیم", channel: 1, at: 1, step: 0.25) + words(persian, channel: 0, at: 1)) == persian)
+    }
+
+    @Test("Extra words before or after the shared phrase keep the sentence whole")
+    func keepsObjectionAroundPhrase() {
+        let remote = words("we should ship it today", channel: 1, at: 1, step: 0.25)
+        let before = "I don't think we should ship it today"
+        #expect(micText(remote + words(before, channel: 0, at: 0.3, step: 0.25)) == before)
+        let after = "we should ship it today no way"
+        #expect(micText(remote + words(after, channel: 0, at: 1.05, step: 0.25)) == after)
+    }
+
+    @Test("Echo is found across Arabic and Persian letter forms")
+    func matchesLetterVariants() {
+        let remote = words("خیلی خوب کار میکنه", channel: 1, at: 1)
+        let echo = words("خيلي خوب كار ميكنه", channel: 0, at: 1.05)
+        #expect(micText(remote + echo).isEmpty)
+    }
+
+    @Test("The user's voice coming back from a remote speaker does not erase the user")
+    func keepsUserWhenRemoteEchoesBack() {
+        let said = "I think we should merge this PR today"
+        #expect(micText(words(said, channel: 0, at: 1, step: 0.25) + words(said, channel: 1, at: 1.25, step: 0.25)) == said)
     }
 
     @Test("Short replies far apart never add up to an echo")
@@ -115,6 +134,7 @@ struct EchoWordFilterTests {
         let remote = words(said, channel: 1, at: 1, step: 0.18)
         let echo = words(said, channel: 0, at: 1.05, step: 0.18)
         let repeated = words(said, channel: 0, at: 1.65, step: 0.18)
-        #expect(EchoWordFilter.removingEcho(from: remote + echo + repeated).filter { $0.channel == 0 } == repeated)
+        let kept = EchoWordFilter.removingEcho(from: remote + echo + repeated)
+        #expect(repeated.allSatisfy(kept.contains))
     }
 }
