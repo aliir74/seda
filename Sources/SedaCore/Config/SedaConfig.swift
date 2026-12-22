@@ -178,6 +178,9 @@ public struct SedaConfig: Codable, Sendable, Equatable {
     public var defaultFilenameTemplate: String
     public var routingRules: [RoutingRule]
     public var audioRetentionMode: AudioRetentionMode
+    /// Legacy flag, kept only so older builds still decode the file. This build never reads it: voice
+    /// processing cut the user's mic in live calls, so a stored `true` must not turn it back on.
+    /// Written as `false` by default so an older build does not enable it either.
     public var voiceProcessingEnabled: Bool
     public var googleClientId: String
     public var googleAccounts: [GoogleAccountConfig]
@@ -203,7 +206,7 @@ public struct SedaConfig: Codable, Sendable, Equatable {
         defaultFilenameTemplate: String = "{{date}}-{{slug}}.md",
         routingRules: [RoutingRule] = [],
         audioRetentionMode: AudioRetentionMode = .nextToTranscript,
-        voiceProcessingEnabled: Bool = true,
+        voiceProcessingEnabled: Bool = false,
         googleClientId: String = "",
         googleAccounts: [GoogleAccountConfig] = [],
         stt: STTSettings = STTSettings(),

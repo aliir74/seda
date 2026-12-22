@@ -413,7 +413,7 @@ public final class AppState {
         do {
             // Persist the .recording metadata to disk immediately so crash recovery knows its title & calendar
             try? await store.save(record)
-            try await audioEngine.startRecording(to: tempAudioURL, voiceProcessingEnabled: config.voiceProcessingEnabled)
+            try await audioEngine.startRecording(to: tempAudioURL)
             isRecording = true
             activeMeetingTitle = title
             activeMeetingRecord = record

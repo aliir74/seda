@@ -3,8 +3,7 @@ import Foundation
 
 /// Converts mic tap buffers of any channel count and sample rate to mono Float32 at `targetSampleRate`.
 ///
-/// With voice processing on, the macOS input node delivers a 3-channel deinterleaved buffer whose
-/// channels all carry the same processed mic signal. `AVAudioConverter` silently outputs zeros when
+/// Some inputs deliver more than two channels. `AVAudioConverter` silently outputs zeros when
 /// asked to downmix 3 channels to 1 without a channel layout, so this type copies channel 0 into a
 /// mono buffer first and only uses the converter for the sample-rate change.
 final class MicDownmixer: @unchecked Sendable {

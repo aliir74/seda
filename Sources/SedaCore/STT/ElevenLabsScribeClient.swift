@@ -77,7 +77,7 @@ public struct ElevenLabsScribeClient: STTProvider {
             allWords.append(contentsOf: words)
         }
 
-        let utterances = Self.mergeWordsIntoUtterances(allWords)
+        let utterances = Self.mergeWordsIntoUtterances(EchoWordFilter.removingEcho(from: allWords))
         return TranscriptResult(
             engineName: engineName,
             languageCode: detectedLanguage,

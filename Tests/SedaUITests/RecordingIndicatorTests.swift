@@ -21,7 +21,7 @@ private actor ToggleAudioCapture: AudioCapturing {
     var isRecording: Bool { url != nil }
     init(failStart: Bool) { self.failStart = failStart }
 
-    func startRecording(to outputURL: URL, voiceProcessingEnabled: Bool) async throws {
+    func startRecording(to outputURL: URL) async throws {
         if failStart { throw AudioCaptureError.engineAlreadyRunning }
         try FileManager.default.createDirectory(at: outputURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("m4a".utf8).write(to: outputURL)
