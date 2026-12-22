@@ -19,7 +19,7 @@ private actor MockAudioCapture: AudioCapturing {
     var lastOutputURL: URL?
     var shouldFailStart: Bool = false
 
-    func startRecording(to outputURL: URL, voiceProcessingEnabled: Bool) async throws {
+    func startRecording(to outputURL: URL) async throws {
         if shouldFailStart { throw AudioCaptureError.engineAlreadyRunning }
         try FileManager.default.createDirectory(at: outputURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("mock-m4a".utf8).write(to: outputURL)

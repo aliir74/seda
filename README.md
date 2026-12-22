@@ -9,7 +9,7 @@ Native macOS (14.2+) menu bar meeting recorder and transcription app built in Sw
 
 ## Highlights
 
-- **Dual-channel capture:** Local microphone (with optional macOS VoiceProcessing echo cancellation) on Left + system audio via Core Audio Process Taps (no Screen Recording permission) on Right, saved as stereo `.m4a`.
+- **Dual-channel capture:** Local microphone (shared, so it never interrupts the meeting app's own mic) on Left + system audio via Core Audio Process Taps (no Screen Recording permission) on Right, saved as stereo `.m4a`.
 - **Direct Google Calendar OAuth (multi-account):** Loopback PKCE OAuth 2.0 with refresh tokens in macOS Keychain.
 - **Persian + English code-switching:** Splits stereo channels before calling ElevenLabs Scribe v2 (`Ch0` local without diarization, `Ch1` remote with diarization) and merges utterances chronologically.
 - **Speaker attribution:** Deterministic naming for you (`Ch0`) and 1-1 calls, LLM attendee inference for 3+ speaker calls, and 1-click inline renaming in the Split-Pane Native Inspector.

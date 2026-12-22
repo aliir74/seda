@@ -78,10 +78,6 @@ public struct SettingsView: View {
             Toggle("Show 1-click prompt for ad-hoc calls", isOn: $appState.config.promptAdHocCalls)
                 .onChange(of: appState.config.promptAdHocCalls) { _, _ in appState.saveConfig() }
 
-            Toggle("Enable macOS VoiceProcessing echo cancellation on mic", isOn: $appState.config.voiceProcessingEnabled)
-                .onChange(of: appState.config.voiceProcessingEnabled) { _, _ in appState.saveConfig() }
-                .help("Prevents speaker bleed when not wearing headphones. Turn off if using Bluetooth headphones and you want raw mic capture.")
-
             if isBundledApp {
                 Toggle("Launch Seda at login", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, enabled in

@@ -2,21 +2,24 @@
 import Foundation
 import os
 
-/// Real-time coordinator owning `AVAudioEngine` (mic + optional VoiceProcessingIO AEC) and `CoreAudioTapCapture`.
+/// Real-time coordinator owning `AVAudioEngine` (mic) and `CoreAudioTapCapture`.
+///
+/// The mic is always opened as a plain shared input. Never enable voice processing here: it switches the
+/// physical mic to a voice mode for every app, which restarts the meeting app's own mic stream (people stop
+/// hearing the user) and ducks the call. `EchoWordFilter` removes speaker bleed from the transcript instead.
+/// `scripts/check-mic-sharing.sh` guards this in CI.
 private final class AudioCaptureCoordinator: @unchecked Sendable {
     private let audioEngine = AVAudioEngine()
     private let systemTap = CoreAudioTapCapture()
     private var writer: DualChannelWriter?
     private var micDownmixer: MicDownmixer?
     private var configObserver: NSObjectProtocol?
-    private var isVoiceProcessingEnabled: Bool = true
 
-    func start(outputURL: URL, voiceProcessingEnabled: Bool) throws {
-        self.isVoiceProcessingEnabled = voiceProcessingEnabled
+    func start(outputURL: URL) throws {
         let writer = try DualChannelWriter(outputURL: outputURL)
         self.writer = writer
 
-        try configureAndStartMicEngine(voiceProcessingEnabled: voiceProcessingEnabled)
+        try configureAndStartMicEngine()
 
         // Automatically recover mic capture if audio hardware changes mid-call (e.g. AirPods connect/disconnect)
         configObserver = NotificationCenter.default.addObserver(
@@ -27,7 +30,7 @@ private final class AudioCaptureCoordinator: @unchecked Sendable {
             guard let self, self.writer != nil else { return }
             self.audioEngine.inputNode.removeTap(onBus: 0)
             self.audioEngine.stop()
-            try? self.configureAndStartMicEngine(voiceProcessingEnabled: self.isVoiceProcessingEnabled)
+            try? self.configureAndStartMicEngine()
         }
 
         do {
@@ -40,33 +43,15 @@ private final class AudioCaptureCoordinator: @unchecked Sendable {
         }
     }
 
-    private func configureAndStartMicEngine(voiceProcessingEnabled: Bool) throws {
+    private func configureAndStartMicEngine() throws {
         let inputNode = audioEngine.inputNode
-        if voiceProcessingEnabled {
-            let mixer = audioEngine.mainMixerNode
-            let inputFormat = inputNode.outputFormat(forBus: 0)
-            audioEngine.connect(inputNode, to: mixer, format: inputFormat)
-            mixer.outputVolume = 0.0
-
-            do {
-                try inputNode.setVoiceProcessingEnabled(true)
-                inputNode.isVoiceProcessingAGCEnabled = false
-                inputNode.voiceProcessingOtherAudioDuckingConfiguration = AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
-                    enableAdvancedDucking: false,
-                    duckingLevel: .min
-                )
-            } catch {
-                try? inputNode.setVoiceProcessingEnabled(false)
-            }
-        }
-
         let tapFormat = inputNode.outputFormat(forBus: 0)
         // A device mid-disconnect can report 0 Hz / 0 channels; installTap raises on that format.
         // The configuration-change observer retries once the device settles.
         guard tapFormat.sampleRate > 0, tapFormat.channelCount > 0 else {
             throw AudioCaptureError.micFormatUnavailable
         }
-        // Voice processing makes the tap 3-channel; MicDownmixer takes channel 0 before resampling.
+        // Mics can be multi-channel; MicDownmixer takes channel 0 before resampling.
         self.micDownmixer = MicDownmixer(sourceFormat: tapFormat, targetSampleRate: DualChannelWriter.sampleRate)
 
         inputNode.installTap(onBus: 0, bufferSize: 2048, format: tapFormat) { [weak self] buffer, _ in
@@ -110,7 +95,7 @@ private final class AudioCaptureCoordinator: @unchecked Sendable {
 
 public protocol AudioCapturing: Sendable {
     var isRecording: Bool { get async }
-    func startRecording(to outputURL: URL, voiceProcessingEnabled: Bool) async throws
+    func startRecording(to outputURL: URL) async throws
     func setPaused(_ paused: Bool) async
     func currentLevels() async -> AudioLevelSnapshot
     func stopRecording() async throws -> URL
@@ -123,12 +108,12 @@ public actor AudioCaptureEngine: AudioCapturing {
 
     public init() {}
 
-    public func startRecording(to outputURL: URL, voiceProcessingEnabled: Bool = true) throws {
+    public func startRecording(to outputURL: URL) throws {
         guard !isRecording else {
             throw AudioCaptureError.engineAlreadyRunning
         }
         let coord = AudioCaptureCoordinator()
-        try coord.start(outputURL: outputURL, voiceProcessingEnabled: voiceProcessingEnabled)
+        try coord.start(outputURL: outputURL)
         self.coordinator = coord
         self.isRecording = true
     }

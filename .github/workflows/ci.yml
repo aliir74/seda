@@ -16,6 +16,8 @@ jobs:
         run: python3 scripts/check-type-coverage.py
       - name: No appearance-dependent colors in SedaUI views
         run: ./scripts/check-ui-colors.sh
+      - name: Mic capture never reconfigures the shared device
+        run: ./scripts/check-mic-sharing.sh
       - name: Strict Swift 6 build (warnings as errors)
         run: swift build -Xswiftc -warnings-as-errors
 

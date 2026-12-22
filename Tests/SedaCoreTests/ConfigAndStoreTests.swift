@@ -14,7 +14,7 @@ struct ConfigAndStoreTests {
 
         var config = try await manager.load()
         #expect(config.audioRetentionMode == .nextToTranscript)
-        #expect(config.voiceProcessingEnabled == true)
+        #expect(config.voiceProcessingEnabled == false)
         #expect(config.scheduledMeetingStart == .ask)
         #expect(config.autoStartScheduledMeetings == false)
 
