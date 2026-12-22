@@ -20,6 +20,42 @@ public struct ResolvedExportTarget: Sendable, Equatable {
         self.generateSummary = generateSummary
         self.matchedRuleName = matchedRuleName
     }
+
+    /// Allocate the note and audio together. A second start can have the exact same title and date.
+    /// Call immediately before moving the audio, with no suspension until the note is written.
+    func availableForRecording(_ record: MeetingRecord) throws -> Self {
+        let fm = FileManager.default
+        if let path = record.markdownPath {
+            // Re-transcription must keep the chosen suffix even if an earlier take was moved.
+            return usingNote(URL(fileURLWithPath: path))
+        }
+        var candidate = self
+        var take = 1
+        while true {
+            let audioTaken = candidate.audioTargetURL.map {
+                $0.path != record.audioPath && fm.fileExists(atPath: $0.path)
+            } ?? false
+            let note = candidate.markdownURL
+            if !audioTaken {
+                if !fm.fileExists(atPath: note.path) { return candidate }
+                // A user's prep note without a Seda transcript still gets updated in place.
+                let text = try String(contentsOf: note, encoding: .utf8)
+                if !text.contains(MarkdownExporter.transcriptStart) && !text.contains("seda_id:") { return candidate }
+            }
+            take += 1
+            let stem = markdownURL.deletingPathExtension().lastPathComponent
+            candidate = usingNote(markdownURL.deletingLastPathComponent().appendingPathComponent("\(stem)-\(take).md"))
+        }
+    }
+
+    func usingNote(_ note: URL) -> Self {
+        let audioName = note.deletingPathExtension().lastPathComponent + ".m4a"
+        let audio = audioTargetURL?.deletingLastPathComponent().appendingPathComponent(audioName)
+        let link = audioWikilink.map { ($0 as NSString).deletingLastPathComponent as NSString }
+        return Self(markdownURL: note, audioTargetURL: audio,
+                    audioWikilink: link?.appendingPathComponent(audioName),
+                    generateSummary: generateSummary, matchedRuleName: matchedRuleName)
+    }
 }
 
 public struct VaultRouter: Sendable {

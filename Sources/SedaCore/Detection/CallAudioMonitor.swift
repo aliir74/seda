@@ -19,6 +19,7 @@ public protocol CallAudioMonitoring: Sendable {
 /// `kAudioProcessPropertyIsRunningInput`) so Seda's own recording never triggers or deadlocks auto-stop.
 public struct CallAudioMonitor: CallAudioMonitoring {
     public static let defaultBundlePrefixes: [String] = [
+        "com.ardia.browser",
         "com.google.Chrome",
         "company.thebrowser.Browser",
         "com.apple.Safari",

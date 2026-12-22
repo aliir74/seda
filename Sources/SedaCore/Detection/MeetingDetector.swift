@@ -23,7 +23,7 @@ public enum MeetingDetectorAction: Sendable, Equatable {
 /// - Active calendar event (from 5 min before its start) + target call app mic active ->
 ///   ask "Start recording?" once (default), auto-start, or nothing, per `config.scheduledMeetingStart`
 /// - No calendar event + target call app mic active for >5s -> 1-click ad-hoc prompt
-/// - Target call app mic inactive for >hangupSilenceTimeoutSeconds -> auto-stop recording
+/// - Once a call mic is seen, continuous inactivity for hangupSilenceTimeoutSeconds -> auto-stop
 /// - Manual stop or "Don't record" -> no start or prompt for that calendar event and no ad-hoc prompt
 ///   until the call ends (call audio quiet for hangupSilenceTimeoutSeconds); other events in the same
 ///   call still start or prompt
@@ -31,6 +31,9 @@ public actor MeetingDetector {
     public private(set) var state: MeetingDetectorState = .idle
     private var adHocMicStartedAt: Date?
     private var micInactiveSince: Date?
+    // A manual recording may be in person, in an unknown app, or started before joining.
+    // No call observed yet is different from a call hanging up.
+    private var observedCall = false
     private var dismissedAdHocUntil: Date?
     /// Events the user stopped by hand; they must not auto-start again during the same call.
     public private(set) var suppressedEventIds: Set<String> = []
@@ -126,16 +129,18 @@ public actor MeetingDetector {
                 return [action]
             }
             if config.scheduledMeetingStart == .autoStart {
-                state = .recordingScheduled(event: event)
+                beginRecording(.recordingScheduled(event: event), observedCall: true)
                 return [.clearPrompt, .startScheduledRecording(event)]
             }
             return []
 
         case .recordingScheduled, .recordingAdHoc:
             if isCallAudioActive {
+                observedCall = true
                 micInactiveSince = nil
                 return []
             }
+            guard observedCall else { return [] }
             if micInactiveSince == nil {
                 micInactiveSince = now
                 return []
@@ -158,8 +163,7 @@ public actor MeetingDetector {
     private func scheduledAction(for event: CalendarEventContext, config: SedaConfig) -> MeetingDetectorAction? {
         switch config.scheduledMeetingStart {
         case .autoStart:
-            adHocMicStartedAt = nil
-            state = .recordingScheduled(event: event)
+            beginRecording(.recordingScheduled(event: event), observedCall: true)
             return .startScheduledRecording(event)
         case .ask:
             adHocMicStartedAt = nil
@@ -182,9 +186,7 @@ public actor MeetingDetector {
     }
 
     public func acceptAdHocRecording(title: String = "Ad-hoc Meeting") {
-        adHocMicStartedAt = nil
-        micInactiveSince = nil
-        state = .recordingAdHoc(title: title)
+        beginRecording(.recordingAdHoc(title: title), observedCall: true)
     }
 
     public func dismissAdHocPrompt(now: Date, snoozeSeconds: TimeInterval = 300) {
@@ -194,13 +196,20 @@ public actor MeetingDetector {
     }
 
     public func manualStart(title: String = "Manual Recording", event: CalendarEventContext? = nil) {
+        // Accepting a prompt counts as detection even if the call ends before the next poll.
+        if let event {
+            let prompted = state == .promptingScheduled(event: event)
+            beginRecording(.recordingScheduled(event: event), observedCall: prompted)
+        } else {
+            beginRecording(.recordingAdHoc(title: title), observedCall: false)
+        }
+    }
+
+    private func beginRecording(_ recording: MeetingDetectorState, observedCall: Bool) {
         adHocMicStartedAt = nil
         micInactiveSince = nil
-        if let event {
-            state = .recordingScheduled(event: event)
-        } else {
-            state = .recordingAdHoc(title: title)
-        }
+        self.observedCall = observedCall
+        state = recording
     }
 
     /// One empty audio poll is not a hang-up: wait out the same silence window that auto-stop uses.

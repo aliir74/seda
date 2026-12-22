@@ -32,6 +32,69 @@ private final class RecordingHookRunner: PostExportHookRunning, @unchecked Senda
 
 @Suite("MeetingPipeline end-to-end orchestration")
 struct MeetingPipelineTests {
+    @Test("An existing note or audio file alone reserves the name, but a prep note can receive its first transcript")
+    func collisionsWithoutBothFiles() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let config = SedaConfig(defaultOutputFolder: dir.path, defaultFilenameTemplate: "{{slug}}.md")
+        let take = MeetingRecord(title: "Sync", startedAt: Date())
+        let route = VaultRouter().resolve(meeting: take, config: config)
+        try Data("my prep".utf8).write(to: route.markdownURL)
+        #expect(try route.availableForRecording(take) == route)
+        let audio = try #require(route.audioTargetURL)
+        try Data([1]).write(to: audio)
+        let second = try route.availableForRecording(take)
+        #expect(second.audioWikilink == "sync-2.m4a")
+        try MarkdownExporter().export(meeting: take, to: second.markdownURL, audioWikilink: nil)
+        let third = try route.availableForRecording(take)
+        #expect(third.markdownURL.lastPathComponent == "sync-3.md")
+        #expect(third.audioWikilink == "sync-3.m4a")
+        #expect(try Data(contentsOf: audio) == Data([1]))
+    }
+
+    @Test("Repeated starts keep each audio file, transcript, and link through rename and re-transcription")
+    func repeatedStarts() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let config = SedaConfig(routingRules: [
+            RoutingRule(name: "Test", outputFolder: dir.path, filenameTemplate: "{{slug}}.md", audioSubfolder: "Audio")
+        ])
+        let pipeline = MeetingPipeline(
+            store: MeetingStore(baseDirectory: dir.appendingPathComponent("store")),
+            sttProvider: MockSTT(result: TranscriptResult(engineName: "test", utterances: [
+                Utterance(speakerId: "ch0_local", startTime: 0, endTime: 1, text: "hi", channel: 0)
+            ], durationSeconds: 1)), llmProviderFactory: { _ in nil }
+        )
+        var recordings: [MeetingRecord] = []
+        for i in 1...3 {
+            let audio = dir.appendingPathComponent("take\(i).m4a")
+            try Data([UInt8(i)]).write(to: audio)
+            let take = try await pipeline.processCompletedRecording(
+                meeting: MeetingRecord(title: "Standup", startedAt: Date()), recordedAudioURL: audio, config: config
+            )
+            recordings.append(take)
+        }
+        #expect(Set(recordings.compactMap(\.audioPath)).count == 3)
+        #expect(Set(recordings.compactMap(\.markdownPath)).count == 3)
+        #expect(recordings[0].markdownPath?.hasSuffix("/standup.md") == true)
+        for (index, take) in recordings.enumerated() {
+            let audio = URL(fileURLWithPath: try #require(take.audioPath))
+            let note = URL(fileURLWithPath: try #require(take.markdownPath))
+            #expect(try Data(contentsOf: audio) == Data([UInt8(index + 1)]))
+            let link = "[[Audio/\(audio.lastPathComponent)]]"
+            let text = try String(contentsOf: note, encoding: .utf8)
+            #expect(text.contains(take.id.uuidString))
+            #expect(text.contains(link))
+            _ = try await pipeline.renameSpeaker(meetingId: take.id, speakerId: "ch0_local", newName: "Test", config: config)
+            #expect(try String(contentsOf: note, encoding: .utf8).contains(link))
+            let retry = try await pipeline.retranscribe(meetingId: take.id, config: config)
+            #expect(retry.markdownPath == take.markdownPath)
+            #expect(retry.audioPath == take.audioPath)
+        }
+    }
+
     @Test("Processes recording -> co-locates .m4a in vault -> runs hook -> surgical speaker rename updates .md")
     func endToEndPipelineAndSurgicalRename() async throws {
         let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

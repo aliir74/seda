@@ -9,10 +9,61 @@ struct MeetingDetectorTests {
         let monitor = CallAudioMonitor()
         #expect(monitor.matchesTargetBundle("com.google.Chrome"))
         #expect(monitor.matchesTargetBundle("com.google.Chrome.helper.renderer"))
+        #expect(monitor.matchesTargetBundle("com.ardia.browser"))
+        #expect(monitor.matchesTargetBundle("com.ardia.browser.helper"))
+        #expect(!monitor.matchesTargetBundle("com.ardia.browserother"))
         #expect(monitor.matchesTargetBundle("com.hnc.Discord.helper"))
         #expect(monitor.matchesTargetBundle("com.apple.Safari"))
         #expect(!monitor.matchesTargetBundle("com.apple.Siri"))
         #expect(!monitor.matchesTargetBundle("com.aliirani.seda"))
+    }
+
+    @Test("Ardia's audio helper triggers the scheduled prompt, stays active through the timeout, then hangs up")
+    func ardiaCall() async {
+        let detector = MeetingDetector()
+        let config = SedaConfig()
+        let now = Date()
+        let event = CalendarEventContext(eventId: "a", accountEmail: "a@b.com", calendarId: "primary",
+                                         calendarName: "Work", title: "Sync", startDate: now, endDate: now.addingTimeInterval(900))
+        let helper = ActiveCallProcess(pid: 42, bundleId: "com.ardia.browser.helper")
+        let active = [helper].filter { CallAudioMonitor().matchesTargetBundle($0.bundleId) }
+        func tick(_ second: Double, _ processes: [ActiveCallProcess]) async -> [MeetingDetectorAction] {
+            await detector.tick(now: now.addingTimeInterval(second), activeProcesses: processes, calendarEvents: [event], config: config)
+        }
+        #expect(await tick(0, active) == [.promptScheduledRecording(event)])
+        await detector.manualStart(title: event.title, event: event)
+        #expect(await tick(1, active).isEmpty)
+        #expect(await tick(24, active).isEmpty)
+        #expect(await tick(25, []).isEmpty)
+        #expect(await tick(44, []).isEmpty)
+        #expect(await tick(45, []) == [.stopRecording])
+        #expect(await tick(50, active) == [.promptScheduledRecording(event)])
+    }
+
+    @Test("Manual Record can't hang up a call it never saw, including a second recording after a detected call")
+    func manualRecordingWithoutDetectedCall() async {
+        let detector = MeetingDetector()
+        let now = Date()
+        let config = SedaConfig()
+        let event = CalendarEventContext(eventId: "a", accountEmail: "a@b.com", calendarId: "primary",
+                                         calendarName: "Work", title: "Sync", startDate: now, endDate: now.addingTimeInterval(900))
+        func tick(_ second: Double, active: Bool = false) async -> [MeetingDetectorAction] {
+            let calls = active ? [ActiveCallProcess(pid: 42, bundleId: "com.google.Chrome")] : []
+            return await detector.tick(now: now.addingTimeInterval(second), activeProcesses: calls, calendarEvents: [event], config: config)
+        }
+        await detector.manualStart(event: event)
+        #expect(await tick(0).isEmpty)
+        #expect(await tick(60).isEmpty)
+        #expect(await detector.state == .recordingScheduled(event: event))
+        #expect(await tick(61, active: true).isEmpty)
+        #expect(await tick(70).isEmpty)
+        #expect(await tick(90) == [.stopRecording])
+        await detector.manualStart()
+        #expect(await tick(91).isEmpty)
+        #expect(await tick(150).isEmpty)
+        #expect(await detector.state == .recordingAdHoc(title: "Manual Recording"))
+        await detector.manualStop()
+        #expect(await detector.state == .idle)
     }
 
     @Test("Auto-starts on scheduled calendar event + active Chrome mic and auto-stops after hangup timeout")

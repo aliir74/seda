@@ -83,13 +83,14 @@ public actor MeetingPipeline {
             }
             record.notices = notices.isEmpty ? nil : notices
 
-            let target = router.resolve(meeting: record, config: config)
+            let route = router.resolve(meeting: record, config: config)
 
-            if target.generateSummary, let llm {
+            if route.generateSummary, let llm {
                 record.summaryMarkdown = try? await summarizer.summarize(meeting: record, llm: llm)
             }
 
             // Apply audio retention mode (default: move .m4a next to transcript in vault)
+            let target = try route.availableForRecording(record)
             let finalAudioURL = try applyAudioRetention(
                 sourceAudioURL: recordedAudioURL,
                 target: target,
@@ -142,7 +143,7 @@ public actor MeetingPipeline {
         }
         if let mdPath = updated.markdownPath {
             let mdURL = URL(fileURLWithPath: mdPath)
-            let target = router.resolve(meeting: updated, config: config)
+            let target = router.resolve(meeting: updated, config: config).usingNote(mdURL)
             let wikilink = updated.audioPath != nil ? target.audioWikilink : nil
             try exporter.export(meeting: updated, to: mdURL, audioWikilink: wikilink)
         }
@@ -175,9 +176,7 @@ public actor MeetingPipeline {
                 return dest
             }
             try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if fm.fileExists(atPath: dest.path) {
-                try fm.removeItem(at: dest)
-            }
+            // A destination that appeared after allocation belongs to someone else. Fail safely.
             try fm.moveItem(at: sourceAudioURL, to: dest)
             return dest
 

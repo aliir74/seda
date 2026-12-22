@@ -9,6 +9,8 @@ Native macOS (14.2+) menu bar meeting recorder and transcription app built in Sw
 
 ## Highlights
 
+- **Call detection:** Seda asks before recording scheduled meetings by default. It recognizes mic activity from Ardia, Chrome, Arc, Safari, Zoom, Slack, Discord and Teams. After detecting a call it stops when the call mic stays inactive for 20 seconds by default. If you press Record and no call is detected, press Stop to finish.
+- **Repeat recordings:** Record the same meeting again and Seda saves a separate audio file and note with a numbered suffix. Renaming a speaker or transcribing again keeps that recording's files together.
 - **Dual-channel capture:** Local microphone (shared, so it never interrupts the meeting app's own mic) on Left + system audio via Core Audio Process Taps (no Screen Recording permission) on Right, saved as stereo `.m4a`.
 - **Direct Google Calendar OAuth (multi-account):** Loopback PKCE OAuth 2.0 with refresh tokens in macOS Keychain.
 - **Persian + English code-switching:** Splits stereo channels before calling ElevenLabs Scribe v2 (`Ch0` local without diarization, `Ch1` remote with diarization) and merges utterances chronologically.
