@@ -315,7 +315,7 @@ struct RecordingIndicatorTests {
         noop.meetingDidReachScheduledEnd(appState: state, title: "x", endedAt: Date())
         noop.recordingDidStop()
         SedaNotifications.post(identifier: "t", title: "t", body: "t") // no-op outside .app
-        SedaNotifications.requestAuthorization()
+        SedaNotifications.configure()
     }
 
     @MainActor

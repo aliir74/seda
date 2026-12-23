@@ -1,0 +1,26 @@
+#!/bin/bash
+# Sign two distinct builds with an isolated test identity. Each build must
+# satisfy the first one's designated requirement without sharing a code hash.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export SEDA_SIGNING_DIR="$tmp/identity"
+unset CODESIGN_IDENTITY
+app="$tmp/Seda.app"
+ditto .build/Seda.app "$app"
+./scripts/sign-app.sh "$app"
+first=$(codesign -d -r- "$app" 2>&1 | sed -n 's/^designated => //p')
+hash() { codesign -dv --verbose=4 "$app" 2>&1 | sed -n 's/^CDHash=//p'; }
+original=$(hash)
+test -n "$original" && test -n "$first" || exit 1
+/usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 99999' "$app/Contents/Info.plist"
+./scripts/sign-app.sh "$app"
+test "$original" != "$(hash)"
+codesign --verify --strict -R="$first" "$app"
+codesign --force --sign - "$app"
+if codesign --verify -R="$first" "$app" 2>/dev/null; then
+    echo "An ad hoc build unexpectedly matched the previous identity." >&2
+    exit 1
+fi
+echo "Updated bundle retained its signing identity. Ad hoc replacement rejected."

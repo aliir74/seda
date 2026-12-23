@@ -44,9 +44,11 @@ public enum SedaSnapshotRenderer {
         }
         renderView(ReviewWindowView(appState: appState), size: NSSize(width: 960, height: 620), to: dir.appendingPathComponent("review-after.png"))
 
-        renderView(SettingsView(appState: appState), size: NSSize(width: 560, height: 420), to: dir.appendingPathComponent("settings.png"))
+        renderView(SettingsView(appState: appState), size: NSSize(width: 740, height: 500), to: dir.appendingPathComponent("settings.png"))
 
-        renderView(SettingsView(appState: appState, initialTab: 2), size: NSSize(width: 640, height: 460), to: dir.appendingPathComponent("settings-vault-after.png"), windowAppearance: .aqua)
+        renderView(SettingsView(appState: appState, initialTab: 2), size: NSSize(width: 740, height: 500), to: dir.appendingPathComponent("settings-vault-after.png"), windowAppearance: .aqua)
+
+        renderView(SettingsView(appState: appState, initialTab: 5), size: NSSize(width: 740, height: 500), to: dir.appendingPathComponent("settings-permissions.png"))
 
         // Light theme
         appState.isRecording = true
@@ -59,7 +61,7 @@ public enum SedaSnapshotRenderer {
         )
         appState.isRecording = false
         renderView(ReviewWindowView(appState: appState), size: NSSize(width: 960, height: 620), to: dir.appendingPathComponent("review-light.png"), windowAppearance: .aqua)
-        renderView(SettingsView(appState: appState), size: NSSize(width: 640, height: 460), to: dir.appendingPathComponent("settings-light.png"), windowAppearance: .aqua)
+        renderView(SettingsView(appState: appState), size: NSSize(width: 740, height: 500), to: dir.appendingPathComponent("settings-light.png"), windowAppearance: .aqua)
         return true
     }
 

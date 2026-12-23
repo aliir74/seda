@@ -132,7 +132,7 @@ public final class AppState {
         self.recordingIndicator = recordingIndicator
         self.automationLauncher = automationLauncher
         // At launch, not after bootstrap: the foreground-banner delegate must exist before the first recording.
-        requestNotificationPermissionIfBundled()
+        configureNotificationsIfBundled()
 
         if isDemoMode {
             let demo = DemoFixtures.makeSampleMeetings()
@@ -505,11 +505,12 @@ public final class AppState {
         guard settings.enabled, !isDemoMode else { return }
         do {
             let result = try await automationLauncher.launch(meeting: meeting, settings: settings)
-            let suffix = result.output.isEmpty ? "" : " \(result.output)"
+            let banner = AutomationBanner(meetingTitle: meeting.title, result: result)
             SedaNotifications.post(
                 identifier: "seda-automation-\(meeting.id.uuidString)",
-                title: "Sent to \(result.target.displayName)",
-                body: "\(meeting.title)\(suffix)"
+                title: banner.title,
+                body: banner.body,
+                threadURL: banner.threadURL
             )
         } catch {
             statusBannerMessage = "\(settings.target.displayName) launch failed: \(error.localizedDescription)"
@@ -701,9 +702,9 @@ public final class AppState {
         }
     }
 
-    private func requestNotificationPermissionIfBundled() {
+    private func configureNotificationsIfBundled() {
         SedaNotifications.onRecordingPromptAnswered = { [weak self] answer in self?.handlePromptAnswer(answer) }
-        SedaNotifications.requestAuthorization()
+        SedaNotifications.configure()
     }
 
     private func postAdHocNotificationIfBundled(bundleId: String) {

@@ -106,20 +106,20 @@ struct SedaUIViewTests {
             to: tmp.appendingPathComponent("avatars.png")
         )
 
-        // 6. SettingsView across ALL 5 tabs + needsReauth + retention modes
+        // 6. SettingsView across all tabs + needsReauth + retention modes
         demoState.config.googleAccounts = [GoogleAccountConfig(email: "ali@ovou.com", needsReauth: true)]
         demoState.config.automation = MeetingAutomationSettings(enabled: true, target: .claudeCode, launchCommand: "claude")
-        for tab in 0...4 {
+        for tab in 0...5 {
             SedaSnapshotRenderer.renderView(
                 SettingsView(appState: demoState, initialTab: tab),
-                size: NSSize(width: 560, height: 420),
+                size: NSSize(width: 740, height: 500),
                 to: tmp.appendingPathComponent("settings-tab-\(tab).png")
             )
         }
         demoState.config.audioRetentionMode = .appSupport(retentionDays: 30)
-        SedaSnapshotRenderer.renderView(SettingsView(appState: demoState, initialTab: 2), size: NSSize(width: 560, height: 420), to: tmp.appendingPathComponent("settings-appsup.png"))
+        SedaSnapshotRenderer.renderView(SettingsView(appState: demoState, initialTab: 2), size: NSSize(width: 740, height: 500), to: tmp.appendingPathComponent("settings-appsup.png"))
         demoState.config.audioRetentionMode = .deleteAfterTranscription
-        SedaSnapshotRenderer.renderView(SettingsView(appState: demoState, initialTab: 2), size: NSSize(width: 560, height: 420), to: tmp.appendingPathComponent("settings-del.png"))
+        SedaSnapshotRenderer.renderView(SettingsView(appState: demoState, initialTab: 2), size: NSSize(width: 740, height: 500), to: tmp.appendingPathComponent("settings-del.png"))
 
         // 7. ReviewWindowView search filter & speakerRenamePopover
         let searchState = AppState(isDemoMode: true)

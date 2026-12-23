@@ -17,15 +17,21 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.7.3</string>
+    <string>0.8.0</string>
     <key>CFBundleVersion</key>
-    <string>14</string>
+    <string>15</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.2</string>
     <key>LSUIElement</key>
     <true/>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>Seda uses your selected folders to save meeting notes and recordings and run your automation.</string>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>Seda uses your selected folders to save meeting notes and recordings and run your automation.</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>Seda uses your selected folders to save meeting notes and recordings and run your automation.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Seda records your microphone as Channel 0 so you are accurately attributed in meeting transcripts.</string>
     <key>NSAudioCaptureUsageDescription</key>

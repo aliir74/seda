@@ -18,6 +18,16 @@ Native macOS (14.2+) menu bar meeting recorder and transcription app built in Sw
 - **Surgical Obsidian export:** Routes transcripts by calendar/title rules, co-locates `.m4a` beside the markdown file by default (configurable), and updates frontmatter + fenced transcript blocks in place without touching your manual notes.
 - **After-meeting automation (optional):** Settings → Automation hands each finished recording to an AI agent with your own prompt: a new T3 Code thread (runs `t3-dispatch` in the background by default), or an interactive Claude Code or Codex session in Terminal. Placeholders such as `{{transcript_path}}` and `{{audio_path}}` fill in the meeting; the launch command is editable.
 
+## Permissions
+
+Open **Settings → Permissions** to request microphone access and notifications. If you already declined, use the row’s Settings button to change the decision in macOS. Click a T3 handoff notification to open the thread. The banner shows the meeting title only.
+
+Play sound in another app and click **Test** to request system audio access. The test discards samples and stops within three seconds of capture. Silence alone cannot tell Seda whether access was denied. **Check** requests access to a configured folder and checks that it is writable without creating a file.
+
+### Keeping access across updates
+
+Build on the same Mac with the same signing identity. You may have to approve access once after switching from an older ad hoc build. For distribution, set `CODESIGN_IDENTITY` to your Developer ID Application identity. Without it, the build script creates a self-signed identity in `~/Library/Application Support/Seda Signing` and reuses it for future builds. Keep that folder private and back it up securely. The key stays outside the app. Local signing does not provide Apple notarization.
+
 ## Build, Test & Quality Gates
 
 ```bash

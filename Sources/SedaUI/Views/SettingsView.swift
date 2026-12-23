@@ -39,8 +39,12 @@ public struct SettingsView: View {
             automationTab
                 .tabItem { Label("Automation", systemImage: "sparkles") }
                 .tag(4)
+            PermissionsView(appState: appState)
+                .tabItem { Label("Permissions", systemImage: "hand.raised") }
+                .tag(5)
         }
-        .frame(width: 640, height: 460)
+        .frame(width: 740, height: 500)
+        .foregroundStyle(SedaTheme.textPrimary)
         .onAppear {
             elevenLabsKey = appState.loadSecret(.elevenLabsAPIKey)
             llmKey = appState.loadSecret(.llmAPIKey(appState.config.llm.provider))
