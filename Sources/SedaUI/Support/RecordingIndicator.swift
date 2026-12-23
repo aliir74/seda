@@ -349,12 +349,15 @@ public enum SedaNotifications {
         guard isRunningInsideAppBundle else { return false }
         if let pendingRequest { return await pendingRequest.value }
         let request = Task.detached {
-            let center = UNUserNotificationCenter.current()
-            let settings = await center.notificationSettings()
-            if settings.authorizationStatus == .notDetermined {
+            switch await AccessStatus.currentNotifications() {
+            case .unrequested:
+                let center = UNUserNotificationCenter.current()
                 return (try? await center.requestAuthorization(options: [.alert, .sound])) == true
+            case .allowed, .quiet:
+                return true
+            default:
+                return false
             }
-            return settings.authorizationStatus != .denied
         }
         pendingRequest = request
         defer { pendingRequest = nil }

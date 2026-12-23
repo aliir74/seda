@@ -4,7 +4,7 @@ import os
 import SedaCore
 import UserNotifications
 
-enum AccessStatus: String {
+enum AccessStatus: String, Sendable {
     case unknown = "Not checked"
     case checking = "Checking…"
     case unrequested = "Not requested"
@@ -26,6 +26,20 @@ enum AccessStatus: String {
         case .denied: .denied
         case .restricted: .restricted
         @unknown default: .unavailable
+        }
+    }
+
+    /// Older SDKs don't mark UNNotificationSettings as Sendable. Reduce it
+    /// to a value inside the callback before returning to the main actor.
+    static func currentNotifications() async -> Self {
+        guard SedaNotifications.isRunningInsideAppBundle else { return .unavailable }
+        return await withCheckedContinuation { continuation in
+            UNUserNotificationCenter.current().getNotificationSettings { settings in
+                continuation.resume(returning: notifications(
+                    settings.authorizationStatus,
+                    showsAlerts: settings.alertSetting != .disabled && settings.alertStyle != .none
+                ))
+            }
         }
     }
 

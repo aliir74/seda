@@ -31,6 +31,7 @@ struct PermissionsAndBannerTests {
             let result = AutomationBanner(meetingTitle: "Review", result: .init(target: target, output: "https://example.org/t"))
             #expect((result.threadURL != nil) == (target == .t3Code))
         }
+        #expect(await AccessStatus.currentNotifications() == .unavailable)
         #expect(await SedaNotifications.requestAuthorization() == false)
     }
 

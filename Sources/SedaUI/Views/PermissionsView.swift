@@ -2,7 +2,6 @@ import AppKit
 import AVFoundation
 import SedaCore
 import SwiftUI
-import UserNotifications
 
 struct PermissionsView: View {
     let appState: AppState
@@ -103,11 +102,7 @@ struct PermissionsView: View {
             return
         }
         microphone = .microphone(AVCaptureDevice.authorizationStatus(for: .audio))
-        let settings = await UNUserNotificationCenter.current().notificationSettings()
-        notifications = .notifications(
-            settings.authorizationStatus,
-            showsAlerts: settings.alertSetting != .disabled && settings.alertStyle != .none
-        )
+        notifications = await AccessStatus.currentNotifications()
     }
 
     private func row(_ name: String, _ detail: String, icon: String, status: AccessStatus,
