@@ -104,7 +104,10 @@ struct PermissionsView: View {
         }
         microphone = .microphone(AVCaptureDevice.authorizationStatus(for: .audio))
         let settings = await UNUserNotificationCenter.current().notificationSettings()
-        notifications = .notifications(settings.authorizationStatus)
+        notifications = .notifications(
+            settings.authorizationStatus,
+            showsAlerts: settings.alertSetting != .disabled && settings.alertStyle != .none
+        )
     }
 
     private func row(_ name: String, _ detail: String, icon: String, status: AccessStatus,

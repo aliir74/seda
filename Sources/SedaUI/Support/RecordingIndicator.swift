@@ -268,7 +268,7 @@ struct AutomationBanner {
         let line = output.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: line, encodingInvalidCharacters: false),
               let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
-              url.scheme == "https" || (url.scheme == "http" && ["localhost", "127.0.0.1", "[::1]"].contains(host))
+              url.scheme == "https" || (url.scheme == "http" && ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host))
         else { return nil }
         return url
     }

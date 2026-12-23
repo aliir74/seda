@@ -13,6 +13,8 @@ struct PermissionsAndBannerTests {
         #expect(banner.body == "Design review")
         let destination = try #require(banner.threadURL)
         #expect(destination.absoluteString == link)
+        let ipv6 = "http://[::1]:3773/env/thread"
+        #expect(AutomationBanner.destination(ipv6)?.absoluteString == ipv6)
         var opened: [URL] = []
         for action in [UNNotificationDismissActionIdentifier, UNNotificationDefaultActionIdentifier] {
             SedaNotifications.handleResponse(actionIdentifier: action, recordingId: nil,
@@ -40,6 +42,8 @@ struct PermissionsAndBannerTests {
         #expect(AccessStatus.notifications(.authorized) == .allowed)
         #expect(AccessStatus.notifications(.notDetermined) == .unrequested)
         #expect(AccessStatus.notifications(.denied) == .denied)
+        #expect(AccessStatus.notifications(.authorized, showsAlerts: false) == .quiet)
+        #expect(AccessStatus.notifications(.denied, showsAlerts: false) == .denied)
         #expect(AccessStatus.notifications(.provisional) == .quiet)
         #expect(!SystemAudioCheck.hasSignal([0,0,0]))
         #expect(SystemAudioCheck.hasSignal([0,-0.1,0]))

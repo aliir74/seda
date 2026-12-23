@@ -29,10 +29,10 @@ enum AccessStatus: String {
         }
     }
 
-    static func notifications(_ status: UNAuthorizationStatus) -> Self {
+    static func notifications(_ status: UNAuthorizationStatus, showsAlerts: Bool = true) -> Self {
         switch status {
         case .notDetermined: .unrequested
-        case .authorized: .allowed
+        case .authorized: showsAlerts ? .allowed : .quiet
         case .provisional: .quiet
         case .denied: .denied
         @unknown default: .unavailable

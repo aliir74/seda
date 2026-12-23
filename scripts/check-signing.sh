@@ -10,6 +10,11 @@ unset CODESIGN_IDENTITY
 app="$tmp/Seda.app"
 ditto .build/Seda.app "$app"
 ./scripts/sign-app.sh "$app"
+test "$(stat -f '%Lp' "$app/Contents/_CodeSignature/CodeResources")" = 644 || {
+    echo "The signature must be readable by all users of the installed app." >&2
+    exit 1
+}
+test "$(stat -f '%Lp' "$SEDA_SIGNING_DIR/key.pem")" = 600
 first=$(codesign -d -r- "$app" 2>&1 | sed -n 's/^designated => //p')
 hash() { codesign -dv --verbose=4 "$app" 2>&1 | sed -n 's/^CDHash=//p'; }
 original=$(hash)
