@@ -23,7 +23,8 @@ jobs:
 
   test-and-coverage:
     name: Unit + UI Test Coverage
-    runs-on: macos-15
+    # Split PR jobs across runner pools. The strict build and main stay on ARM.
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-15' }}
     steps:
       - uses: actions/checkout@v4
       - name: Run Swift Testing suite with coverage and enforce thresholds
