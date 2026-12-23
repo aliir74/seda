@@ -9,6 +9,17 @@ export SEDA_SIGNING_DIR="$tmp/identity"
 unset CODESIGN_IDENTITY
 app="$tmp/Seda.app"
 ditto .build/Seda.app "$app"
+# Exercise the first-build path separately from reuse. A different common name
+# must still work when the certificate and key are paired in the signing folder.
+mkdir -m 700 "$tmp/alternate"
+(
+    umask 077
+    /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 \
+        -subj '/CN=Seda CI Fixture' -addext 'basicConstraints=critical,CA:FALSE' \
+        -addext 'keyUsage=critical,digitalSignature' -addext 'extendedKeyUsage=critical,codeSigning' \
+        -keyout "$tmp/alternate/key.pem" -out "$tmp/alternate/cert.pem"
+)
+SEDA_SIGNING_DIR="$tmp/alternate" ./scripts/sign-app.sh "$app"
 ./scripts/sign-app.sh "$app"
 test "$(stat -f '%Lp' "$app/Contents/_CodeSignature/CodeResources")" = 644 || {
     echo "The signature must be readable by all users of the installed app." >&2

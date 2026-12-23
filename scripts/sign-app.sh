@@ -54,16 +54,31 @@ PYTHON
         exit 1
     fi
     /usr/bin/openssl x509 -in "$dir/cert.pem" -checkend 0 -noout
+    # codesign accepts the certificate fingerprint as an unambiguous identity.
+    # Avoid name-based identity preferences on headless build machines.
+    fingerprint=$(/usr/bin/openssl x509 -in "$dir/cert.pem" -noout -sha1 -fingerprint |
+        cut -d= -f2 | tr -d ':')
+    [[ "$fingerprint" =~ ^[[:xdigit:]]{40}$ ]] || { echo "Invalid signing fingerprint" >&2; exit 1; }
     password=$(/usr/bin/openssl rand -hex 32)
     /usr/bin/openssl pkcs12 -export -inkey "$dir/key.pem" -in "$dir/cert.pem" \
         -out "$tmp/sign.p12" -passout "pass:$password"
     security create-keychain -p "$password" "$kc"
     security unlock-keychain -p "$password" "$kc"
-    security import "$tmp/sign.p12" -k "$kc" -P "$password" -T /usr/bin/codesign
-    security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$kc" >/dev/null
+    security import "$tmp/sign.p12" -f pkcs12 -k "$kc" -P "$password" -T /usr/bin/codesign
+    # The isolated keychain contains just the imported pair. Select its private
+    # key directly, without depending on the importer's sign capability flag.
+    echo "Configuring codesign access in the temporary keychain"
+    security set-key-partition-list -S apple-tool:,apple: -t private -k "$password" "$kc" >/dev/null
+    # codesign also consults the user search list when building the chain.
+    # Set it explicitly only on GitHub's disposable build VMs.
+    if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+        security list-keychains -d user -s "$kc"
+    fi
     # Keep the private key restricted but let all users read the app's signature.
     umask "$previous_umask"
-    codesign --force --keychain "$kc" --sign 'Seda Local Signing' "$app"
+    echo "Signing with the imported certificate"
+    codesign --force --keychain "$kc" --sign "$fingerprint" "$app"
+    codesign --verify --strict -R="certificate leaf = H\"$fingerprint\"" "$app"
     chmod 644 "$app/Contents/_CodeSignature/CodeResources"
 fi
 codesign --verify --strict "$app"
