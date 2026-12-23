@@ -22,7 +22,7 @@ jobs:
       - name: Strict Swift 6 ARM64 build (warnings as errors)
         run: |
           swift build --arch arm64 -Xswiftc -warnings-as-errors
-          xcrun lipo -verify_arch arm64 "$(swift build --arch arm64 --show-bin-path)/SedaApp"
+          xcrun lipo "$(swift build --arch arm64 --show-bin-path)/SedaApp" -verify_arch arm64
 
   test-and-coverage:
     name: Unit + UI Test Coverage
