@@ -7,9 +7,10 @@ on:
     branches: [main]
 
 jobs:
+  # PRs use the Intel pool to avoid ARM runner shortages. Main runs natively on ARM.
   type-coverage:
     name: Type Coverage (>= 99%)
-    runs-on: macos-15
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-15' }}
     steps:
       - uses: actions/checkout@v4
       - name: Check Swift 6 strict type coverage (>= 99%)
@@ -18,15 +19,19 @@ jobs:
         run: ./scripts/check-ui-colors.sh
       - name: Mic capture never reconfigures the shared device
         run: ./scripts/check-mic-sharing.sh
-      - name: Strict Swift 6 build (warnings as errors)
-        run: swift build -Xswiftc -warnings-as-errors
+      - name: Strict Swift 6 ARM64 build (warnings as errors)
+        run: |
+          swift build --arch arm64 -Xswiftc -warnings-as-errors
+          xcrun lipo "$(swift build --arch arm64 --show-bin-path)/SedaApp" -verify_arch arm64
 
   test-and-coverage:
     name: Unit + UI Test Coverage
-    runs-on: macos-15
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-15' }}
     steps:
       - uses: actions/checkout@v4
       - name: Run Swift Testing suite with coverage and enforce thresholds
         run: ./scripts/check-coverage.sh
       - name: Verify Seda.app bundle builds cleanly
         run: ./scripts/build-app.sh
+      - name: Verify updates keep the same signing identity
+        run: ./scripts/check-signing.sh

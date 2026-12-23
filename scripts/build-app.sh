@@ -38,7 +38,5 @@ if [[ ! -s "${RESOURCES_DIR}/${ICON_NAME}.icns" ]]; then
   exit 1
 fi
 
-SIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
-codesign --force --deep --sign "${SIGN_IDENTITY}" "${APP_BUNDLE}"
-
-echo "Built ${APP_BUNDLE} as $(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "${PLIST}") (signed with: ${SIGN_IDENTITY})"
+"$ROOT_DIR/scripts/sign-app.sh" "$APP_BUNDLE"
+echo "Built ${APP_BUNDLE} as $(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "${PLIST}")"

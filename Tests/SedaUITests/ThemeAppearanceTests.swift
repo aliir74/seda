@@ -57,6 +57,14 @@ struct ThemeAppearanceTests {
     }
 
     @MainActor
+    @Test("Permissions follows the theme")
+    func permissionsFollowTheme() throws {
+        let state = AppState(isDemoMode: true)
+        try Self.expectFollowsTheme(PermissionsView(appState: state), size: NSSize(width: 740, height: 500),
+                                    name: "permissions", fillsBackground: true)
+    }
+
+    @MainActor
     @Test("RecordingPanelView follows the theme")
     func recordingPanelFollowsTheme() throws {
         let state = AppState(isDemoMode: true)

@@ -1,4 +1,5 @@
 import AppKit
+import SedaCore
 import SwiftUI
 import UserNotifications
 
@@ -251,6 +252,28 @@ public struct NoopRecordingIndicator: RecordingIndicatorPresenting {
     public func recordingDidStop() {}
 }
 
+/// The command's stdout may contain diagnostic text or private paths. Never display it.
+struct AutomationBanner {
+    let title: String
+    let body: String
+    let threadURL: URL?
+
+    init(meetingTitle: String, result: MeetingAutomationResult) {
+        title = "Sent to \(result.target.displayName)"
+        body = meetingTitle
+        threadURL = result.target == .t3Code ? Self.destination(result.output) : nil
+    }
+
+    static func destination(_ output: String) -> URL? {
+        let line = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: line, encodingInvalidCharacters: false),
+              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
+              url.scheme == "https" || (url.scheme == "http" && ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host))
+        else { return nil }
+        return url
+    }
+}
+
 /// Local notification helpers. `UNUserNotificationCenter` crashes outside an `.app` bundle, so every call is gated.
 public enum SedaNotifications {
     public static var isRunningInsideAppBundle: Bool {
@@ -271,6 +294,7 @@ public enum SedaNotifications {
 
     static let recordingIdKey = "recordingId"
     static let eventIdKey = "eventId"
+    static let threadURLKey = "threadURL"
 
     /// Called with the banner's recording id when the user clicks "Stop recording" on the meeting-over banner.
     @MainActor public static var onStopRecordingRequested: (@MainActor (String) -> Void)?
@@ -278,7 +302,19 @@ public enum SedaNotifications {
     @MainActor public static var onRecordingPromptAnswered: (@MainActor (RecordingPromptAnswer) -> Void)?
 
     @MainActor
-    static func handleResponse(actionIdentifier: String, categoryIdentifier: String = "", recordingId: String?, eventId: String? = nil) {
+    static func handleResponse(
+        actionIdentifier: String,
+        categoryIdentifier: String = "",
+        recordingId: String?,
+        eventId: String? = nil,
+        threadURL: String? = nil,
+        open: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    ) {
+        if actionIdentifier == UNNotificationDefaultActionIdentifier,
+           let threadURL, let url = AutomationBanner.destination(threadURL) {
+            open(url)
+            return
+        }
         if actionIdentifier == stopRecordingAction, let recordingId {
             onStopRecordingRequested?(recordingId)
             return
@@ -289,7 +325,7 @@ public enum SedaNotifications {
     }
 
     @MainActor
-    public static func requestAuthorization() {
+    public static func configure() {
         guard isRunningInsideAppBundle else { return }
         let center = UNUserNotificationCenter.current()
         center.delegate = foregroundDelegate
@@ -302,9 +338,30 @@ public enum SedaNotifications {
             UNNotificationCategory(identifier: meetingStartCategory, actions: [start, skip], intentIdentifiers: []),
             UNNotificationCategory(identifier: adHocCallCategory, actions: [start, skip], intentIdentifiers: [])
         ])
-        Task.detached {
-            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+    }
+
+    /// Share one prompt between Settings and any simultaneous notification posts.
+    @MainActor private static var pendingRequest: Task<Bool, Never>?
+
+    @MainActor
+    @discardableResult
+    public static func requestAuthorization() async -> Bool {
+        guard isRunningInsideAppBundle else { return false }
+        if let pendingRequest { return await pendingRequest.value }
+        let request = Task.detached {
+            switch await AccessStatus.currentNotifications() {
+            case .unrequested:
+                let center = UNUserNotificationCenter.current()
+                return (try? await center.requestAuthorization(options: [.alert, .sound])) == true
+            case .allowed, .quiet:
+                return true
+            default:
+                return false
+            }
         }
+        pendingRequest = request
+        defer { pendingRequest = nil }
+        return await request.value
     }
 
     /// `stillRelevant` is checked after any permission prompt, so a late "Allow" never posts a stale banner.
@@ -315,16 +372,14 @@ public enum SedaNotifications {
         categoryIdentifier: String? = nil,
         recordingId: String? = nil,
         eventId: String? = nil,
+        threadURL: URL? = nil,
         stillRelevant: (@MainActor @Sendable () -> Bool)? = nil
     ) {
         guard isRunningInsideAppBundle else { return }
         Task.detached {
             // Ask first: a post sent while the permission prompt is still pending is dropped.
+            guard await requestAuthorization() else { return }
             let center = UNUserNotificationCenter.current()
-            let settings = await center.notificationSettings()
-            if settings.authorizationStatus == .notDetermined {
-                _ = try? await center.requestAuthorization(options: [.alert, .sound])
-            }
             if let stillRelevant, !(await stillRelevant()) { return }
             let content = UNMutableNotificationContent()
             content.title = title
@@ -335,6 +390,7 @@ public enum SedaNotifications {
             var userInfo: [String: String] = [:]
             if let recordingId { userInfo[SedaNotifications.recordingIdKey] = recordingId }
             if let eventId { userInfo[SedaNotifications.eventIdKey] = eventId }
+            if let threadURL { userInfo[threadURLKey] = threadURL.absoluteString }
             if !userInfo.isEmpty { content.userInfo = userInfo }
             let request = UNNotificationRequest(identifier: "\(identifier)-\(UUID().uuidString)", content: content, trigger: nil)
             try? await center.add(request)
@@ -391,8 +447,12 @@ private final class ForegroundBannerDelegate: NSObject, UNUserNotificationCenter
         let category = content.categoryIdentifier
         let recordingId = content.userInfo[SedaNotifications.recordingIdKey] as? String
         let eventId = content.userInfo[SedaNotifications.eventIdKey] as? String
+        let threadURL = content.userInfo[SedaNotifications.threadURLKey] as? String
         await MainActor.run {
-            SedaNotifications.handleResponse(actionIdentifier: action, categoryIdentifier: category, recordingId: recordingId, eventId: eventId)
+            SedaNotifications.handleResponse(
+                actionIdentifier: action, categoryIdentifier: category, recordingId: recordingId,
+                eventId: eventId, threadURL: threadURL
+            )
         }
     }
 }
