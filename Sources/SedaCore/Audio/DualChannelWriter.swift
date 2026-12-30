@@ -272,10 +272,9 @@ public final class DualChannelWriter: @unchecked Sendable {
                 throw AudioCaptureError.assetWriterFailed("Incomplete audio journal retained for recovery")
             }
             try await RecordingRecovery.convertJournalToM4A(journalURL: journalURL, outputM4AURL: outputURL)
-            if await Self.verifyPlayableAudio(at: outputURL) {
-                try? removeSingleFileIfPresent(journalURL)
-                return outputURL
-            }
+            // Conversion verifies both playability and the journal frame count.
+            try? removeSingleFileIfPresent(journalURL)
+            return outputURL
         }
 
         let msg = assetWriter.error?.localizedDescription ?? "AVAssetWriter failed and journal recovery unavailable"
@@ -283,12 +282,16 @@ public final class DualChannelWriter: @unchecked Sendable {
     }
 
     public static func verifyPlayableAudio(at url: URL) async -> Bool {
-        guard FileManager.default.fileExists(atPath: url.path) else { return false }
+        await playableDuration(at: url) != nil
+    }
+
+    static func playableDuration(at url: URL) async -> Double? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let asset = AVURLAsset(url: url)
         guard let duration = try? await asset.load(.duration).seconds, duration.isFinite, duration > 0.05 else {
-            return false
+            return nil
         }
-        return true
+        return duration
     }
 
     private func scheduleDrain() {

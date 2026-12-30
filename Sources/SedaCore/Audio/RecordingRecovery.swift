@@ -1,4 +1,3 @@
-@preconcurrency import AVFoundation
 import Foundation
 
 public struct RecoveredRecording: Sendable, Equatable {
@@ -13,6 +12,13 @@ public struct RecordingRecovery: Sendable {
     public static func recoverInterruptedRecordings(
         stagingDirectory: URL,
         store: MeetingStore
+    ) async -> [RecoveredRecording] {
+        await recoverInterruptedRecordings(
+            stagingDirectory: stagingDirectory, store: store, readDuration: DualChannelWriter.playableDuration)
+    }
+
+    static func recoverInterruptedRecordings(
+        stagingDirectory: URL, store: MeetingStore, readDuration: @Sendable (URL) async -> Double?
     ) async -> [RecoveredRecording] {
         let fm = FileManager.default
         guard fm.fileExists(atPath: stagingDirectory.path),
@@ -47,13 +53,9 @@ public struct RecordingRecovery: Sendable {
             let recoveredM4A = stagingDirectory.appendingPathComponent("\(stem)-recovered.m4a")
 
             do {
-                try await convertJournalToM4A(journalURL: journalURL, outputM4AURL: recoveredM4A)
-                guard await DualChannelWriter.verifyPlayableAudio(at: recoveredM4A) else {
-                    continue  // Keep journal intact if conversion somehow failed verification
-                }
-
-                let asset = AVURLAsset(url: recoveredM4A)
-                let duration = (try? await asset.load(.duration).seconds) ?? 0
+                // Persist exactly the duration that passed verification, even if a later read would fail.
+                let duration = try await convertJournalToM4A(
+                    journalURL: journalURL, outputM4AURL: recoveredM4A, readDuration: readDuration)
 
                 var record: MeetingRecord
                 if let uuid = UUID(uuidString: stem), let existing = try await store.load(id: uuid) {
@@ -97,6 +99,13 @@ public struct RecordingRecovery: Sendable {
     }
 
     public static func convertJournalToM4A(journalURL: URL, outputM4AURL: URL) async throws {
+        _ = try await convertJournalToM4A(
+            journalURL: journalURL, outputM4AURL: outputM4AURL, readDuration: DualChannelWriter.playableDuration)
+    }
+
+    private static func convertJournalToM4A(
+        journalURL: URL, outputM4AURL: URL, readDuration: @Sendable (URL) async -> Double?
+    ) async throws -> Double {
         let reader = try FileHandle(forReadingFrom: journalURL)
         defer { try? reader.close() }
 
@@ -130,10 +139,12 @@ public struct RecordingRecovery: Sendable {
         }
 
         _ = try await writer.finish()
-        let duration = try await AVURLAsset(url: outputM4AURL).load(.duration).seconds
-        guard Self.matchesJournal(duration: duration, frames: expectedFrames) else {
+        guard let duration = await readDuration(outputM4AURL),
+            Self.matchesJournal(duration: duration, frames: expectedFrames)
+        else {
             throw AudioCaptureError.assetWriterFailed("Recovered duration does not match the journal")
         }
+        return duration
     }
 
     static func matchesJournal(duration: Double, frames: UInt64) -> Bool {

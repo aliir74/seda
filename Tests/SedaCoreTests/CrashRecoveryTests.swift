@@ -307,3 +307,43 @@ extension CrashRecoveryTests {
         #expect(try Data(contentsOf: marker) == original)
     }
 }
+
+extension CrashRecoveryTests {
+    @Test("Failed duration verification preserves the journal and original until a verified retry")
+    func retryAfterDurationFailure() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let journal = root.appendingPathComponent("session.seda-pcm")
+        let original = root.appendingPathComponent("session.m4a")
+        let pcm = Data(repeating: 1, count: 96_000)
+        let unfinished = Data("unfinished".utf8)
+        try pcm.write(to: journal)
+        try unfinished.write(to: original)
+        #expect(await DualChannelWriter.verifyPlayableAudio(at: original) == false)
+        let store = MeetingStore(baseDirectory: root.appendingPathComponent("store"))
+        for duration: Double? in [nil, 0.1] {
+            let result = await RecordingRecovery.recoverInterruptedRecordings(
+                stagingDirectory: root, store: store, readDuration: { _ in duration })
+            #expect(result.isEmpty)
+            #expect(try await store.listAll().isEmpty)
+            #expect(try Data(contentsOf: journal) == pcm)
+            #expect(try Data(contentsOf: original) == unfinished)
+        }
+        let verified = 0.512
+        let retry = await RecordingRecovery.recoverInterruptedRecordings(
+            stagingDirectory: root, store: store, readDuration: { _ in verified })
+        let item = try #require(retry.first)
+        #expect(item.durationSeconds == verified)
+        let saved = try #require(try await store.load(id: item.meeting.id))
+        #expect(saved.durationSeconds == verified)
+        let end = item.meeting.startedAt.addingTimeInterval(verified)
+        #expect(item.meeting.endedAt == end)
+        // MeetingStore serializes ISO 8601 timestamps to whole seconds.
+        let storedEnd = try #require(saved.endedAt)
+        #expect(storedEnd.timeIntervalSince1970 == floor(end.timeIntervalSince1970))
+        #expect(!fm.fileExists(atPath: journal.path))
+        #expect(!fm.fileExists(atPath: original.path))
+    }
+}
