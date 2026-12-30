@@ -22,6 +22,31 @@ struct AudioPlayerLifecycleTests {
         func stop() { isPlaying = false }
     }
 
+    @Test func scrubClampsToTheRecordingAndIgnoresInvalidGeometry() throws {
+        let audio = Playback()
+        audio.duration = 80
+        let player = AudioPlayerController { _ in audio }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try writeSilence(to: url)
+        player.load(audioPath: url.path, fallbackDuration: 10)
+        for (x, expected) in [(-2.0, 0.0), (240, 80), (50, 20)] {
+            player.scrub(x: x, width: 200)
+            #expect(player.currentTime == expected)
+            #expect(audio.currentTime == expected)
+        }
+        for width in [CGFloat.zero, -1, .infinity, .nan] {
+            player.scrub(x: 100, width: width)
+        }
+        player.scrub(x: .nan, width: 200)
+        player.scrub(x: .infinity, width: 200)
+        #expect(player.currentTime == 20)
+        #expect(audio.currentTime == 20)
+        player.stop()
+        player.scrub(x: 150, width: 200)
+        #expect(player.currentTime == 20)
+    }
+
     @Test func failedStartAndPlaybackCompletion() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
         defer { try? FileManager.default.removeItem(at: url) }

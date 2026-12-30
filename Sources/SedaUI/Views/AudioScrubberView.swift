@@ -75,6 +75,11 @@ final class AudioPlayerController {
         player?.currentTime = clamped
     }
 
+    func scrub(x: CGFloat, width: CGFloat) {
+        guard hasAudioFile, width.isFinite, width > 0, x.isFinite else { return }
+        seek(to: min(max(x / width, 0), 1) * duration)
+    }
+
     func stop() {
         timer?.invalidate()
         timer = nil
@@ -114,7 +119,7 @@ struct AudioScrubberView: View {
 
     private var bars: [CGFloat] {
         // Deterministic pleasing waveform silhouette per meeting
-        var value = UInt64(abs(seed.hashValue)) &+ 0x9e37_79b9_7f4a_7c15
+        var value = UInt64(seed.hashValue.magnitude) &+ 0x9e37_79b9_7f4a_7c15
         return (0..<64).map { i in
             value = value &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
             let norm = Double((value >> 33) & 0xFFFF) / Double(0xFFFF)
@@ -125,9 +130,7 @@ struct AudioScrubberView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Button {
-                player.togglePlayPause()
-            } label: {
+            Button(action: player.togglePlayPause) {
                 ZStack {
                     Circle()
                         .fill(player.hasAudioFile ? SedaTheme.indigo : SedaTheme.chipFill)
@@ -164,9 +167,7 @@ struct AudioScrubberView: View {
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { value in
-                            guard player.hasAudioFile, geo.size.width > 0 else { return }
-                            let ratio = min(max(value.location.x / geo.size.width, 0), 1)
-                            player.seek(to: ratio * player.duration)
+                            player.scrub(x: value.location.x, width: geo.size.width)
                         }
                 )
             }
