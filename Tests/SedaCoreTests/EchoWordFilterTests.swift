@@ -67,6 +67,14 @@ struct EchoWordFilterTests {
                 == mine)
     }
 
+    @Test("A local addition after a long pause does not protect an earlier echo")
+    func additionAfterPause() {
+        let remote = words("ready for review", channel: 1, at: 1) + words("ship today", channel: 1, at: 6)
+        let mic =
+            words("ready for review", channel: 0, at: 1) + words("please ship today", channel: 0, at: 5.8, step: 0.2)
+        #expect(micText(remote + mic) == "please ship today")
+    }
+
     @Test("An objection that differs by one added word stays whole")
     func keepsNegation() {
         let mine = "we should not ship today"

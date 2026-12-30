@@ -15,18 +15,28 @@ public enum ForwardCompatibleJSON {
         existingFileAt url: URL,
         knownKeys: Set<String>
     ) throws -> Data {
-        guard let existingData = try? Data(contentsOf: url),
-            let existing = try? JSONSerialization.jsonObject(with: existingData) as? [String: Any]
-        else { return encoded }
-
+        // Only a missing file is a first save. Never overwrite data we could not read or parse.
+        let existingData: Data
+        do {
+            existingData = try Data(contentsOf: url)
+        } catch CocoaError.fileReadNoSuchFile {
+            return encoded
+        }
+        let existing = try object(existingData)
         let unknown = existing.filter { !knownKeys.contains($0.key) }
-        guard !unknown.isEmpty,
-            var merged = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
-        else { return encoded }
+        guard !unknown.isEmpty else { return encoded }
+        var merged = try object(encoded)
 
         for (key, value) in unknown where merged[key] == nil {
             merged[key] = value
         }
         return try JSONSerialization.data(withJSONObject: merged, options: [.prettyPrinted, .sortedKeys])
+    }
+
+    private static func object(_ data: Data) throws -> [String: Any] {
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return object
     }
 }

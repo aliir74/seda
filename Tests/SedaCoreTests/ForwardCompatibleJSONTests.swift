@@ -88,6 +88,19 @@ struct ForwardCompatibleJSONTests {
         #expect(try await store.load(id: meeting.id)?.title == "Eng Daily")
     }
 
+    @Test("A save preserves damaged or non-object meeting files", arguments: ["{", "[]", ""])
+    func refusesDamagedMeeting(original: String) async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingStore(baseDirectory: dir)
+        let meeting = MeetingRecord(title: "Draft", startedAt: Date())
+        let url = dir.appendingPathComponent(meeting.id.uuidString + ".json")
+        let bytes = Data(original.utf8)
+        try bytes.write(to: url)
+        await #expect(throws: (any Error).self) { try await store.save(meeting) }
+        #expect(try Data(contentsOf: url) == bytes)
+    }
+
     @Test("With no unknown keys the encoded bytes are written unchanged")
     func noUnknownKeysReturnsEncodedBytes() throws {
         let dir = try tempDir()

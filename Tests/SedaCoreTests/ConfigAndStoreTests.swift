@@ -34,6 +34,14 @@ struct ConfigAndStoreTests {
         let reloadedManager = ConfigManager(configURL: configURL)
         let reloaded = try await reloadedManager.load()
         #expect(reloaded == config)
+        // A failed write must not replace the last successful in-memory configuration.
+        try Data("{".utf8).write(to: configURL)
+        var changed = config
+        changed.userDisplayName = "Unsaved"
+        await #expect(throws: (any Error).self) { try await manager.save(changed) }
+        #expect(try await manager.load() == config)
+        #expect(try await reloadedManager.load() == config)
+        #expect(try Data(contentsOf: configURL) == Data("{".utf8))
     }
 
     @Test("MeetingStore CRUD and speaker rename clears needsReview status")

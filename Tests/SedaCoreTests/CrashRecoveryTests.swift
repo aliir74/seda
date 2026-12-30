@@ -73,6 +73,18 @@ struct CrashRecoveryTests {
         #expect(loaded?.lastError?.contains("Recovered") == true)
     }
 
+    @Test("Unavailable journal metadata falls back to recovery time without changing the meeting ID")
+    func missingCreationDate() {
+        let id = UUID()
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent(id.uuidString + ".seda-pcm")
+        let before = Date()
+        let meeting = RecordingRecovery.orphanedMeeting(id: id, journalURL: missing)
+        #expect(meeting.id == id)
+        #expect(meeting.startedAt >= before)
+        #expect(meeting.startedAt <= Date())
+        #expect(meeting.status == .failed)
+    }
+
     @Test("Orphaned .seda-pcm journal without any MeetingStore record still creates a Recovered Recording entry")
     func recoversOrphanedJournalWithoutStoreMetadata() async throws {
         let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

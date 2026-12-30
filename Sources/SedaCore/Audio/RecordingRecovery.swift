@@ -58,16 +58,11 @@ public struct RecordingRecovery: Sendable {
                     journalURL: journalURL, outputM4AURL: recoveredM4A, readDuration: readDuration)
 
                 var record: MeetingRecord
-                if let uuid = UUID(uuidString: stem), let existing = try await store.load(id: uuid) {
+                let meetingID = UUID(uuidString: stem)
+                if let meetingID, let existing = try await store.load(id: meetingID) {
                     record = existing
                 } else {
-                    let created = (try? journalURL.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
-                    record = MeetingRecord(
-                        id: UUID(uuidString: stem) ?? UUID(),
-                        title: "Recovered Recording",
-                        startedAt: created,
-                        status: .failed
-                    )
+                    record = orphanedMeeting(id: meetingID, journalURL: journalURL)
                 }
 
                 record.audioPath = recoveredM4A.path
@@ -96,6 +91,12 @@ public struct RecordingRecovery: Sendable {
         }
 
         return recovered
+    }
+
+    static func orphanedMeeting(id: UUID?, journalURL: URL) -> MeetingRecord {
+        let created = (try? journalURL.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
+        return MeetingRecord(
+            id: id ?? UUID(), title: "Recovered Recording", startedAt: created, status: .failed)
     }
 
     public static func convertJournalToM4A(journalURL: URL, outputM4AURL: URL) async throws {
