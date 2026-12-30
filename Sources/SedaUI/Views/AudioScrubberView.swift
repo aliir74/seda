@@ -89,18 +89,15 @@ final class AudioPlayerController {
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] tick in
             // scheduledTimer runs on the main run loop where we created it.
-            MainActor.assumeIsolated {
-                guard let self, let player = self.player else {
-                    tick.invalidate()
-                    return
-                }
+            let keepRunning = MainActor.assumeIsolated {
+                guard let self, let player = self.player else { return false }
                 self.currentTime = player.currentTime
-                if !player.isPlaying {
-                    self.isPlaying = false
-                    tick.invalidate()
-                    self.timer = nil
-                }
+                guard !player.isPlaying else { return true }
+                self.isPlaying = false
+                self.timer = nil
+                return false
             }
+            if !keepRunning { tick.invalidate() }
         }
     }
 }
