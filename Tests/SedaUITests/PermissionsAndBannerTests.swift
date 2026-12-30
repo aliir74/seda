@@ -119,3 +119,69 @@ extension PermissionsAndBannerTests {
         #expect(unavailable.stops.withLock { $0 } == 1)
     }
 }
+
+extension PermissionsAndBannerTests {
+    @Test @MainActor func notificationPermissionDecisions() async {
+        for state in [AccessStatus.allowed, .quiet, .denied, .unavailable] {
+            let granted = await SedaNotifications.authorize(
+                status: { state },
+                prompt: {
+                    Issue.record("Only an unrequested permission should ask")
+                    return false
+                })
+            #expect(granted == (state == .allowed || state == .quiet))
+        }
+        for answer in [true, false] {
+            let granted = await SedaNotifications.authorize(status: { .unrequested }, prompt: { answer })
+            #expect(granted == answer)
+        }
+        let failed = await SedaNotifications.authorize(status: { .unrequested }, prompt: { throw CancellationError() })
+        #expect(!failed)
+    }
+
+    @Test func notificationRoutes() {
+        let actions = Dictionary(
+            uniqueKeysWithValues: SedaNotifications.categories().map {
+                ($0.identifier, $0.actions.map(\.identifier))
+            })
+        let prompt = [SedaNotifications.startRecordingAction, SedaNotifications.skipRecordingAction]
+        #expect(
+            actions == [
+                SedaNotifications.meetingOverCategory: [SedaNotifications.stopRecordingAction],
+                SedaNotifications.meetingStartCategory: prompt,
+                SedaNotifications.adHocCallCategory: prompt,
+            ])
+    }
+
+    @Test func notificationPayloads() async throws {
+        let denied = await SedaNotifications.makeRequest(
+            identifier: "call", title: "Call", body: "Test", authorized: false,
+            stillRelevant: {
+                Issue.record("Checked relevance after denial")
+                return true
+            })
+        #expect(denied == nil)
+        let stale = await SedaNotifications.makeRequest(
+            identifier: "call", title: "Call", body: "Test", authorized: true, stillRelevant: { false })
+        #expect(stale == nil)
+        let url = try #require(URL(string: "https://example.com/thread"))
+        let result = await SedaNotifications.makeRequest(
+            identifier: "call", title: "Call", body: "Test", categoryIdentifier: SedaNotifications.meetingOverCategory,
+            recordingId: "r", eventId: "e", threadURL: url, authorized: true, stillRelevant: { true })
+        let request = try #require(result)
+        #expect(request.identifier.hasPrefix("call-"))
+        #expect(request.trigger == nil)
+        #expect(request.content.title == "Call")
+        #expect(request.content.body == "Test")
+        #expect(request.content.categoryIdentifier == SedaNotifications.meetingOverCategory)
+        #expect(
+            request.content.userInfo as? [String: String] == [
+                "recordingId": "r", "eventId": "e", "threadURL": url.absoluteString,
+            ])
+        let plain = await SedaNotifications.makeRequest(
+            identifier: "call", title: "Call", body: "Test", authorized: true)
+        #expect(plain?.content.userInfo.isEmpty == true)
+        #expect(plain?.content.categoryIdentifier == "")
+        #expect(plain?.identifier != request.identifier)
+    }
+}

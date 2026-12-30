@@ -339,15 +339,19 @@ public enum SedaNotifications {
         guard isRunningInsideAppBundle else { return }
         let center = UNUserNotificationCenter.current()
         center.delegate = foregroundDelegate
+        // This call replaces the whole set, so include every category.
+        center.setNotificationCategories(categories())
+    }
+
+    static func categories() -> Set<UNNotificationCategory> {
         let stop = UNNotificationAction(identifier: stopRecordingAction, title: "Stop recording", options: [])
         let start = UNNotificationAction(identifier: startRecordingAction, title: "Start recording", options: [])
         let skip = UNNotificationAction(identifier: skipRecordingAction, title: "Don't record", options: [])
-        // This call replaces the whole set, so every category must be listed here.
-        center.setNotificationCategories([
+        return [
             UNNotificationCategory(identifier: meetingOverCategory, actions: [stop], intentIdentifiers: []),
             UNNotificationCategory(identifier: meetingStartCategory, actions: [start, skip], intentIdentifiers: []),
             UNNotificationCategory(identifier: adHocCallCategory, actions: [start, skip], intentIdentifiers: []),
-        ])
+        ]
     }
 
     /// Share one prompt between Settings and any simultaneous notification posts.
@@ -357,16 +361,24 @@ public enum SedaNotifications {
     @discardableResult
     public static func requestAuthorization() async -> Bool {
         guard isRunningInsideAppBundle else { return false }
+        return await authorize(
+            status: { await AccessStatus.currentNotifications() },
+            prompt: {
+                try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+            })
+    }
+
+    @MainActor
+    static func authorize(
+        status: @escaping @Sendable () async -> AccessStatus,
+        prompt: @escaping @Sendable () async throws -> Bool
+    ) async -> Bool {
         if let pendingRequest { return await pendingRequest.value }
         let request = Task.detached {
-            switch await AccessStatus.currentNotifications() {
-            case .unrequested:
-                let center = UNUserNotificationCenter.current()
-                return (try? await center.requestAuthorization(options: [.alert, .sound])) == true
-            case .allowed, .quiet:
-                return true
-            default:
-                return false
+            switch await status() {
+            case .unrequested: return (try? await prompt()) == true
+            case .allowed, .quiet: return true
+            default: return false
             }
         }
         pendingRequest = request
@@ -387,25 +399,36 @@ public enum SedaNotifications {
     ) {
         guard isRunningInsideAppBundle else { return }
         Task.detached {
-            // Ask first: a post sent while the permission prompt is still pending is dropped.
-            guard await requestAuthorization() else { return }
-            let center = UNUserNotificationCenter.current()
-            if let stillRelevant, !(await stillRelevant()) { return }
-            let content = UNMutableNotificationContent()
-            content.title = title
-            content.body = body
-            if let categoryIdentifier {
-                content.categoryIdentifier = categoryIdentifier
-            }
-            var userInfo: [String: String] = [:]
-            if let recordingId { userInfo[SedaNotifications.recordingIdKey] = recordingId }
-            if let eventId { userInfo[SedaNotifications.eventIdKey] = eventId }
-            if let threadURL { userInfo[threadURLKey] = threadURL.absoluteString }
-            if !userInfo.isEmpty { content.userInfo = userInfo }
-            let request = UNNotificationRequest(
-                identifier: "\(identifier)-\(UUID().uuidString)", content: content, trigger: nil)
-            try? await center.add(request)
+            guard
+                let request = await makeRequest(
+                    identifier: identifier, title: title, body: body, categoryIdentifier: categoryIdentifier,
+                    recordingId: recordingId, eventId: eventId, threadURL: threadURL,
+                    authorized: await requestAuthorization(), stillRelevant: stillRelevant)
+            else { return }
+            try? await UNUserNotificationCenter.current().add(request)
         }
+    }
+
+    static func makeRequest(
+        identifier: String, title: String, body: String, categoryIdentifier: String? = nil,
+        recordingId: String? = nil, eventId: String? = nil, threadURL: URL? = nil,
+        authorized: Bool, stillRelevant: (@MainActor @Sendable () -> Bool)? = nil
+    ) async -> UNNotificationRequest? {
+        guard authorized else { return nil }
+        if let stillRelevant, !(await stillRelevant()) { return nil }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        if let categoryIdentifier {
+            content.categoryIdentifier = categoryIdentifier
+        }
+        var userInfo: [String: String] = [:]
+        if let recordingId { userInfo[SedaNotifications.recordingIdKey] = recordingId }
+        if let eventId { userInfo[SedaNotifications.eventIdKey] = eventId }
+        if let threadURL { userInfo[threadURLKey] = threadURL.absoluteString }
+        if !userInfo.isEmpty { content.userInfo = userInfo }
+        return UNNotificationRequest(
+            identifier: "\(identifier)-\(UUID().uuidString)", content: content, trigger: nil)
     }
 }
 
