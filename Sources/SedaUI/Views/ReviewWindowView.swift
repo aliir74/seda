@@ -523,7 +523,7 @@ public struct ReviewWindowView: View {
         private let session = UUID()
         private var meetingId: UUID?
         private var speakerId: String?
-        private var originalGroup: [String: String] = [:]
+        private var originalGroup: MeetingRecord.SpeakerEditTarget?
         var name = ""
         var partId: String?
 
@@ -532,7 +532,7 @@ public struct ReviewWindowView: View {
         init(meeting: MeetingRecord, mapping: SpeakerMapping) {
             meetingId = meeting.id
             speakerId = mapping.speakerId
-            originalGroup = meeting.speakerGroupNames(containing: mapping.speakerId)
+            originalGroup = meeting.speakerEditTarget(containing: mapping.speakerId)
             name = mapping.displayName
         }
 
@@ -577,9 +577,14 @@ public struct ReviewWindowView: View {
         mutating func save(in state: AppState, name override: String? = nil) {
             defer { self = SpeakerRename() }
             guard let meetingId, let speakerId, let meeting = state.selectedMeeting, meeting.id == meetingId,
-                originalGroup[partId ?? speakerId] != nil,
-                meeting.speakerGroupNames(containing: speakerId) == originalGroup
+                let originalGroup, originalGroup.names[partId ?? speakerId] != nil
             else { return }
+            guard
+                meeting.speakerEditTarget(containing: speakerId) == originalGroup
+            else {
+                state.reportStaleSpeakerEdit()
+                return
+            }
             state.renameSpeaker(
                 meetingId: meetingId, speakerId: partId ?? speakerId,
                 newName: override ?? name, onlyThisId: partId != nil, expectedGroup: originalGroup)

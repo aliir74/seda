@@ -252,22 +252,47 @@ extension SpeakerPartLabelTests {
         #expect(state.meetings[0].speakerMappings.map(\.displayName) == ["Lee", "Alex", "Alex"])
     }
 
-    @Test
-    func persistedGroupChangedBeforeWrite() async throws {
+    @MainActor @Test(arguments: [true, false])
+    func persistedGroupChangedBeforeWrite(retranscribed: Bool) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = MeetingStore(baseDirectory: root)
-        var record = sample()
-        let prior = record.speakerGroupNames(containing: "one")
-        record.speakerMappings[1].displayName = "Sam"
+        let state = isolatedMeetingState(in: root, store: store, demo: false)
+        func transcript() -> TranscriptResult {
+            TranscriptResult(
+                engineName: "test",
+                utterances: [
+                    Utterance(speakerId: "two", startTime: 0, endTime: 1, text: "Hello", channel: 1)
+                ], durationSeconds: 1)
+        }
+        var original = sample()
+        original.transcript = transcript()
+        state.meetings = [original]
+        state.selectedMeetingId = original.id
+        var record = original
+        if retranscribed { record.transcript = transcript() } else { record.speakerMappings[1].displayName = "Sam" }
         try await store.save(record)
-        let rejected = try await store.updateSpeaker(
-            meetingId: record.id, speakerId: "two", newName: "Stale", onlyThisId: true, expectedGroup: prior)
-        #expect(rejected == nil)
+        var edit = ReviewWindowView.SpeakerRename(meeting: original, mapping: original.speakerMappings[0])
+        edit.partId = "two"
+        edit.save(in: state, name: "Stale")
+        for _ in 0..<200 {
+            if state.statusBannerMessage != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(state.statusBannerMessage == "Speakers changed. Review the updated list and try again.")
+        let refreshed = try #require(state.selectedMeeting)
+        #expect(refreshed.speakerMappings == record.speakerMappings)
+        #expect(refreshed.transcript?.utterances == record.transcript?.utterances)
         #expect(try await store.load(id: record.id)?.speakerMappings == record.speakerMappings)
-        let saved = try await store.updateSpeaker(
-            meetingId: record.id, speakerId: "two", newName: "Alex",
-            expectedGroup: record.speakerGroupNames(containing: "two"))
-        #expect(saved?.speakerMappings[1].displayName == "Alex")
+        edit = ReviewWindowView.SpeakerRename(meeting: refreshed, mapping: refreshed.speakerMappings[1])
+        edit.partId = "two"
+        edit.save(in: state, name: "Alex")
+        for _ in 0..<200 {
+            if state.selectedMeeting?.speakerMappings[1].displayName == "Alex" { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(state.selectedMeeting?.speakerMappings.map(\.displayName) == ["Lee", "Alex", "Lee"])
+        #expect(try await store.load(id: record.id)?.speakerMappings[1].displayName == "Alex")
+        #expect(state.statusBannerMessage == nil)
     }
 }

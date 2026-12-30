@@ -368,9 +368,15 @@ public final class AppState {
         }
     }
 
+    private static let staleSpeakerMessage = "Speakers changed. Review the updated list and try again."
+
+    func reportStaleSpeakerEdit() {
+        statusBannerMessage = Self.staleSpeakerMessage
+    }
+
     public func renameSpeaker(
         meetingId: UUID, speakerId: String, newName: String, onlyThisId: Bool = false,
-        expectedGroup: [String: String]? = nil
+        expectedGroup: MeetingRecord.SpeakerEditTarget? = nil
     ) {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -390,7 +396,11 @@ public final class AppState {
                     expectedGroup: expectedGroup, config: cfg
                 ) {
                     replaceMeetingInList(updated)
+                    if statusBannerMessage == Self.staleSpeakerMessage { statusBannerMessage = nil }
                 }
+            } catch let stale as MeetingStore.StaleSpeakerEdit {
+                replaceMeetingInList(stale.current)
+                reportStaleSpeakerEdit()
             } catch {
                 statusBannerMessage = "Rename failed: \(error.localizedDescription)"
             }

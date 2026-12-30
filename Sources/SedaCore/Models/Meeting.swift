@@ -331,13 +331,23 @@ public struct MeetingRecord: Codable, Sendable, Equatable, Identifiable {
     }
 
     /// Compare the edit target independently of ordering and attribution metadata.
-    public func speakerGroupNames(containing speakerId: String) -> [String: String] {
+    public struct SpeakerEditTarget: Equatable, Sendable {
+        public let names: [String: String]
+        // A fresh transcription can reuse speaker IDs and fallback names.
+        private let utterances: [Utterance]?
+        fileprivate init(names: [String: String], utterances: [Utterance]?) {
+            self.names = names
+            self.utterances = utterances
+        }
+    }
+
+    public func speakerEditTarget(containing speakerId: String) -> SpeakerEditTarget {
         let ids = Set(speakerIdsInGroup(of: speakerId))
         var names: [String: String] = [:]
         for mapping in speakerMappings where ids.contains(mapping.speakerId) {
             names[mapping.speakerId] = mapping.displayName
         }
-        return names
+        return SpeakerEditTarget(names: names, utterances: transcript?.utterances)
     }
 
     /// All speaker IDs that share a display name with `speakerId` (including itself).

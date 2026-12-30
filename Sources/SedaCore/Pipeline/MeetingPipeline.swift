@@ -179,7 +179,7 @@ public actor MeetingPipeline {
         meetingId: UUID,
         speakerId: String,
         newName: String,
-        onlyThisId: Bool = false, expectedGroup: [String: String]? = nil,
+        onlyThisId: Bool = false, expectedGroup: MeetingRecord.SpeakerEditTarget? = nil,
         config: SedaConfig
     ) async throws -> MeetingRecord? {
         guard inProgress.insert(meetingId).inserted else { throw RecordingUpdateError.busy }

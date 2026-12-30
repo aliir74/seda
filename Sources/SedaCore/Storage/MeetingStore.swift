@@ -2,6 +2,10 @@ import Darwin
 import Foundation
 
 public actor MeetingStore {
+    public struct StaleSpeakerEdit: Error {
+        public let current: MeetingRecord
+    }
+
     public let baseDirectory: URL
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
@@ -100,13 +104,15 @@ public actor MeetingStore {
     /// Renames `speakerId` and, unless `onlyThisId`, every other ID shown as the same person.
     public func updateSpeaker(
         meetingId: UUID, speakerId: String, newName: String, onlyThisId: Bool = false,
-        expectedGroup: [String: String]? = nil
+        expectedGroup: MeetingRecord.SpeakerEditTarget? = nil
     ) throws
         -> MeetingRecord?
     {
         guard var meeting = try loadForEditing(id: meetingId) else { return nil }
         // The persisted meeting may have changed since the UI submitted the edit.
-        if let expectedGroup, meeting.speakerGroupNames(containing: speakerId) != expectedGroup { return nil }
+        if let expectedGroup, meeting.speakerEditTarget(containing: speakerId) != expectedGroup {
+            throw StaleSpeakerEdit(current: meeting)
+        }
         meeting.renameSpeakerGroup(containing: speakerId, to: newName, onlyThisId: onlyThisId)
         try save(meeting)
         return meeting
