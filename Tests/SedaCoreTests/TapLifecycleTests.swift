@@ -23,6 +23,7 @@ struct TapLifecycleTests {
         let channel = try #require(buffer.floatChannelData)[0]
         for i in 0..<128 { channel[i] = 0.25 }
         let cleanup = OSAllocatedUnfairLock(initialState: [String]())
+        let tapUID = OSAllocatedUnfairLock(initialState: String?.none)
         let callback = OSAllocatedUnfairLock(uncheckedState: AudioDeviceIOBlock?.none)
         let hardware = CoreAudioTapCapture.Hardware(
             getProperty: { object, address, _, _, _, data in
@@ -39,12 +40,23 @@ struct TapLifecycleTests {
             },
             createTap: { description, id in
                 #expect(description?.isPrivate == true)
+                #expect(description?.isExclusive == true)
+                #expect(description?.processes == (stage == .tap ? [] : [AudioObjectID(42)]))
+                let uid = description?.uuid.uuidString
+                tapUID.withLock { $0 = uid }
                 #expect(description?.muteBehavior == .unmuted)
                 if stage == .tap { return -1 }
                 id?.pointee = 101
                 return noErr
             },
-            createDevice: { _, id in
+            createDevice: { properties, id in
+                let config = properties as? [String: Any]
+                #expect(config?[kAudioAggregateDeviceIsPrivateKey] as? Bool == true)
+                let taps = config?[kAudioAggregateDeviceTapListKey] as? [[String: Any]]
+                #expect(taps?.count == 1)
+                let uid = taps?.first?[kAudioSubTapUIDKey] as? String
+                #expect(uid != nil)
+                #expect(uid == tapUID.withLock { $0 })
                 if stage == .device { return -1 }
                 id.pointee = 202
                 return noErr
