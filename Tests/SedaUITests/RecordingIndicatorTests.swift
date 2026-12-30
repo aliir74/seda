@@ -328,8 +328,17 @@ struct RecordingIndicatorTests {
     }
 
     @MainActor
+    @Test("Command-line runs never request system notification permission")
+    func unbundledAuthorization() async throws {
+        try #require(!SedaNotifications.isRunningInsideAppBundle)
+        let authorized = await SedaNotifications.requestAuthorization()
+        #expect(!authorized)
+    }
+
+    @MainActor
     @Test("Floating panel is a non-activating, all-spaces, always-on-top pill")
-    func panelControllerShowsAndHides() {
+    func panelControllerShowsAndHides() throws {
+        try #require(!SedaNotifications.isRunningInsideAppBundle)
         let panel = RecordingIndicatorController.makePanel()
         #expect(panel.styleMask.contains(.nonactivatingPanel))
         #expect(!panel.hidesOnDeactivate)
@@ -339,7 +348,21 @@ struct RecordingIndicatorTests {
         #expect(!panel.canHide)
         #expect(panel.worksWhenModal)
 
-        let controller = RecordingIndicatorController(postsNotifications: false)
+        let suite = "seda-panel-lifecycle-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let controller = RecordingIndicatorController(postsNotifications: true, defaults: defaults)
+        let previous = SedaNotifications.onStopRecordingRequested
+        defer {
+            controller.recordingDidStop()
+            SedaNotifications.onStopRecordingRequested = previous
+        }
+        controller.mover.drag(to: .zero)
+        controller.mover.endDrag()
+        #expect(controller.savedAnchor == nil)
+        #expect(!controller.isPanelVisible)
+        #expect(!controller.installedContentAcceptsFirstMouse)
+        #expect(controller.panelFrame == .zero)
         let state = AppState(isDemoMode: true)
         state.activeMeetingTitle = "Panel"
         controller.recordingDidStart(appState: state, title: "Panel")
@@ -377,6 +400,17 @@ struct RecordingIndicatorTests {
         controller.recordingDidStop()
         #expect(!controller.isPanelVisible)
         #expect(!controller.hasPanelContent)
+
+        // A recording stopped while docked must reopen expanded on the next start.
+        controller.recordingDidStart(appState: state, title: "Panel")
+        controller.mover.onClick?()
+        #expect(controller.panelFrame.width < before.width)
+        controller.recordingDidStop()
+        state.scheduledEndPassed = false
+        controller.recordingDidStart(appState: state, title: "Panel")
+        #expect(controller.panelFrame.size == before.size)
+        #expect(controller.installedContentAcceptsFirstMouse)
+        controller.recordingDidStop()
 
         let noop = NoopRecordingIndicator()
         noop.recordingDidStart(appState: state, title: "x")
