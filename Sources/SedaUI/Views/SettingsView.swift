@@ -7,9 +7,7 @@ public struct SettingsView: View {
     @Bindable var appState: AppState
 
     @State private var selectedTab: Int
-    @State private var elevenLabsKey: String = ""
-    @State private var llmKey: String = ""
-    @State private var googleClientSecret: String = ""
+    @State private var credentials: [SecretKey: String] = [:]
     @State private var launchAtLogin: Bool = false
 
     @State private var draft = RoutingDraft()
@@ -86,9 +84,12 @@ public struct SettingsView: View {
         .frame(width: 740, height: 500)
         .foregroundStyle(SedaTheme.textPrimary)
         .onAppear {
-            elevenLabsKey = appState.loadSecret(.elevenLabsAPIKey)
-            llmKey = appState.loadSecret(.llmAPIKey(appState.config.llm.provider))
-            googleClientSecret = appState.loadSecret(.googleClientSecret)
+            let providerKey = SecretKey.llmAPIKey(appState.config.llm.provider)
+            credentials = [
+                .elevenLabsAPIKey: appState.loadSecret(.elevenLabsAPIKey),
+                providerKey: appState.loadSecret(providerKey),
+                .googleClientSecret: appState.loadSecret(.googleClientSecret),
+            ]
             if isBundledApp {
                 launchAtLogin = SMAppService.mainApp.status == .enabled
             }
@@ -140,10 +141,7 @@ public struct SettingsView: View {
                 TextField("Client ID", text: $appState.config.googleClientId)
                     .onChange(of: appState.config.googleClientId) { _, _ in appState.saveConfig() }
 
-                SecureField("Client Secret", text: $googleClientSecret)
-                    .onChange(of: googleClientSecret) { _, val in
-                        appState.saveSecret(val, for: .googleClientSecret)
-                    }
+                SecureField("Client Secret", text: secretBinding($credentials, for: .googleClientSecret))
 
                 Text(
                     "Set Google Cloud OAuth consent screen to \"In production\" to avoid 7-day Testing token expiration."
@@ -180,7 +178,7 @@ public struct SettingsView: View {
                     appState.connectGoogleAccount()
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(appState.config.googleClientId.isEmpty || googleClientSecret.isEmpty)
+                .disabled(appState.config.googleClientId.isEmpty || (credentials[.googleClientSecret] ?? "").isEmpty)
             }
         }
         .formStyle(.grouped)
@@ -296,10 +294,7 @@ public struct SettingsView: View {
     private var transcriptionTab: some View {
         Form {
             Section("Speech-to-Text (ElevenLabs Scribe v2)") {
-                SecureField("ElevenLabs API Key", text: $elevenLabsKey)
-                    .onChange(of: elevenLabsKey) { _, val in
-                        appState.saveSecret(val, for: .elevenLabsAPIKey)
-                    }
+                SecureField("ElevenLabs API Key", text: secretBinding($credentials, for: .elevenLabsAPIKey))
                 TextField("Model ID", text: $appState.config.stt.modelId)
                     .onChange(of: appState.config.stt.modelId) { _, _ in appState.saveConfig() }
             }
@@ -310,18 +305,17 @@ public struct SettingsView: View {
                     Text("OpenAI-compatible").tag(LLMProviderKind.openAI)
                     Text("Gemini").tag(LLMProviderKind.gemini)
                 }
-                .onChange(of: appState.config.llm.provider) { _, kind in
-                    llmKey = appState.loadSecret(.llmAPIKey(kind))
+                .onChange(of: appState.config.llm.provider) { previous, kind in
+                    credentials[.llmAPIKey(previous)] = nil
+                    credentials[.llmAPIKey(kind)] = appState.loadSecret(.llmAPIKey(kind))
                     appState.saveConfig()
                 }
 
                 TextField("Model", text: $appState.config.llm.model)
                     .onChange(of: appState.config.llm.model) { _, _ in appState.saveConfig() }
 
-                SecureField("LLM API Key", text: $llmKey)
-                    .onChange(of: llmKey) { _, val in
-                        appState.saveSecret(val, for: .llmAPIKey(appState.config.llm.provider))
-                    }
+                SecureField(
+                    "LLM API Key", text: secretBinding($credentials, for: .llmAPIKey(appState.config.llm.provider)))
 
                 Toggle(
                     "Generate AI summary in Obsidian note by default", isOn: $appState.config.llm.enableSummaryByDefault
@@ -388,6 +382,18 @@ public struct SettingsView: View {
         }
         .formStyle(.grouped)
         .padding()
+    }
+
+    // Loading a key on appearance or provider change must never write it back.
+    // A delayed field edit belongs only to the provider that displayed the field.
+    func secretBinding(_ text: Binding<[SecretKey: String]>, for key: SecretKey) -> Binding<String> {
+        Binding(
+            get: { text.wrappedValue[key] ?? "" },
+            set: { [appState] value in
+                if case .llmAPIKey(let provider) = key, provider != appState.config.llm.provider { return }
+                text.wrappedValue[key] = value
+                appState.saveSecret(value, for: key)
+            })
     }
 
     func commandBinding(_ key: WritableKeyPath<SedaConfig, String?>) -> Binding<String> {

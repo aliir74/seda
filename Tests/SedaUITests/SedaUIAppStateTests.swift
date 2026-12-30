@@ -616,9 +616,15 @@ extension SedaUIAppStateTests {
         let app = NSApplication.shared
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: tmp) }
-        let (state, _, _, secrets, _, _) = recordingFixture(in: tmp)
+        struct ReadOnlySecrets: SecretStore {
+            func get(_ key: SecretKey) throws -> String? { key == .llmAPIKey(.gemini) ? "fixture" : "initial" }
+            func set(_ value: String, for key: SecretKey) throws {
+                Issue.record("Settings rewrote a loaded credential")
+            }
+            func delete(_ key: SecretKey) throws { Issue.record("Settings deleted a loaded credential") }
+        }
+        let (state, _, _, secrets, _, _) = recordingFixture(in: tmp, secretStore: ReadOnlySecrets())
         let file = tmp.appendingPathComponent("config.json")
-        try secrets.set("fixture", for: .llmAPIKey(.gemini))
         state.config.googleAccounts = [GoogleAccountConfig(email: "demo@example.org", needsReauth: true)]
         state.config.routingRules = [
             RoutingRule(
@@ -1056,5 +1062,49 @@ extension SedaUIAppStateTests {
         #expect(state.config.routingRules == [replacement])
         remove()
         #expect(state.config.routingRules == [replacement])
+    }
+}
+
+extension SedaUIAppStateTests {
+    @MainActor @Test("Only field edits write secrets and a stale provider cannot edit the current key")
+    func secretFieldEdits() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let secrets = InMemorySecretStore(initial: [
+            .llmAPIKey(.anthropic): "first", .llmAPIKey(.gemini): "second",
+        ])
+        let (state, _, _, _, _, _) = recordingFixture(in: root, secretStore: secrets)
+        let settings = SettingsView(appState: state)
+        var text: [SecretKey: String] = [:]
+        let field = Binding(get: { text }, set: { text = $0 })
+        for key in [SecretKey.googleClientSecret, .elevenLabsAPIKey] {
+            let edit = settings.secretBinding(field, for: key)
+            text[key] = "loaded"
+            #expect(edit.wrappedValue == "loaded")
+            #expect(try secrets.get(key) == nil)
+            edit.wrappedValue = "edited"
+            #expect(text[key] == "edited")
+            #expect(try secrets.get(key) == "edited")
+            edit.wrappedValue = ""
+            #expect(try secrets.get(key) == nil)
+        }
+
+        state.config.llm.provider = .anthropic
+        text[.llmAPIKey(.anthropic)] = state.loadSecret(.llmAPIKey(.anthropic))
+        let old = settings.secretBinding(field, for: .llmAPIKey(.anthropic))
+        #expect(old.wrappedValue == "first")
+        state.config.llm.provider = .gemini
+        text[.llmAPIKey(.anthropic)] = nil
+        text[.llmAPIKey(.gemini)] = state.loadSecret(.llmAPIKey(.gemini))
+        #expect(old.wrappedValue.isEmpty)
+        let current = settings.secretBinding(field, for: .llmAPIKey(.gemini))
+        old.wrappedValue = ""
+        #expect(current.wrappedValue == "second")
+        #expect(try secrets.get(.llmAPIKey(.gemini)) == "second")
+        current.wrappedValue = "updated"
+        old.wrappedValue = "late"
+        #expect(text[.llmAPIKey(.gemini)] == "updated")
+        #expect(try secrets.get(.llmAPIKey(.anthropic)) == "first")
+        #expect(try secrets.get(.llmAPIKey(.gemini)) == "updated")
     }
 }
