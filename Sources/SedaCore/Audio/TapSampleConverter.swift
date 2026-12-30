@@ -22,7 +22,8 @@ struct TapSampleConverter {
     }
 
     func extractMono48kSamples(
-        from bufferListPtr: UnsafePointer<AudioBufferList>
+        from bufferListPtr: UnsafePointer<AudioBufferList>,
+        makeBuffer: PCMConversion.Allocate = AVAudioPCMBuffer.init(pcmFormat:frameCapacity:)
     ) -> [Float] {
         let bufferList = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: bufferListPtr))
         guard let firstBuf = bufferList.first, firstBuf.mDataByteSize > 0, firstBuf.mData != nil else {
@@ -30,13 +31,12 @@ struct TapSampleConverter {
         }
 
         let bytesPerFrame = Int(sourceFormat.streamDescription.pointee.mBytesPerFrame)
-        guard bytesPerFrame > 0, sourceFormat.sampleRate > 0,
+        guard bytesPerFrame > 0,
             Int(firstBuf.mDataByteSize).isMultiple(of: bytesPerFrame)
         else { return [] }
         let frameCount = AVAudioFrameCount(Int(firstBuf.mDataByteSize) / bytesPerFrame)
-        guard frameCount > 0 else { return [] }
 
-        guard let inputBuffer = AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: frameCount) else {
+        guard let inputBuffer = makeBuffer(sourceFormat, frameCount) else {
             return []
         }
         inputBuffer.frameLength = frameCount
@@ -53,25 +53,8 @@ struct TapSampleConverter {
         }
 
         if let converter {
-            let ratio = targetFormat.sampleRate / sourceFormat.sampleRate
-            let outCapacity = AVAudioFrameCount(Double(frameCount) * ratio) + 64
-            guard let outBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outCapacity) else {
-                return []
-            }
-            var error: NSError?
-            var consumed = false
-            converter.convert(to: outBuffer, error: &error) { _, outStatus in
-                if consumed {
-                    outStatus.pointee = .noDataNow
-                    return nil
-                }
-                consumed = true
-                outStatus.pointee = .haveData
-                return inputBuffer
-            }
-            if error == nil, let ch = outBuffer.floatChannelData?[0], outBuffer.frameLength > 0 {
-                return Array(UnsafeBufferPointer(start: ch, count: Int(outBuffer.frameLength)))
-            }
+            let samples = PCMConversion.samples(inputBuffer, using: converter, makeBuffer: makeBuffer)
+            if !samples.isEmpty { return samples }
         }
 
         // Fallback direct mono downmix if already 48kHz Float32
@@ -84,5 +67,32 @@ struct TapSampleConverter {
             for channel in 0..<count { sum += channels[channel][frame * stride] }
             return sum / Float(count)
         }
+    }
+}
+
+/// Each capture stream owns its converter. Feed each input buffer exactly once.
+enum PCMConversion {
+    typealias Allocate = (AVAudioFormat, AVAudioFrameCount) -> AVAudioPCMBuffer?
+
+    static func samples(_ input: AVAudioPCMBuffer, using converter: AVAudioConverter, makeBuffer: Allocate) -> [Float] {
+        let target = converter.outputFormat
+        let frames = Double(input.frameLength) * (target.sampleRate / input.format.sampleRate)
+        // The buffer's byte length, including resampler headroom, must fit UInt32.
+        guard frames.isFinite, frames >= 0, frames <= Double(UInt32.max / 4 - 64),
+            let output = makeBuffer(target, AVAudioFrameCount(frames) + 64)
+        else { return [] }
+        var error: NSError?
+        var consumed = false
+        converter.convert(to: output, error: &error) { _, status in
+            if consumed {
+                status.pointee = .noDataNow
+                return nil
+            }
+            consumed = true
+            status.pointee = .haveData
+            return input
+        }
+        guard error == nil, output.frameLength > 0, let samples = output.floatChannelData?[0] else { return [] }
+        return Array(UnsafeBufferPointer(start: samples, count: Int(output.frameLength)))
     }
 }

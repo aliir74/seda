@@ -81,7 +81,7 @@ final class AudioCaptureCoordinator: AudioCaptureSession, @unchecked Sendable {
         let tapFormat = audioEngine.micFormat
         // A device mid-disconnect can report 0 Hz / 0 channels; installTap raises on that format.
         // The configuration-change observer retries once the device settles.
-        guard tapFormat.sampleRate > 0, tapFormat.channelCount > 0 else {
+        guard tapFormat.sampleRate.isFinite, tapFormat.sampleRate > 0, tapFormat.channelCount > 0 else {
             throw AudioCaptureError.micFormatUnavailable
         }
         // Mics can be multi-channel; MicDownmixer takes channel 0 before resampling.

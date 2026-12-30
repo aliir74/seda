@@ -114,3 +114,66 @@ extension AudioCaptureTests {
         #expect(await engine.currentLevels() == AudioLevelSnapshot())
     }
 }
+
+extension AudioCaptureTests {
+    @Test("A changed microphone rate cannot pass through as 48 kHz")
+    func changedMicRate() throws {
+        let source = try stereo(interleaved: false)
+        let changed = try stereo(interleaved: false, rate: 44_100)
+        let mic = MicDownmixer(sourceFormat: source.format, targetSampleRate: 48_000)
+        #expect(mic.downmix(changed).isEmpty)
+        #expect(mic.downmix(source) == [0, 0.25, 0.5])
+    }
+}
+
+extension AudioCaptureTests {
+    @Test("Allocation failure cannot leak unconverted 44.1 kHz samples", arguments: [1, 2])
+    func allocationFailure(failAt: Int) throws {
+        let buffer = try stereo(interleaved: false, rate: 44_100)
+        let mic = MicDownmixer(sourceFormat: buffer.format, targetSampleRate: 48_000)
+        let tap = try TapSampleConverter(source: buffer.format)
+        var calls = 0
+        func allocate(_ format: AVAudioFormat, _ frames: AVAudioFrameCount) -> AVAudioPCMBuffer? {
+            calls += 1
+            if calls == failAt { return nil }
+            return AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames)
+        }
+        #expect(mic.downmix(buffer, makeBuffer: allocate).isEmpty)
+        #expect(calls == failAt)
+        calls = 0
+        #expect(tap.extractMono48kSamples(from: buffer.audioBufferList, makeBuffer: allocate).isEmpty)
+        #expect(calls == failAt)
+    }
+
+    @Test("System audio rejects a partial frame and a missing channel buffer")
+    func rejectsMalformedTapLayout() throws {
+        let buffer = try stereo(interleaved: false)
+        let tap = try TapSampleConverter(source: buffer.format)
+        let packed = try stereo(interleaved: true)
+        #expect(tap.extractMono48kSamples(from: packed.audioBufferList).isEmpty)
+        let pointer = buffer.mutableAudioBufferList
+        let buffers = UnsafeMutableAudioBufferListPointer(pointer)
+        buffers[0].mDataByteSize -= 1
+        #expect(tap.extractMono48kSamples(from: UnsafePointer(pointer)).isEmpty)
+    }
+}
+
+extension AudioCaptureTests {
+    @Test("If the microphone converter cannot be created, never return samples at the wrong rate")
+    func missingMicConverter() throws {
+        let buffer = try stereo(interleaved: false, rate: 44_100)
+        let mic = MicDownmixer(sourceFormat: buffer.format, targetSampleRate: 48_000) { _, _ in nil }
+        #expect(mic.downmix(buffer).isEmpty)
+    }
+
+    @Test("An empty conversion has no output samples")
+    func emptyConversion() throws {
+        let input = try stereo(interleaved: false, rate: 44_100)
+        input.frameLength = 0
+        let target = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        let converter = try #require(AVAudioConverter(from: input.format, to: target))
+        let output = PCMConversion.samples(
+            input, using: converter, makeBuffer: AVAudioPCMBuffer.init(pcmFormat:frameCapacity:))
+        #expect(output.isEmpty)
+    }
+}
