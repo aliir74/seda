@@ -274,7 +274,36 @@ extension CrashRecoveryTests {
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         let marker = folder.appendingPathComponent("marker")
         try Data("keep".utf8).write(to: marker)
+        let other = journal ? audio : DualChannelWriter.journalURL(for: audio)
+        let original = Data("existing recording".utf8)
+        try original.write(to: other)
         #expect(throws: (any Error).self) { _ = try DualChannelWriter(outputURL: audio) }
+        #expect(try Data(contentsOf: other) == original)
         #expect(fm.fileExists(atPath: marker.path))
+    }
+}
+
+extension CrashRecoveryTests {
+    @Test("Cleanup removes a symlink only and recovery preserves a directory at the old audio path")
+    func safeRecoveryCleanup() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let staging = root.appendingPathComponent("staging")
+        let folder = staging.appendingPathComponent("interrupted.m4a")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let marker = folder.appendingPathComponent("marker")
+        let original = Data("keep".utf8)
+        try original.write(to: marker)
+        let link = staging.appendingPathComponent("alias")
+        try fm.createSymbolicLink(at: link, withDestinationURL: marker)
+        try removeSingleFileIfPresent(link)
+        #expect(!fm.fileExists(atPath: link.path))
+        #expect(try Data(contentsOf: marker) == original)
+        try Data(repeating: 1, count: 96_000).write(to: staging.appendingPathComponent("interrupted.seda-pcm"))
+        let recovered = await RecordingRecovery.recoverInterruptedRecordings(
+            stagingDirectory: staging, store: MeetingStore(baseDirectory: root.appendingPathComponent("store")))
+        #expect(recovered.count == 1)
+        #expect(try Data(contentsOf: marker) == original)
     }
 }

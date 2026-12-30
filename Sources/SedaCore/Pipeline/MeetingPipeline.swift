@@ -113,27 +113,39 @@ public actor MeetingPipeline {
             // Apply audio retention mode (default: move .m4a next to transcript in vault)
             let target = try route.availableForRecording(record)
             // Re-transcribing an export edits the original files even if the routing rules changed.
+            let firstExport = record.markdownPath == nil
+            let deleteAfterSave =
+                firstExport && config.audioRetentionMode == .deleteAfterTranscription && !record.pinAudio
             let finalAudioURL =
-                try record.markdownPath == nil
-                ? applyAudioRetention(
-                    sourceAudioURL: recordedAudioURL, target: target, mode: config.audioRetentionMode,
-                    pinAudio: record.pinAudio)
-                : recordedAudioURL
-            record.audioPath = finalAudioURL?.path
-            record.markdownPath = target.markdownURL.path
+                try firstExport ? placeAudio(sourceAudioURL: recordedAudioURL, target: target) : recordedAudioURL
+            record.audioPath = finalAudioURL.path
             record.status = record.unconfirmedSpeakerCount > 0 ? .needsReview : .synced
 
             try exporter.export(
                 meeting: record,
                 to: target.markdownURL,
-                audioWikilink: finalAudioURL != nil ? target.audioWikilink : nil
+                audioWikilink: target.audioWikilink
             )
+            record.markdownPath = target.markdownURL.path
             try await store.save(record)
+
+            // Keep a retryable recording until both the note and its metadata are durable.
+            if deleteAfterSave {
+                do {
+                    try removeSingleFileIfPresent(finalAudioURL)
+                    record.audioPath = nil
+                } catch {
+                    notices.append(
+                        "The note was saved, but the recording could not be deleted: \(error.localizedDescription)")
+                    record.notices = notices
+                }
+                try await store.save(record)
+            }
 
             if let hook = config.postExportHookCommand?.trimmingCharacters(in: .whitespacesAndNewlines), !hook.isEmpty {
                 let env: [String: String] = [
                     "SEDA_MARKDOWN_PATH": target.markdownURL.path,
-                    "SEDA_AUDIO_PATH": finalAudioURL?.path ?? "",
+                    "SEDA_AUDIO_PATH": record.audioPath ?? "",
                     "SEDA_MEETING_ID": record.id.uuidString,
                     "SEDA_CALENDAR": record.calendarEvent?.calendarName ?? "",
                     "SEDA_TITLE": record.title,
@@ -191,32 +203,17 @@ public actor MeetingPipeline {
         return try await process(meeting: existing, recordedAudioURL: audioURL, config: config)
     }
 
-    private func applyAudioRetention(
-        sourceAudioURL: URL,
-        target: ResolvedExportTarget,
-        mode: AudioRetentionMode,
-        pinAudio: Bool
-    ) throws -> URL? {
+    private func placeAudio(sourceAudioURL: URL, target: ResolvedExportTarget) throws -> URL {
         let fm = FileManager.default
         guard fm.fileExists(atPath: sourceAudioURL.path) else { throw STTError.emptyAudio }
 
-        switch mode {
-        case .nextToTranscript, .appSupport:
-            guard let dest = target.audioTargetURL else { return sourceAudioURL }
-            if sourceAudioURL.standardizedFileURL == dest.standardizedFileURL {
-                return dest
-            }
-            try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
-            // A destination that appeared after allocation belongs to someone else. Fail safely.
-            try fm.moveItem(at: sourceAudioURL, to: dest)
+        guard let dest = target.audioTargetURL else { return sourceAudioURL }
+        if sourceAudioURL.standardizedFileURL == dest.standardizedFileURL {
             return dest
-
-        case .deleteAfterTranscription:
-            if pinAudio {
-                return sourceAudioURL
-            }
-            try removeSingleFileIfPresent(sourceAudioURL)
-            return nil
         }
+        try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // A destination that appeared after allocation belongs to someone else. Fail safely.
+        try fm.moveItem(at: sourceAudioURL, to: dest)
+        return dest
     }
 }

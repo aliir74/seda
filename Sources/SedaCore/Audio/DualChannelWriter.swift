@@ -94,8 +94,13 @@ public final class DualChannelWriter: @unchecked Sendable {
         self.journalURL = Self.journalURL(for: outputURL)
         let dir = outputURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try removeSingleFileIfPresent(outputURL)
-
+        // Reject directory collisions before replacing either member of the pair.
+        for url in enableCrashJournal ? [outputURL, journalURL] : [outputURL] {
+            var directory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: url.path, isDirectory: &directory), directory.boolValue {
+                throw CocoaError(.fileWriteFileExists)
+            }
+        }
         if enableCrashJournal {
             try removeSingleFileIfPresent(journalURL)
             FileManager.default.createFile(atPath: journalURL.path, contents: nil)
@@ -104,6 +109,7 @@ public final class DualChannelWriter: @unchecked Sendable {
             self.journalHandle = nil
         }
 
+        try removeSingleFileIfPresent(outputURL)
         let writer = try AVAssetWriter(outputURL: outputURL, fileType: .m4a)
         let settings: [String: Any] = [
             AVFormatIDKey: kAudioFormatMPEG4AAC,

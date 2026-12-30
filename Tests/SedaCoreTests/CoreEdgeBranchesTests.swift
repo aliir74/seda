@@ -107,15 +107,42 @@ struct CoreEdgeBranchesTests {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try Data("keep".utf8).write(to: folder.appendingPathComponent("marker"))
         }
-        await #expect(throws: POSIXError.self) { try await store.delete(id: id) }
-        await #expect(throws: POSIXError.self) {
-            _ = try await p1.processCompletedRecording(
-                meeting: MeetingRecord(title: "Directory", startedAt: Date()),
-                recordedAudioURL: directory, config: cfgDelete)
-        }
+        await #expect(throws: NSError.self) { try await store.delete(id: id) }
+        let retained = try await p1.processCompletedRecording(
+            meeting: MeetingRecord(title: "Directory", startedAt: Date()),
+            recordedAudioURL: directory, config: cfgDelete)
+        let note = try #require(retained.markdownPath)
+        #expect(FileManager.default.fileExists(atPath: note))
+        #expect(retained.audioPath == directory.path)
+        #expect(retained.notices?.last?.contains("could not be deleted") == true)
+        let saved = try await store.load(id: retained.id)
+        #expect(saved?.notices == retained.notices)
+        #expect(saved?.audioPath == directory.path)
         for folder in [directory, metadata] {
             #expect(try Data(contentsOf: folder.appendingPathComponent("marker")) == Data("keep".utf8))
         }
+
+        let blocked = tmp.appendingPathComponent("blocked")
+        try Data().write(to: blocked)
+        var badConfig = cfgDelete
+        badConfig.defaultOutputFolder = blocked.path
+        let retryAudio = tmp.appendingPathComponent("retry.m4a")
+        let original = Data("retry audio".utf8)
+        try original.write(to: retryAudio)
+        let retryMeeting = MeetingRecord(title: "Retry", startedAt: Date())
+        await #expect(throws: (any Error).self) {
+            _ = try await p1.processCompletedRecording(
+                meeting: retryMeeting, recordedAudioURL: retryAudio, config: badConfig)
+        }
+        let failedExport = try await store.load(id: retryMeeting.id)
+        #expect(failedExport?.status == .failed)
+        #expect(failedExport?.markdownPath == nil)
+        #expect(failedExport?.audioPath == retryAudio.path)
+        #expect(try Data(contentsOf: retryAudio) == original)
+        let retried = try await p1.retranscribe(meetingId: retryMeeting.id, config: cfgDelete)
+        #expect(retried.audioPath == nil)
+        #expect(!FileManager.default.fileExists(atPath: retryAudio.path))
+        #expect(try await store.load(id: retryMeeting.id)?.audioPath == nil)
 
         // 2. deleteAfterTranscription preserves pinned audio
         let audio2 = tmp.appendingPathComponent("a2.m4a")

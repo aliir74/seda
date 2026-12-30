@@ -101,7 +101,7 @@ func removeSingleFileIfPresent(_ url: URL) throws {
         guard let path else { throw CocoaError(.fileWriteInvalidFileName) }
         if unlink(path) != 0 {
             let code = errno
-            if code != ENOENT { throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO) }
+            if code != ENOENT { throw NSError(domain: NSPOSIXErrorDomain, code: Int(code)) }
         }
     }
 }
