@@ -134,6 +134,36 @@ struct PermissionChecksTests {
         }
     }
 
+    @Test func folderChecksIgnoreDuplicateClicksAndExpiredSessions() async {
+        let checks = PermissionChecks(microphoneStatus: { .denied }, notificationStatus: { .denied })
+        let vault = PermissionFolder(name: "Vault", url: FileManager.default.temporaryDirectory)
+        let alias = PermissionFolder(name: "Rule", url: vault.url)
+        await checks.refresh(demo: false, live: true)
+        await checks.check(vault) { folder in
+            #expect(folder == vault)
+            #expect(checks.folders[vault.id] == .checking)
+            await checks.refresh(demo: false, live: true)
+            await checks.check(alias) { _ in
+                Issue.record("A second access check started for the same path")
+                return .missing
+            }
+            #expect(checks.folders[vault.id] == .checking)
+            let other = PermissionFolder(name: "Other", url: vault.url.appendingPathComponent("other"))
+            await checks.check(other) { _ in .missing }
+            #expect(checks.folders[other.id] == .missing)
+            return .allowed
+        }
+        #expect(checks.folders[vault.id] == .allowed)
+        await checks.check(alias) { _ in
+            await checks.refresh(demo: true, live: false)
+            #expect(checks.folders.isEmpty)
+            await checks.refresh(demo: false, live: true)
+            await checks.check(vault) { _ in .inaccessible }
+            return .allowed
+        }
+        #expect(checks.folders == [vault.id: .inaccessible])
+    }
+
     @Test func explicitFolderChecksKeepSeparateResults() async throws {
         let checks = PermissionChecks(microphoneStatus: { .denied }, notificationStatus: { .denied })
         await checks.refresh(demo: false, live: true)

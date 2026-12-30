@@ -197,10 +197,16 @@ final class PermissionChecks {
         await refresh(demo: false, live: true)
     }
 
-    func check(_ folder: PermissionFolder) async {
-        guard let session = liveSession else { return }
+    func check(
+        _ folder: PermissionFolder,
+        probe: (PermissionFolder) async -> AccessStatus = { target in
+            await Task.detached { target.check() }.value
+        }
+    ) async {
+        // A second click can arrive before SwiftUI disables the button.
+        guard let session = liveSession, folders[folder.id] != .checking else { return }
         folders[folder.id] = .checking
-        let result = await Task.detached { folder.check() }.value
+        let result = await probe(folder)
         guard liveSession == session else { return }
         folders[folder.id] = result
     }
