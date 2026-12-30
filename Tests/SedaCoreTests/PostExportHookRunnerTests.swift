@@ -30,9 +30,9 @@ struct PostExportHookRunnerTests {
         #expect(fail.stderr.contains("boom"))
 
         let timedOut = try await runner.run(
-            command: "sleep 5",
+            command: "sleep 30",
             environment: [:],
-            timeoutSeconds: 1
+            timeoutSeconds: 5
         )
         #expect(timedOut.exitCode != 0)
     }
@@ -77,13 +77,19 @@ extension PostExportHookRunnerTests {
 extension PostExportHookRunnerTests {
     @Test(
         "A child inheriting both streams cannot hold the hook open after shell exit or timeout",
-        arguments: ["sleep 5; echo done", "sleep 5 & echo ok", "trap '' TERM; sleep 5; echo done"])
+        arguments: [
+            "sleep 30; echo done",
+            // Exit on a closed pipe instead of leaving an orphan sleep for 30 seconds.
+            "(for i in {1..30}; do sleep 1; echo tick || break; done) & echo ok",
+            "trap '' TERM; sleep 30; echo done",
+        ])
     func inheritedStreams(_ command: String) async throws {
         let start = ContinuousClock.now
         let result = try await PostExportHookRunner().run(
-            command: "echo ready >&2; " + command, environment: [:], timeoutSeconds: 1)
+            command: "echo ready >&2; " + command, environment: [:], timeoutSeconds: 5)
         let elapsed = start.duration(to: .now)
-        #expect(elapsed < .seconds(3))
+        // Allow for scheduling on shared runners, but fail well before natural completion.
+        #expect(elapsed < .seconds(15))
         #expect(result.stderr.contains("ready"))
         if command.contains("&") {
             #expect(result.exitCode == 0)
@@ -150,11 +156,15 @@ extension PostExportHookRunnerTests {
     @Test("A timed-out hook cannot leave a TERM-ignoring child in its group")
     func survivingChild() async throws {
         let result = try await PostExportHookRunner().run(
-            command: "(trap '' TERM; exec sleep 5) & echo $!; wait; echo done", environment: [:], timeoutSeconds: 1)
+            command: "(trap '' TERM; exec sleep 30) & echo $!; wait; echo done", environment: [:], timeoutSeconds: 5)
         #expect(result.exitCode != 0)
         let child = try #require(Int32(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)))
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(kill(child, 0) == -1)
+        // An orphan may briefly remain a zombie until the system reaps it.
+        let deadline = ContinuousClock.now + .seconds(3)
+        while kill(child, 0) == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(kill(child, 0) == -1 && errno == ESRCH)
     }
 }
 
