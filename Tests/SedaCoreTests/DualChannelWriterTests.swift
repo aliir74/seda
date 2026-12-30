@@ -119,3 +119,69 @@ struct DualChannelWriterTests {
         return (Double(crossings) / 2.0) / duration
     }
 }
+
+extension DualChannelWriterTests {
+    @Test("A single active channel keeps draining beyond the four-second buffer", arguments: [true, false])
+    func oneSidedCapture(left: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let writer = try DualChannelWriter(outputURL: root.appendingPathComponent("single.m4a"))
+        writer.appendLeft([])
+        writer.appendRight([])
+        let append = left ? writer.appendLeft : writer.appendRight
+        let samples = [Float](repeating: 0.5, count: 2048)
+        var stalled = false
+        for batch in 0..<4 {
+            for _ in 0..<32 { append(samples) }
+            if stalled { continue }
+            // Wait for the live drain, without forcing a flush that could hide a stalled queue.
+            let deadline = ContinuousClock.now + .seconds(5)
+            let minimum = Double((batch + 1) * 32 - 3) * 2048 / DualChannelWriter.sampleRate
+            while writer.levelSnapshot().durationSeconds < minimum && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            if writer.levelSnapshot().durationSeconds < minimum {
+                Issue.record("The active channel stopped draining")
+                stalled = true
+            }
+        }
+        writer.flushJournalSync()
+        let pcm = try Data(contentsOf: writer.journalURL)
+        #expect(pcm.count == 128 * 2048 * 4)
+        let expected: [Int16] = left ? [16383, 0] : [0, 16383]
+        let correct = pcm.withUnsafeBytes { raw in
+            raw.bindMemory(to: Int16.self).enumerated().allSatisfy { $0.element == expected[$0.offset % 2] }
+        }
+        #expect(correct)
+        let output = try await writer.finish()
+        #expect(await DualChannelWriter.verifyPlayableAudio(at: output))
+    }
+}
+
+extension DualChannelWriterTests {
+    @Test("Large first buffers retain their stereo partner in either arrival order", arguments: [true, false])
+    func largeStereoPair(leftFirst: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let writer = try DualChannelWriter(outputURL: root.appendingPathComponent("paired.m4a"))
+        let left = [Float](repeating: 0.5, count: 16384)
+        let right = [Float](repeating: -0.5, count: 16384)
+        if leftFirst {
+            writer.appendLeft(left)
+            writer.appendRight(right)
+        } else {
+            writer.appendRight(right)
+            writer.appendLeft(left)
+        }
+        writer.flushJournalSync()
+        let pcm = try Data(contentsOf: writer.journalURL)
+        #expect(pcm.count == left.count * 4)
+        let aligned = pcm.withUnsafeBytes { raw in
+            raw.bindMemory(to: Int16.self).enumerated().allSatisfy {
+                $0.element == ($0.offset.isMultiple(of: 2) ? 16383 : -16383)
+            }
+        }
+        #expect(aligned)
+        _ = try await writer.finish()
+    }
+}

@@ -70,6 +70,13 @@ public final class DualChannelWriter: @unchecked Sendable {
         var isClosed: Bool = false
         var nonZeroRightFrames: Int = 0
         var totalRightFrames: Int = 0
+
+        // Give a large first buffer a chance to receive its stereo partner. If callbacks
+        // keep arriving on just one side, drain with silence before the live buffer fills.
+        func canDrain(allowPadding: Bool) -> Bool {
+            if min(left.count, right.count) >= chunkFrames { return true }
+            return allowPadding && max(left.count, right.count) >= chunkFrames * 4
+        }
     }
 
     public let outputURL: URL
@@ -166,12 +173,13 @@ public final class DualChannelWriter: @unchecked Sendable {
                 s.discardLeft = false
                 return false
             }
+            let hadPendingSamples = !s.left.isEmpty
             s.left.append(contentsOf: samples)
             if s.left.count > Self.maxBufferedFrames {
                 s.left.removeFirst(s.left.count - Self.maxBufferedFrames)
             }
             s.micRMS = rms
-            return s.left.count >= Self.chunkFrames && s.right.count >= Self.chunkFrames
+            return s.canDrain(allowPadding: hadPendingSamples)
         }
         if shouldDrain {
             scheduleDrain()
@@ -187,6 +195,7 @@ public final class DualChannelWriter: @unchecked Sendable {
                 s.discardRight = false
                 return false
             }
+            let hadPendingSamples = !s.right.isEmpty
             s.right.append(contentsOf: samples)
             if s.right.count > Self.maxBufferedFrames {
                 s.right.removeFirst(s.right.count - Self.maxBufferedFrames)
@@ -196,7 +205,7 @@ public final class DualChannelWriter: @unchecked Sendable {
             if rms > 0.00001 {
                 s.nonZeroRightFrames += samples.count
             }
-            return s.left.count >= Self.chunkFrames && s.right.count >= Self.chunkFrames
+            return s.canDrain(allowPadding: hadPendingSamples)
         }
         if shouldDrain {
             scheduleDrain()
@@ -296,14 +305,8 @@ public final class DualChannelWriter: @unchecked Sendable {
                     count = max(s.left.count, s.right.count)
                     guard count > 0 else { return nil }
                 } else {
-                    let available = min(s.left.count, s.right.count)
-                    if available >= Self.chunkFrames {
-                        count = Self.chunkFrames
-                    } else if max(s.left.count, s.right.count) >= Self.chunkFrames * 4 {
-                        count = Self.chunkFrames
-                    } else {
-                        return nil
-                    }
+                    guard s.canDrain(allowPadding: true) else { return nil }
+                    count = Self.chunkFrames
                 }
 
                 let takeL = min(count, s.left.count)
