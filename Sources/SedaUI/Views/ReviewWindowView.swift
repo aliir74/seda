@@ -13,6 +13,53 @@ public struct ReviewWindowView: View {
         _searchText = State(initialValue: initialSearchText)
     }
 
+    // Resolve the row again at click time. The exporter can move files while
+    // the Inspector is open, and a queued action may outlive the selection.
+    @MainActor struct Actions {
+        let state: AppState
+        let id: UUID
+
+        private var current: MeetingRecord? {
+            guard let meeting = state.selectedMeeting, meeting.id == id else { return nil }
+            return meeting
+        }
+
+        func select() {
+            guard state.meetings.contains(where: { $0.id == id }) else { return }
+            state.selectedMeetingId = id
+        }
+
+        func openNote(using open: @escaping (MeetingRecord) -> Void) -> () -> Void {
+            {
+                guard let meeting = current, meeting.markdownPath != nil else { return }
+                open(meeting)
+            }
+        }
+
+        func retranscribe(using start: @escaping (UUID) -> Void) -> () -> Void {
+            {
+                guard !state.isDemoMode, current?.audioPath != nil else { return }
+                start(id)
+            }
+        }
+
+        func rename(_ speaker: String, editor: Binding<SpeakerRename>) -> () -> Void {
+            {
+                guard let meeting = current,
+                    let mapping = meeting.speakerMappings.first(where: { $0.speakerId == speaker })
+                else { return }
+                editor.wrappedValue = SpeakerRename(meeting: meeting, mapping: mapping)
+            }
+        }
+
+        func toggleSummary(_ visible: Binding<Bool>) -> () -> Void {
+            {
+                guard current?.summaryMarkdown?.isEmpty == false else { return }
+                withAnimation(.easeInOut(duration: 0.16)) { visible.wrappedValue.toggle() }
+            }
+        }
+    }
+
     private var filteredMeetings: [MeetingRecord] {
         guard !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return appState.meetings
@@ -90,9 +137,7 @@ public struct ReviewWindowView: View {
                 LazyVStack(spacing: 4) {
                     ForEach(filteredMeetings) { meeting in
                         let isSelected = appState.selectedMeetingId == meeting.id
-                        Button {
-                            appState.selectedMeetingId = meeting.id
-                        } label: {
+                        Button(action: Actions(state: appState, id: meeting.id).select) {
                             sidebarRow(meeting, isSelected: isSelected)
                         }
                         .buttonStyle(.plain)
@@ -209,7 +254,8 @@ public struct ReviewWindowView: View {
     }
 
     private func detailPane(_ meeting: MeetingRecord) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let actions = Actions(state: appState, id: meeting.id)
+        return VStack(alignment: .leading, spacing: 14) {
             // Header
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -237,9 +283,7 @@ public struct ReviewWindowView: View {
                 Spacer()
 
                 HStack(spacing: 8) {
-                    Button {
-                        appState.retranscribe(meetingId: meeting.id)
-                    } label: {
+                    Button(action: actions.retranscribe(using: appState.retranscribe(meetingId:))) {
                         Label("Re-transcribe", systemImage: "arrow.clockwise")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(SedaTheme.textPrimary)
@@ -257,9 +301,7 @@ public struct ReviewWindowView: View {
                     .opacity((meeting.audioPath == nil || appState.isDemoMode) ? 0.72 : 1)
                     .disabled(meeting.audioPath == nil || appState.isDemoMode)
 
-                    Button {
-                        appState.openInObsidian(meeting)
-                    } label: {
+                    Button(action: actions.openNote { appState.openInObsidian($0) }) {
                         Label("Obsidian", systemImage: "arrow.up.right")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(SedaTheme.onAccent)
@@ -290,9 +332,7 @@ public struct ReviewWindowView: View {
             // Modern AI Summary Card
             if let summary = meeting.summaryMarkdown, !summary.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.16)) { showSummary.toggle() }
-                    } label: {
+                    Button(action: actions.toggleSummary($showSummary)) {
                         HStack(spacing: 6) {
                             Image(systemName: "sparkles")
                                 .font(.system(size: 11.5, weight: .semibold))
@@ -383,9 +423,7 @@ public struct ReviewWindowView: View {
             return group.displayName
         }()
 
-        return Button {
-            rename = SpeakerRename(meeting: meeting, mapping: mapping)
-        } label: {
+        return Button(action: Actions(state: appState, id: meeting.id).rename(mapping.speakerId, editor: $rename)) {
             HStack(spacing: 6) {
                 Circle()
                     .fill(color)

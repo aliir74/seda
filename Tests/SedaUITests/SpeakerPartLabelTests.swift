@@ -151,3 +151,64 @@ extension SpeakerPartLabelTests {
         #expect(!active.matches(meeting: updated, mapping: replacement))
     }
 }
+
+extension SpeakerPartLabelTests {
+    @MainActor @Test("Inspector actions follow moved notes and reject deleted or deselected meetings")
+    func delayedInspectorActions() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let state = isolatedMeetingState(in: root, store: MeetingStore(baseDirectory: root), demo: false)
+        var meeting = sample()
+        meeting.audioPath = "first.m4a"
+        meeting.markdownPath = "first.md"
+        meeting.summaryMarkdown = "Summary"
+        let other = sample()
+        state.meetings = [meeting, other]
+        state.selectedMeetingId = other.id
+        let actions = ReviewWindowView.Actions(state: state, id: meeting.id)
+        var opened: [String?] = []
+        var started: [UUID] = []
+        var visible = true
+        var edit = ReviewWindowView.SpeakerRename()
+        let open = actions.openNote { opened.append($0.markdownPath) }
+        let start = actions.retranscribe { started.append($0) }
+        let toggle = actions.toggleSummary(Binding(get: { visible }, set: { visible = $0 }))
+        let rename = actions.rename("one", editor: Binding(get: { edit }, set: { edit = $0 }))
+        func clickAll() {
+            open()
+            start()
+            toggle()
+            rename()
+        }
+        clickAll()
+        #expect(opened.isEmpty && started.isEmpty && visible && edit.name.isEmpty)
+        actions.select()
+        #expect(state.selectedMeetingId == meeting.id)
+        state.meetings[0].markdownPath = "exported.md"
+        state.meetings[0].speakerMappings[0].displayName = "Updated"
+        clickAll()
+        #expect(opened == ["exported.md"])
+        #expect(started == [meeting.id])
+        #expect(!visible)
+        #expect(edit.name == "Updated")
+        edit.name = "Keep"
+        state.meetings[0].markdownPath = nil
+        state.meetings[0].audioPath = nil
+        state.meetings[0].speakerMappings = []
+        state.meetings[0].summaryMarkdown = ""
+        clickAll()
+        #expect(!visible && edit.name == "Keep")
+        state.meetings = [other]
+        state.selectedMeetingId = other.id
+        actions.select()
+        clickAll()
+        #expect(state.selectedMeetingId == other.id)
+        #expect(opened == ["exported.md"])
+        #expect(started == [meeting.id])
+        #expect(!visible && edit.name == "Keep")
+        let demo = isolatedMeetingState(in: root, store: MeetingStore(baseDirectory: root), demo: true)
+        demo.meetings = [meeting]
+        demo.selectedMeetingId = meeting.id
+        ReviewWindowView.Actions(state: demo, id: meeting.id).retranscribe { _ in Issue.record("Started in demo") }()
+    }
+}
