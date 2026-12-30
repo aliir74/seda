@@ -33,11 +33,22 @@ private actor MockAudioCapture: AudioCapturing {
     }
 
     func loseOutput() { lastOutputURL = nil }
-    private(set) var pauseRequested = false
+    private(set) var startedIDs: [UUID] = []
+    private(set) var pauseIDs: [UUID] = []
+
+    func startRecording(to outputURL: URL, recordingID: UUID) async throws {
+        try await startRecording(to: outputURL)
+        startedIDs.append(recordingID)
+    }
+
+    func setPaused(_ paused: Bool, recordingID: UUID) async {
+        pauseIDs.append(recordingID)
+        await setPaused(paused)
+    }
+
     private var pauseHandler: (@Sendable (Bool) async -> Void)?
     func onPause(_ handler: @escaping @Sendable (Bool) async -> Void) { pauseHandler = handler }
     func setPaused(_ paused: Bool) async {
-        pauseRequested = paused
         await pauseHandler?(paused)
     }
     func currentLevels() async -> AudioLevelSnapshot {
@@ -920,7 +931,7 @@ extension SedaUIAppStateTests {
 }
 
 extension SedaUIAppStateTests {
-    @MainActor @Test("A delayed pause cannot change a replacement recording")
+    @MainActor @Test("A delayed pause cannot change a replacement recording", .timeLimit(.minutes(1)))
     func pauseAcrossRecordingBoundary() async throws {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: tmp) }
@@ -932,24 +943,26 @@ extension SedaUIAppStateTests {
         #expect(state.meetings.isEmpty)
         let release = AsyncStream<Void>.makeStream()
         defer { release.continuation.finish() }
+        let requested = AsyncStream<Void>.makeStream()
         await audio.onPause { paused in
             #expect(paused)
+            requested.continuation.finish()
             for await _ in release.stream {}
         }
         await state.beginCapture(title: "First", event: nil)
         let first = try #require(state.activeMeetingRecord?.id)
         let pause = Task { await state.togglePause() }
-        for _ in 0..<200 {
-            if await audio.pauseRequested { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        try #require(await audio.pauseRequested)
+        for await _ in requested.stream {}
+        #expect(await audio.startedIDs == [first])
+        #expect(await audio.pauseIDs == [first])
         await state.endCaptureAndProcess()
         await state.beginCapture(title: "Second", event: nil)
         let second = try #require(state.activeMeetingRecord?.id)
         #expect(second != first)
         release.continuation.finish()
         await pause.value
+        #expect(await audio.startedIDs == [first, second])
+        #expect(await audio.pauseIDs == [first])
         state.startManualRecording()
         state.acceptAdHocPrompt()
         await state.endCaptureAndProcess(expectedRecordingId: first)
