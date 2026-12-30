@@ -31,12 +31,15 @@ final class AudioPlayerController {
         self.open = open
     }
 
-    func load(audioPath: String?, fallbackDuration: TimeInterval) {
-        if player != nil, loadedPath == audioPath {
+    private var meetingID: UUID?
+
+    func load(audioPath: String?, fallbackDuration: TimeInterval, meetingID: UUID? = nil) {
+        if player != nil, loadedPath == audioPath, self.meetingID == meetingID {
             if duration == 0 { duration = fallbackDuration }
             return
         }
         stop()
+        self.meetingID = meetingID
         duration = fallbackDuration
         currentTime = 0
 
@@ -53,6 +56,27 @@ final class AudioPlayerController {
             hasAudioFile = true
         } catch {
             hasAudioFile = false
+        }
+    }
+
+    // A transcript click or drag can arrive after the Inspector switches meetings.
+    @MainActor struct Controls {
+        let player: AudioPlayerController
+        let meetingID: UUID
+
+        func toggle() {
+            guard player.meetingID == meetingID else { return }
+            player.togglePlayPause()
+        }
+
+        func seek(_ time: TimeInterval) {
+            guard player.meetingID == meetingID else { return }
+            player.seek(to: time)
+        }
+
+        func scrub(x: CGFloat, width: CGFloat) {
+            guard player.meetingID == meetingID else { return }
+            player.scrub(x: x, width: width)
         }
     }
 
@@ -85,6 +109,7 @@ final class AudioPlayerController {
         timer = nil
         player?.stop()
         player = nil
+        meetingID = nil
         loadedPath = nil
         hasAudioFile = false
         isPlaying = false
@@ -129,8 +154,9 @@ struct AudioScrubberView: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            Button(action: player.togglePlayPause) {
+        let controls = AudioPlayerController.Controls(player: player, meetingID: seed)
+        return HStack(spacing: 12) {
+            Button(action: controls.toggle) {
                 ZStack {
                     Circle()
                         .fill(player.hasAudioFile ? SedaTheme.indigo : SedaTheme.chipFill)
@@ -167,7 +193,7 @@ struct AudioScrubberView: View {
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { value in
-                            player.scrub(x: value.location.x, width: geo.size.width)
+                            controls.scrub(x: value.location.x, width: geo.size.width)
                         }
                 )
             }

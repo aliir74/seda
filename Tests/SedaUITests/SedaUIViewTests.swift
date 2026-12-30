@@ -75,7 +75,7 @@ struct SedaUIViewTests {
         #expect(!TranscriptView.containsPersianOrArabic("English only meeting"))
         for m in state.meetings {
             SedaSnapshotRenderer.renderView(
-                TranscriptView(meeting: m, onSeek: { _ in }, onRenameSpeaker: { _, _ in }),
+                TranscriptView(meeting: m, onSeek: { _ in }),
                 size: NSSize(width: 500, height: 220),
                 to: tmp.appendingPathComponent("tr-\(m.status.rawValue).png")
             )

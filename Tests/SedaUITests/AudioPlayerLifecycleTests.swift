@@ -198,3 +198,36 @@ struct AudioPlayerLifecycleTests {
         #expect(!window.isVisible)
     }
 }
+
+extension AudioPlayerLifecycleTests {
+    @Test("Playback controls cannot act on a different meeting sharing the same audio path")
+    func retiredPlaybackControls() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data().write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let playback = Playback()
+        playback.canPlay = true
+        playback.duration = 20
+        let player = AudioPlayerController { _ in playback }
+        defer { player.stop() }
+        let first = AudioPlayerController.Controls(player: player, meetingID: UUID())
+        let next = AudioPlayerController.Controls(player: player, meetingID: UUID())
+        player.load(audioPath: url.path, fallbackDuration: 20, meetingID: first.meetingID)
+        first.seek(5)
+        first.toggle()
+        #expect(player.isPlaying)
+        #expect(player.currentTime == 5)
+        player.load(audioPath: url.path, fallbackDuration: 20, meetingID: next.meetingID)
+        first.toggle()
+        first.seek(12)
+        #expect(!player.isPlaying)
+        #expect(player.currentTime == 0)
+        first.scrub(x: 50, width: 100)
+        #expect(player.currentTime == 0)
+        next.scrub(x: 75, width: 100)
+        #expect(playback.currentTime == 15)
+        player.stop()
+        next.seek(1)
+        #expect(player.currentTime == 15)
+    }
+}

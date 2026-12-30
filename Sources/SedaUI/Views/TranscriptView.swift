@@ -4,7 +4,6 @@ import SwiftUI
 struct TranscriptView: View {
     let meeting: MeetingRecord
     let onSeek: (TimeInterval) -> Void
-    let onRenameSpeaker: (String, String) -> Void
 
     var body: some View {
         let utterances = meeting.transcript?.utterances ?? []

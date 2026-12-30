@@ -204,7 +204,7 @@ public struct ReviewWindowView: View {
         let source = PlaybackSource(id: meeting.id, path: meeting.audioPath, status: meeting.status)
         return AudioScrubberView(player: player, seed: meeting.id)
             .onChange(of: source, initial: true) { _, current in
-                player.load(audioPath: current.path, fallbackDuration: meeting.durationSeconds)
+                player.load(audioPath: current.path, fallbackDuration: meeting.durationSeconds, meetingID: current.id)
             }
     }
 
@@ -330,12 +330,7 @@ public struct ReviewWindowView: View {
             ScrollView {
                 TranscriptView(
                     meeting: meeting,
-                    onSeek: { time in
-                        audioPlayer.seek(to: time)
-                    },
-                    onRenameSpeaker: { spkId, name in
-                        appState.renameSpeaker(meetingId: meeting.id, speakerId: spkId, newName: name)
-                    }
+                    onSeek: AudioPlayerController.Controls(player: audioPlayer, meetingID: meeting.id).seek
                 )
                 .padding(.bottom, 20)
             }

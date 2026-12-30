@@ -102,7 +102,7 @@ struct ThemeAppearanceTests {
     func transcriptAndReviewFollowTheme() throws {
         for meeting in DemoFixtures.makeSampleMeetings() {
             try Self.expectFollowsTheme(
-                TranscriptView(meeting: meeting, onSeek: { _ in }, onRenameSpeaker: { _, _ in }),
+                TranscriptView(meeting: meeting, onSeek: { _ in }),
                 size: NSSize(width: 500, height: 300),
                 name: "transcript-\(meeting.title)",
                 fillsBackground: true  // transparent view; drawn on the Inspector's window background
@@ -276,7 +276,7 @@ extension ThemeAppearanceTests {
     func incompleteTranscriptMetadata() throws {
         var meeting = MeetingRecord(title: "Fixture", startedAt: Date(), status: .failed)
         func transcript(_ record: MeetingRecord) -> TranscriptView {
-            TranscriptView(meeting: record, onSeek: { _ in }, onRenameSpeaker: { _, _ in })
+            TranscriptView(meeting: record, onSeek: { _ in })
         }
         let size = NSSize(width: 500, height: 300)
         func render(_ appearance: NSAppearance.Name) throws -> Data {
