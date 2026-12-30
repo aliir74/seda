@@ -127,10 +127,21 @@ public actor MeetingStore {
     }
 }
 
+// Foundation can return a local filesystem path even for an HTTPS URL.
+// Check the URL before handing its path to a POSIX operation.
+func withLocalFilePath<Result>(_ url: URL, _ operation: (UnsafePointer<CChar>) throws -> Result) throws -> Result {
+    let host = url.host?.lowercased() ?? ""
+    return try url.withUnsafeFileSystemRepresentation { path in
+        guard url.isFileURL, host.isEmpty || host == "localhost", let path, path.pointee != 0 else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        return try operation(path)
+    }
+}
+
 // Unlike FileManager.removeItem, unlink cannot recursively delete a directory.
 func removeSingleFileIfPresent(_ url: URL) throws {
-    try url.withUnsafeFileSystemRepresentation { path in
-        guard let path else { throw CocoaError(.fileWriteInvalidFileName) }
+    try withLocalFilePath(url) { path in
         if unlink(path) != 0 {
             let code = errno
             if code != ENOENT { throw NSError(domain: NSPOSIXErrorDomain, code: Int(code)) }

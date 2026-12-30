@@ -285,6 +285,33 @@ struct MeetingPipelineTests {
 }
 
 extension MeetingPipelineTests {
+    @Test("Recording cleanup never treats a remote URL as its local path")
+    func cleanupRequiresLocalFileURL() throws {
+        let fm = FileManager.default
+        let file = fm.temporaryDirectory.appendingPathComponent("Seda test #\(UUID().uuidString).m4a")
+        defer { try? fm.removeItem(at: file) }
+        let bytes = Data("temporary recording".utf8)
+        var parts = try #require(URLComponents(url: file, resolvingAgainstBaseURL: true))
+        for (scheme, host) in [("https", "example.invalid"), ("https", "localhost"), ("file", "example.invalid")] {
+            parts.host = host
+            try bytes.write(to: file, options: .withoutOverwriting)
+            parts.scheme = scheme
+            let remote = try #require(parts.url)
+            #expect(MeetingPipeline.audioIdentity(remote) == nil)
+            #expect(throws: CocoaError(.fileWriteInvalidFileName)) {
+                try removeSingleFileIfPresent(remote)
+            }
+            #expect(try Data(contentsOf: file) == bytes)
+            parts.host = "localhost"
+            parts.scheme = "file"
+            let local = try #require(parts.url)
+            let identity = try #require(MeetingPipeline.audioIdentity(file))
+            #expect(MeetingPipeline.audioIdentity(local) == identity)
+            try removeSingleFileIfPresent(local)
+            #expect(!fm.fileExists(atPath: file.path))
+        }
+    }
+
     @Test(
         "A completed export survives a restart between audio deletion and the final metadata save",
         arguments: [RecordingStatus.synced, .needsReview, .transcribing, .failed])

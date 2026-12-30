@@ -229,12 +229,7 @@ public actor MeetingPipeline {
     // A retry must never delete a replacement file at the same path.
     static func audioIdentity(_ url: URL) -> String? {
         var info = stat()
-        guard
-            url.withUnsafeFileSystemRepresentation({ path in
-                guard let path else { return false }
-                return lstat(path, &info) == 0
-            })
-        else { return nil }
+        guard (try? withLocalFilePath(url, { lstat($0, &info) })) == 0 else { return nil }
         let birth = info.st_birthtimespec
         let modified = info.st_mtimespec
         return
