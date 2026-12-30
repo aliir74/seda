@@ -33,7 +33,13 @@ private actor MockAudioCapture: AudioCapturing {
     }
 
     func loseOutput() { lastOutputURL = nil }
-    func setPaused(_ paused: Bool) {}
+    private(set) var pauseRequested = false
+    private var pauseHandler: (@Sendable (Bool) async -> Void)?
+    func onPause(_ handler: @escaping @Sendable (Bool) async -> Void) { pauseHandler = handler }
+    func setPaused(_ paused: Bool) async {
+        pauseRequested = paused
+        await pauseHandler?(paused)
+    }
     func currentLevels() async -> AudioLevelSnapshot {
         AudioLevelSnapshot(micRMS: 0.1, systemRMS: 0.1, durationSeconds: 12)
     }
@@ -125,14 +131,17 @@ private final class NoteWorkspaceSpy: MeetingNoteWorkspace {
 struct SedaUIAppStateTests {
     @MainActor
     private func recordingFixture(
-        in tmp: URL, calendar: (any CalendarEventsProviding)? = nil, detector: MeetingDetector = MeetingDetector()
+        in tmp: URL, calendar: (any CalendarEventsProviding)? = nil, detector: MeetingDetector = MeetingDetector(),
+        secretStore: (any SecretStore)? = nil
     ) -> (
-        AppState, MeetingStore, MockAudioCapture, InMemorySecretStore, ConfigManager, MeetingPipeline
+        AppState, MeetingStore, MockAudioCapture, any SecretStore, ConfigManager, MeetingPipeline
     ) {
-        let secrets = InMemorySecretStore(initial: [
-            .googleClientSecret: "sec",
-            .googleRefreshToken(accountEmail: "ali@ovou.com"): "ref",
-        ])
+        let secrets =
+            secretStore
+            ?? InMemorySecretStore(initial: [
+                .googleClientSecret: "sec",
+                .googleRefreshToken(accountEmail: "ali@ovou.com"): "ref",
+            ])
         let store = MeetingStore(baseDirectory: tmp.appendingPathComponent("store"))
         let cfgMgr = ConfigManager(configURL: tmp.appendingPathComponent("config.json"))
         let mockAudio = MockAudioCapture()
@@ -907,5 +916,103 @@ extension SedaUIAppStateTests {
         #expect(state.config.googleAccounts == [retained])
         #expect(state.upcomingEvents == [event])
         #expect(state.scheduledPromptEvent == event)
+    }
+}
+
+extension SedaUIAppStateTests {
+    @MainActor @Test("A delayed pause cannot change a replacement recording")
+    func pauseAcrossRecordingBoundary() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let (state, _, audio, _, _, _) = recordingFixture(in: tmp)
+        await state.togglePause()
+        state.stopRecording()
+        await state.endCaptureAndProcess()
+        #expect(!state.isPaused)
+        #expect(state.meetings.isEmpty)
+        let release = AsyncStream<Void>.makeStream()
+        defer { release.continuation.finish() }
+        await audio.onPause { paused in
+            #expect(paused)
+            for await _ in release.stream {}
+        }
+        await state.beginCapture(title: "First", event: nil)
+        let first = try #require(state.activeMeetingRecord?.id)
+        let pause = Task { await state.togglePause() }
+        for _ in 0..<200 {
+            if await audio.pauseRequested { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(await audio.pauseRequested)
+        await state.endCaptureAndProcess()
+        await state.beginCapture(title: "Second", event: nil)
+        let second = try #require(state.activeMeetingRecord?.id)
+        #expect(second != first)
+        release.continuation.finish()
+        await pause.value
+        state.startManualRecording()
+        state.acceptAdHocPrompt()
+        await state.endCaptureAndProcess(expectedRecordingId: first)
+        #expect(state.activeMeetingRecord?.id == second)
+        #expect(!state.isPaused)
+        #expect(state.pausedDuration == 0)
+        #expect(await audio.isRecording)
+        await state.endCaptureAndProcess(expectedRecordingId: second)
+        #expect(state.meetings.count == 2)
+        #expect(state.meetings.allSatisfy { $0.status == .synced })
+    }
+
+    @MainActor @Test("Speaker rename protects shared notes and restores an uncached meeting after a successful edit")
+    func sharedNoteRename() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let (state, store, _, _, _, _) = recordingFixture(in: tmp)
+        let note = tmp.appendingPathComponent("shared.md")
+        var first = MeetingRecord(title: "First", startedAt: Date())
+        var second = MeetingRecord(title: "Second", startedAt: Date())
+        first.markdownPath = note.path
+        second.markdownPath = note.path
+        try await store.save(first)
+        try await store.save(second)
+        let original = Data("Original note".utf8)
+        try original.write(to: note)
+        state.renameSpeaker(meetingId: first.id, speakerId: "speaker", newName: "Sam")
+        for _ in 0..<100 {
+            if state.statusBannerMessage != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(state.statusBannerMessage?.hasPrefix("Rename failed: Another recording uses these files.") == true)
+        #expect(try Data(contentsOf: note) == original)
+        #expect(state.meetings.isEmpty)
+        #expect(try await store.load(id: first.id)?.speakerMappings.isEmpty == true)
+        state.statusBannerMessage = nil
+        first.markdownPath = nil
+        try await store.save(first)
+        state.renameSpeaker(meetingId: first.id, speakerId: "speaker", newName: " Sam ")
+        for _ in 0..<100 {
+            if !state.meetings.isEmpty || state.statusBannerMessage != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(state.statusBannerMessage == nil)
+        #expect(state.meetings.map(\.id) == [first.id])
+        #expect(state.meetings.first?.resolvedSpeakerName(for: "speaker") == "Sam")
+        #expect(try await store.load(id: first.id)?.resolvedSpeakerName(for: "speaker") == "Sam")
+        #expect(try Data(contentsOf: note) == original)
+    }
+
+    @MainActor @Test("An unreadable secret store reports a failed write without replacing the original data")
+    func damagedCredentialFile() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let file = tmp.appendingPathComponent("fixture.json")
+        let original = Data("invalid json".utf8)
+        try original.write(to: file)
+        let (state, _, _, _, _, _) = recordingFixture(in: tmp, secretStore: FileSecretStore(fileURL: file))
+        #expect(state.loadSecret(.googleClientSecret).isEmpty)
+        state.saveSecret("test-value", for: .googleClientSecret)
+        #expect(state.statusBannerMessage?.hasPrefix("Keychain error:") == true)
+        #expect(state.statusBannerMessage?.contains("test-value") == false)
+        #expect(try Data(contentsOf: file) == original)
     }
 }
