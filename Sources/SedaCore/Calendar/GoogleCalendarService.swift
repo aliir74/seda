@@ -116,17 +116,18 @@ public actor GoogleCalendarService: CalendarEventsProviding {
         timeMax: String,
         accessToken: String
     ) async throws -> [CalendarEventContext] {
-        let encodedCal = calendarId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? calendarId
-        var components = URLComponents(string: "https://www.googleapis.com/calendar/v3/calendars/\(encodedCal)/events")!
-        components.queryItems = [
-            URLQueryItem(name: "singleEvents", value: "true"),
-            URLQueryItem(name: "orderBy", value: "startTime"),
-            URLQueryItem(name: "timeMin", value: timeMin),
-            URLQueryItem(name: "timeMax", value: timeMax),
-        ]
+        let url = URL(string: "https://www.googleapis.com/calendar/v3/calendars")!
+            .appending(component: calendarId)
+            .appending(component: "events")
+            .appending(queryItems: [
+                URLQueryItem(name: "singleEvents", value: "true"),
+                URLQueryItem(name: "orderBy", value: "startTime"),
+                URLQueryItem(name: "timeMin", value: timeMin),
+                URLQueryItem(name: "timeMax", value: timeMax),
+            ])
 
         let data = try await calendarData(
-            components.url!, accountEmail: accountEmail, token: accessToken, unauthorizedMessage: "Unauthorized")
+            url, accountEmail: accountEmail, token: accessToken, unauthorizedMessage: "Unauthorized")
         let decoded = try JSONDecoder().decode(GoogleEventsResponse.self, from: data)
         let calName = decoded.summary ?? accountEmail
         let iso = ISO8601DateFormatter()

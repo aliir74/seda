@@ -228,3 +228,56 @@ extension GoogleCalendarServiceTests {
         #expect(event.conferenceURL == "https://example.com/video")
     }
 }
+
+extension GoogleCalendarServiceTests {
+    @Test("A calendar ID occupies one path component and an omitted events array is empty")
+    func calendarPathComponent() async throws {
+        let email = "fixture@example.test"
+        let secrets = InMemorySecretStore(initial: [
+            .googleClientSecret: "secret", .googleRefreshToken(accountEmail: email): "refresh",
+        ])
+        let http = MockHTTPClient { request in
+            if request.url?.host == "oauth2.googleapis.com" {
+                return (Data(#"{"access_token":"fixture","expires_in":3600}"#.utf8), 200)
+            }
+            return (Data("{}".utf8), 200)
+        }
+        let oauth = GoogleOAuthClient(http: http, secrets: secrets)
+        let service = GoogleCalendarService(http: http, oauth: oauth, secrets: secrets)
+        let id = "team/a?b#c%2F +@"
+        let account = GoogleAccountConfig(email: email, selectedCalendarIds: [id])
+        let config = SedaConfig(googleClientId: "client", googleAccounts: [account])
+        let events = try await service.fetchEvents(
+            from: Date(timeIntervalSince1970: 0), to: Date(timeIntervalSince1970: 60), config: config)
+        #expect(events.isEmpty)
+        #expect(http.requests.count == 2)
+        let url = try #require(http.requests.last?.url)
+        let components = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        #expect(components.percentEncodedPath == "/calendar/v3/calendars/team%2Fa%3Fb%23c%252F%20+@/events")
+        #expect(components.fragment == nil)
+        #expect(components.queryItems?.map(\.name) == ["singleEvents", "orderBy", "timeMin", "timeMax"])
+        #expect(
+            components.queryItems?.compactMap(\.value) == [
+                "true", "startTime", "1970-01-01T00:00:00Z", "1970-01-01T00:01:00Z",
+            ])
+    }
+
+    @Test("Missing client secrets skip event refresh and prevent calendar listing without network access")
+    func missingCalendarSecret() async throws {
+        let secrets = InMemorySecretStore(initial: [:])
+        let http = MockHTTPClient { _ in
+            Issue.record("Unexpected network request")
+            return (Data(), 500)
+        }
+        let oauth = GoogleOAuthClient(http: http, secrets: secrets)
+        let service = GoogleCalendarService(http: http, oauth: oauth, secrets: secrets)
+        let email = "fixture@example.test"
+        let config = SedaConfig(googleClientId: "client", googleAccounts: [GoogleAccountConfig(email: email)])
+        let events = try await service.fetchEvents(from: .now, to: .now, config: config)
+        #expect(events.isEmpty)
+        await #expect(throws: GoogleOAuthError.missingClientCredentials) {
+            _ = try await service.listCalendars(for: email, clientId: "client")
+        }
+        #expect(http.requests.isEmpty)
+    }
+}

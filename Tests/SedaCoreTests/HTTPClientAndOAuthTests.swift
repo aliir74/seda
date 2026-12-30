@@ -379,3 +379,17 @@ extension HTTPClientAndOAuthTests {
         #expect(query == ["state": "ok", "code": "a+b"])
     }
 }
+
+extension HTTPClientAndOAuthTests {
+    @Test("Downloads and uploads reject responses without HTTP status codes")
+    func nonHTTPResponse() throws {
+        let response = URLResponse(
+            url: URL(fileURLWithPath: "/fixture"), mimeType: nil, expectedContentLength: 0, textEncodingName: nil)
+        do {
+            _ = try URLSessionHTTPClient.httpResponse(response)
+            Issue.record("Accepted a non-HTTP response")
+        } catch HTTPClientError.nonHTTPResponse {
+            // Both transports must reject responses that cannot supply an HTTP status.
+        }
+    }
+}
