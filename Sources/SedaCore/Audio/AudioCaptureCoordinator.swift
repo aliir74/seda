@@ -1,6 +1,29 @@
 @preconcurrency import AVFoundation
 import Foundation
 
+package protocol SystemAudioTap: Sendable {
+    func start(onMonoSamples: @escaping @Sendable ([Float]) -> Void) throws
+    func stop()
+}
+
+extension CoreAudioTapCapture: SystemAudioTap {}
+
+protocol MicrophoneInput: AnyObject {
+    var micFormat: AVAudioFormat { get }
+    func installMicTap(format: AVAudioFormat, receive: @escaping @Sendable (AVAudioPCMBuffer) -> Void)
+    func removeMicTap()
+    func start() throws
+    func stop()
+}
+
+extension AVAudioEngine: MicrophoneInput {
+    var micFormat: AVAudioFormat { inputNode.outputFormat(forBus: 0) }
+    func installMicTap(format: AVAudioFormat, receive: @escaping @Sendable (AVAudioPCMBuffer) -> Void) {
+        inputNode.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in receive(buffer) }
+    }
+    func removeMicTap() { inputNode.removeTap(onBus: 0) }
+}
+
 /// Real-time coordinator owning `AVAudioEngine` (mic) and `CoreAudioTapCapture`.
 ///
 /// The mic is always opened as a plain shared input. Never enable voice processing here: it switches the
@@ -8,17 +31,29 @@ import Foundation
 /// hearing the user) and ducks the call. `EchoWordFilter` removes speaker bleed from the transcript instead.
 /// `scripts/check-mic-sharing.sh` guards this in CI.
 final class AudioCaptureCoordinator: AudioCaptureSession, @unchecked Sendable {
-    private let audioEngine = AVAudioEngine()
-    private let systemTap = CoreAudioTapCapture()
+    private let audioEngine: any MicrophoneInput
+    private let systemTap: any SystemAudioTap
+
+    init(audioEngine: any MicrophoneInput = AVAudioEngine(), systemTap: any SystemAudioTap = CoreAudioTapCapture()) {
+        self.audioEngine = audioEngine
+        self.systemTap = systemTap
+    }
+
     private var writer: DualChannelWriter?
     private var micDownmixer: MicDownmixer?
     private var configObserver: NSObjectProtocol?
 
     func start(outputURL: URL) throws {
+        guard writer == nil else { throw AudioCaptureError.engineAlreadyRunning }
         let writer = try DualChannelWriter(outputURL: outputURL)
         self.writer = writer
 
-        try configureAndStartMicEngine()
+        do {
+            try configureAndStartMicEngine()
+        } catch {
+            self.writer = nil
+            throw error
+        }
 
         // Automatically recover mic capture if audio hardware changes mid-call (e.g. AirPods connect/disconnect)
         configObserver = NotificationCenter.default.addObserver(
@@ -27,8 +62,7 @@ final class AudioCaptureCoordinator: AudioCaptureSession, @unchecked Sendable {
             queue: nil
         ) { [weak self] _ in
             guard let self, self.writer != nil else { return }
-            self.audioEngine.inputNode.removeTap(onBus: 0)
-            self.audioEngine.stop()
+            self.stopMic()
             try? self.configureAndStartMicEngine()
         }
 
@@ -38,13 +72,13 @@ final class AudioCaptureCoordinator: AudioCaptureSession, @unchecked Sendable {
             }
         } catch {
             teardownMicEngine()
+            self.writer = nil
             throw error
         }
     }
 
     private func configureAndStartMicEngine() throws {
-        let inputNode = audioEngine.inputNode
-        let tapFormat = inputNode.outputFormat(forBus: 0)
+        let tapFormat = audioEngine.micFormat
         // A device mid-disconnect can report 0 Hz / 0 channels; installTap raises on that format.
         // The configuration-change observer retries once the device settles.
         guard tapFormat.sampleRate > 0, tapFormat.channelCount > 0 else {
@@ -53,7 +87,7 @@ final class AudioCaptureCoordinator: AudioCaptureSession, @unchecked Sendable {
         // Mics can be multi-channel; MicDownmixer takes channel 0 before resampling.
         self.micDownmixer = MicDownmixer(sourceFormat: tapFormat, targetSampleRate: DualChannelWriter.sampleRate)
 
-        inputNode.installTap(onBus: 0, bufferSize: 2048, format: tapFormat) { [weak self] buffer, _ in
+        audioEngine.installMicTap(format: tapFormat) { [weak self] buffer in
             guard let self, let writer = self.writer, let downmixer = self.micDownmixer else { return }
             let mono = downmixer.downmix(buffer)
             if !mono.isEmpty {
@@ -61,7 +95,12 @@ final class AudioCaptureCoordinator: AudioCaptureSession, @unchecked Sendable {
             }
         }
 
-        try audioEngine.start()
+        do {
+            try audioEngine.start()
+        } catch {
+            stopMic()
+            throw error
+        }
     }
 
     private func teardownMicEngine() {
@@ -69,7 +108,12 @@ final class AudioCaptureCoordinator: AudioCaptureSession, @unchecked Sendable {
             NotificationCenter.default.removeObserver(configObserver)
             self.configObserver = nil
         }
-        audioEngine.inputNode.removeTap(onBus: 0)
+        stopMic()
+    }
+
+    private func stopMic() {
+        guard micDownmixer != nil else { return }
+        audioEngine.removeMicTap()
         audioEngine.stop()
         micDownmixer = nil
     }
@@ -81,12 +125,11 @@ final class AudioCaptureCoordinator: AudioCaptureSession, @unchecked Sendable {
     }
 
     func stop() async throws -> URL {
-        systemTap.stop()
-        teardownMicEngine()
-
         guard let writer else {
             throw AudioCaptureError.notRecording
         }
+        systemTap.stop()
+        teardownMicEngine()
         self.writer = nil
         return try await writer.finish()
     }

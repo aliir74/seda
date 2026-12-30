@@ -89,13 +89,6 @@ struct PermissionFolder: Identifiable, Equatable {
     }
 }
 
-protocol SystemAudioTap: Sendable {
-    func start(onMonoSamples: @escaping @Sendable ([Float]) -> Void) throws
-    func stop()
-}
-
-extension CoreAudioTapCapture: SystemAudioTap {}
-
 /// Core Audio has no public audio-only authorization getter. A working tap can also
 /// return silence, so only report the observed signal. Never save any audio here.
 enum SystemAudioCheck {
