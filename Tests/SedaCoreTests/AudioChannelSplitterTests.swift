@@ -201,3 +201,46 @@ extension AudioChannelSplitterTests {
         #expect(!FileManager.default.fileExists(atPath: writer.journalURL.path))
     }
 }
+
+extension AudioChannelSplitterTests {
+    private func fragmentedPCM(_ lengths: [Int]) throws -> CMBlockBuffer {
+        var result: CMBlockBuffer?
+        let created = CMBlockBufferCreateEmpty(
+            allocator: nil, capacity: UInt32(lengths.count), flags: 0, blockBufferOut: &result)
+        try #require(created == kCMBlockBufferNoErr)
+        let block = try #require(result)
+        for length in lengths {
+            let status = CMBlockBufferAppendMemoryBlock(
+                block, memoryBlock: nil, length: length, blockAllocator: kCFAllocatorDefault,
+                customBlockSource: nil, offsetToData: 0, dataLength: length,
+                flags: kCMBlockBufferAssureMemoryNowFlag)
+            try #require(status == kCMBlockBufferNoErr)
+        }
+        return block
+    }
+
+    @Test("Stereo frames survive Core Media splits inside a float and between channels")
+    func fragmentedStereoFrames() throws {
+        let expected: [Float] = [0.125, -0.75, -0.25, 0.5]
+        let block = try fragmentedPCM([3, 9, 4])
+        let status = expected.withUnsafeBytes { bytes in
+            CMBlockBufferReplaceDataBytes(
+                with: bytes.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: bytes.count)
+        }
+        try #require(status == kCMBlockBufferNoErr)
+        try #require(!CMBlockBufferIsRangeContiguous(block, atOffset: 0, length: 16))
+        #expect(try AudioChannelSplitter.stereoSamples(block) == expected)
+    }
+
+    @Test("Empty buffers have no samples and partial stereo frames fail decoding")
+    func incompleteStereoFrames() throws {
+        #expect(try AudioChannelSplitter.stereoSamples(nil).isEmpty)
+        #expect(try AudioChannelSplitter.stereoSamples(fragmentedPCM([])).isEmpty)
+        for length in [1, 4, 7, 9, 12] {
+            let block = try fragmentedPCM([length])
+            #expect(throws: STTError.decodingFailed("Incomplete stereo audio frame")) {
+                try AudioChannelSplitter.stereoSamples(block)
+            }
+        }
+    }
+}

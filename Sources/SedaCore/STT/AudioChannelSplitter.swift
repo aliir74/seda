@@ -34,6 +34,25 @@ public struct AudioChannelSplitter: AudioSplitting {
         self.temporaryRoot = temporaryRoot
     }
 
+    // A Core Media block can span multiple allocations, even within a frame.
+    // Copy into aligned storage instead of assuming the first pointer spans it all.
+    static func stereoSamples(_ block: CMBlockBuffer?) throws -> [Float] {
+        guard let block else { return [] }
+        let length = CMBlockBufferGetDataLength(block)
+        guard length > 0 else { return [] }
+        guard length.isMultiple(of: 2 * MemoryLayout<Float>.size) else {
+            throw STTError.decodingFailed("Incomplete stereo audio frame")
+        }
+        var samples = [Float](repeating: 0, count: length / MemoryLayout<Float>.size)
+        let status = samples.withUnsafeMutableBytes { bytes in
+            CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: bytes.baseAddress!)
+        }
+        guard status == kCMBlockBufferNoErr else {
+            throw STTError.decodingFailed("Cannot read stereo audio (\(status))")
+        }
+        return samples
+    }
+
     public func splitStereoToMonoTracks(audioURL: URL) async throws -> SplitAudioTracks {
         let asset = AVURLAsset(url: audioURL)
         let duration = try await asset.load(.duration).seconds
@@ -64,19 +83,7 @@ public struct AudioChannelSplitter: AudioSplitting {
         var rightEnergy: Double = 0
 
         while let sb = output.copyNextSampleBuffer() {
-            guard let block = CMSampleBufferGetDataBuffer(sb) else { continue }
-            var length = 0
-            var dataPtr: UnsafeMutablePointer<Int8>?
-            guard
-                CMBlockBufferGetDataPointer(
-                    block, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &length, dataPointerOut: &dataPtr)
-                    == kCMBlockBufferNoErr,
-                let dataPtr
-            else { continue }
-            let count = length / MemoryLayout<Float>.size
-            let floats = dataPtr.withMemoryRebound(to: Float.self, capacity: count) {
-                Array(UnsafeBufferPointer(start: $0, count: count))
-            }
+            let floats = try AudioChannelSplitter.stereoSamples(CMSampleBufferGetDataBuffer(sb))
             for i in stride(from: 0, to: floats.count - 1, by: 2) {
                 let l = floats[i]
                 let r = floats[i + 1]

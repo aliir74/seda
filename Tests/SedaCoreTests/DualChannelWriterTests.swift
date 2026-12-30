@@ -76,19 +76,7 @@ struct DualChannelWriterTests {
         var decodedLeft: [Float] = []
         var decodedRight: [Float] = []
         while let sb = output.copyNextSampleBuffer() {
-            guard let block = CMSampleBufferGetDataBuffer(sb) else { continue }
-            var length = 0
-            var dataPtr: UnsafeMutablePointer<Int8>?
-            guard
-                CMBlockBufferGetDataPointer(
-                    block, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &length, dataPointerOut: &dataPtr)
-                    == kCMBlockBufferNoErr,
-                let dataPtr
-            else { continue }
-            let floatCount = length / MemoryLayout<Float>.size
-            let floats = dataPtr.withMemoryRebound(to: Float.self, capacity: floatCount) {
-                Array(UnsafeBufferPointer(start: $0, count: floatCount))
-            }
+            let floats = try AudioChannelSplitter.stereoSamples(CMSampleBufferGetDataBuffer(sb))
             for i in stride(from: 0, to: floats.count - 1, by: 2) {
                 decodedLeft.append(floats[i])
                 decodedRight.append(floats[i + 1])
