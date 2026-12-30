@@ -298,11 +298,30 @@ protocol BannerCenter: AnyObject, Sendable {
     func add(_ request: UNNotificationRequest) async throws
 }
 
-extension UNUserNotificationCenter: BannerCenter {
+// Older SDKs do not declare UNUserNotificationCenter Sendable. Resolve the
+// system singleton at each call so only this stateless adapter crosses tasks.
+private final class SystemBannerCenter: BannerCenter {
+    var delegate: (any UNUserNotificationCenterDelegate)? {
+        get { UNUserNotificationCenter.current().delegate }
+        set { UNUserNotificationCenter.current().delegate = newValue }
+    }
+
+    func setNotificationCategories(_ categories: Set<UNNotificationCategory>) {
+        UNUserNotificationCenter.current().setNotificationCategories(categories)
+    }
+
+    func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool {
+        try await UNUserNotificationCenter.current().requestAuthorization(options: options)
+    }
+
+    func add(_ request: UNNotificationRequest) async throws {
+        try await UNUserNotificationCenter.current().add(request)
+    }
+
     // Reduce settings to a Sendable value inside the callback on older SDKs.
     func authorizationStatus() async -> AccessStatus {
         await withCheckedContinuation { continuation in
-            getNotificationSettings { settings in
+            UNUserNotificationCenter.current().getNotificationSettings { settings in
                 continuation.resume(
                     returning: .notifications(
                         settings.authorizationStatus,
@@ -320,7 +339,7 @@ public enum SedaNotifications {
 
     static var center: (any BannerCenter)? {
         guard isRunningInsideAppBundle else { return nil }
-        return UNUserNotificationCenter.current()
+        return SystemBannerCenter()
     }
 
     /// Lets banners show while Seda itself is frontmost (Inspector or popover open).
