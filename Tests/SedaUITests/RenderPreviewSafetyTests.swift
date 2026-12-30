@@ -6,27 +6,28 @@ import Testing
 
 @testable import SedaUI
 
+@MainActor func isolatedMeetingState(in tmp: URL, store: MeetingStore, demo: Bool) -> AppState {
+    let secrets = InMemorySecretStore()
+    let oauth = GoogleOAuthClient(secrets: secrets)
+    return AppState(
+        isDemoMode: demo,
+        configManager: ConfigManager(configURL: tmp.appendingPathComponent("config.json")),
+        secrets: secrets,
+        store: store,
+        audioEngine: RenderSafetyNoAudio(),
+        oauthClient: oauth,
+        calendarService: GoogleCalendarService(oauth: oauth, secrets: secrets),
+        callMonitor: CallAudioMonitor(),
+        detector: MeetingDetector(),
+        pipeline: MeetingPipeline(store: store, sttProvider: RenderSafetyNoSTT(), llmProviderFactory: { _ in nil }),
+        stagingDirectory: tmp.appendingPathComponent("staging"),
+        autoBootstrap: false, recordingIndicator: NoopRecordingIndicator()
+    )
+}
+
 /// `--render-preview` must never touch the real config or meetings (2026-12-10 incident).
 @Suite("Render preview runs only on demo data")
 struct RenderPreviewSafetyTests {
-    @MainActor private func isolatedState(in tmp: URL, store: MeetingStore, demo: Bool) -> AppState {
-        let secrets = InMemorySecretStore()
-        let oauth = GoogleOAuthClient(secrets: secrets)
-        return AppState(
-            isDemoMode: demo,
-            configManager: ConfigManager(configURL: tmp.appendingPathComponent("config.json")),
-            secrets: secrets,
-            store: store,
-            audioEngine: RenderSafetyNoAudio(),
-            oauthClient: oauth,
-            calendarService: GoogleCalendarService(oauth: oauth, secrets: secrets),
-            callMonitor: CallAudioMonitor(),
-            detector: MeetingDetector(),
-            pipeline: MeetingPipeline(store: store, sttProvider: RenderSafetyNoSTT(), llmProviderFactory: { _ in nil }),
-            stagingDirectory: tmp.appendingPathComponent("staging"),
-            autoBootstrap: false
-        )
-    }
 
     @Test("--render-preview and --demo launch in demo mode; a plain launch does not")
     func launchFlags() {
@@ -53,7 +54,7 @@ struct RenderPreviewSafetyTests {
             ]
         )
         try await store.save(meeting)
-        let state = isolatedState(in: tmp, store: store, demo: false)
+        let state = isolatedMeetingState(in: tmp, store: store, demo: false)
         let window = SedaLaunchMode.launchDemo(arguments: ["--demo", "--demo-record"], appState: state) { _, _ in
             Issue.record("Presented a real account as a demo")
         }
@@ -172,7 +173,7 @@ extension RenderPreviewSafetyTests {
         _ = NSApplication.shared
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: tmp) }
-        let state = isolatedState(
+        let state = isolatedMeetingState(
             in: tmp, store: MeetingStore(baseDirectory: tmp.appendingPathComponent("store")), demo: true)
         let before = state.meetings
         var presentations: [NSWindow] = []

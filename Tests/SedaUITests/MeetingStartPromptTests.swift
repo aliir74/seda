@@ -5,6 +5,13 @@ import Testing
 
 @testable import SedaUI
 
+// Prompt tests exercise the reminder, not the floating recording indicator.
+@MainActor private func promptDemoState() -> AppState {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    return isolatedMeetingState(
+        in: root, store: MeetingStore(baseDirectory: root.appendingPathComponent("store")), demo: true)
+}
+
 @Suite("Meeting-starting prompt: banner actions and popover answers")
 struct MeetingStartPromptTests {
     static let event = CalendarEventContext(
@@ -50,7 +57,7 @@ struct MeetingStartPromptTests {
             categoryIdentifier: SedaNotifications.meetingStartCategory, recordingId: nil, eventId: "e1")
         #expect(received == [.startScheduled(eventId: "e1")])
 
-        let state = AppState(isDemoMode: true)
+        let state = promptDemoState()
         SedaNotifications.handleResponse(
             actionIdentifier: SedaNotifications.skipRecordingAction,
             categoryIdentifier: SedaNotifications.meetingStartCategory, recordingId: nil, eventId: "e1")
@@ -63,7 +70,7 @@ struct MeetingStartPromptTests {
     @MainActor
     @Test("Start recording on a stale banner does nothing; on the current one it records that meeting")
     func acceptScheduled() async {
-        let state = AppState(isDemoMode: true)
+        let state = promptDemoState()
         await state.handleDetectorAction(.promptAdHocCall(bundleId: "com.google.Chrome"))
         await state.handleDetectorAction(.promptScheduledRecording(Self.event))
         #expect(state.scheduledPromptEvent == Self.event)
@@ -89,7 +96,7 @@ struct MeetingStartPromptTests {
     @MainActor
     @Test("Don't record, a cleared prompt, and ad-hoc answers take the prompt down without recording")
     func declineAndClear() async {
-        let state = AppState(isDemoMode: true)
+        let state = promptDemoState()
         await state.handleDetectorAction(.promptScheduledRecording(Self.event))
         state.handlePromptAnswer(.skipScheduled(eventId: "other"))
         #expect(state.scheduledPromptEvent == Self.event)
@@ -134,7 +141,7 @@ extension MeetingStartPromptTests {
     @Test("Only the current reminder can start, decline, or close a scheduled meeting")
     func reminderActions() async throws {
         try #require(!SedaNotifications.isRunningInsideAppBundle)
-        let state = AppState(isDemoMode: true)
+        let state = promptDemoState()
         defer {
             state.meetingReminder.dismiss()
             if state.isRecording { state.stopRecording() }
@@ -187,7 +194,7 @@ extension MeetingStartPromptTests {
             SedaNotifications.currentAdHocPromptID = previousID
             SedaNotifications.onRecordingPromptAnswered = previousAnswer
         }
-        let state = AppState(isDemoMode: true)
+        let state = promptDemoState()
         let bundle = "test.fixture"
         func respond(_ action: String, _ id: String?) {
             SedaNotifications.handleResponse(
@@ -232,7 +239,7 @@ extension MeetingStartPromptTests {
     @MainActor
     @Test("A delayed authorization only builds the banner for the current call")
     func delayedCallBanner() async throws {
-        let state = AppState(isDemoMode: true)
+        let state = promptDemoState()
         let first = state.beginAdHocPrompt(bundleId: "test.fixture")
         let firstID = try #require(state.adHocPromptID)
         let second = state.beginAdHocPrompt(bundleId: "test.fixture")
@@ -253,7 +260,7 @@ extension MeetingStartPromptTests {
 extension MeetingStartPromptTests {
     @MainActor @Test(arguments: [true, false])
     func popoverOnlyAnswersDisplayedMeeting(accept: Bool) throws {
-        let state = AppState(isDemoMode: true)
+        let state = promptDemoState()
         defer { if state.isRecording { state.stopRecording() } }
         let view = MenuBarPopoverView(appState: state)
         state.scheduledPromptEvent = Self.event
@@ -274,7 +281,7 @@ extension MeetingStartPromptTests {
 
     @MainActor @Test(arguments: [true, false])
     func popoverDistinguishesCallsInSameApp(accept: Bool) throws {
-        let state = AppState(isDemoMode: true)
+        let state = promptDemoState()
         defer { if state.isRecording { state.stopRecording() } }
         let view = MenuBarPopoverView(appState: state)
         let bundle = "com.example.calls"
