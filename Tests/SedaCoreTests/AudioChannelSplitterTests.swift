@@ -405,6 +405,22 @@ extension AudioChannelSplitterTests {
         }
     }
 
+    @Test("Stereo decoding preserves frame order and computes RMS across unequal buffers")
+    func decodedStereoValues() throws {
+        let format = try #require(
+            AVAudioFormat(
+                commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: true))
+        let first = try #require(PCMFrames.buffer([1, -0.5, 0.25, 0], format: format, startFrame: 0))
+        let second = try #require(PCMFrames.buffer([-0.75, 0.5], format: format, startFrame: 2))
+        var buffers = [first, second].makeIterator()
+        let decoded = try AudioChannelSplitter.decode(
+            started: true, next: { buffers.next() }, finalState: { (true, nil) })
+        #expect(decoded.left == [1, 0.25, -0.75])
+        #expect(decoded.right == [-0.5, 0, 0.5])
+        #expect(abs(decoded.leftRMS - sqrt(Float(1.625 / 3))) < 0.000001)
+        #expect(abs(decoded.rightRMS - sqrt(Float(0.5 / 3))) < 0.000001)
+    }
+
     @Test("A partial read propagates its error instead of exporting truncated audio")
     func interruptedReader() throws {
         let format = try #require(
