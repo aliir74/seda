@@ -87,8 +87,9 @@ extension AudioChannelSplitterTests {
         let stalled = EncoderBackpressure(timeout: .milliseconds(10), ready: { _, _ in false })
         let writer = try DualChannelWriter(outputURL: url, backpressure: stalled)
         for value: Float in [0.15, 0.35] {
-            writer.appendLeft(Array(repeating: value, count: 24_000))
-            writer.appendRight(Array(repeating: -value, count: 24_000))
+            let tone = (0..<24_000).map { value * Float(sin(2 * Double.pi * 440 * Double($0) / 48_000)) }
+            writer.appendLeft(tone)
+            writer.appendRight(tone.map { -$0 })
             writer.flushJournalSync()
         }
         let journal = try Data(contentsOf: writer.journalURL)
@@ -97,11 +98,49 @@ extension AudioChannelSplitterTests {
         let result = try await writer.finish()
         let duration = try #require(await DualChannelWriter.playableDuration(at: result))
         #expect(abs(duration - 1) < 0.05)
+        let file = try AVAudioFile(forReading: result)
+        for (offset, amplitude) in [(12_000, Float(0.15)), (36_000, Float(0.35))] {
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 4096))
+            file.framePosition = AVAudioFramePosition(offset)
+            try file.read(into: buffer)
+            try #require(buffer.frameLength == 4096)
+            let channels = try #require(buffer.floatChannelData)
+            for channel in 0..<2 {
+                let peak = (0..<4096).map { abs(channels[channel][$0]) }.max() ?? 0
+                #expect(abs(peak - amplitude) < 0.05)
+            }
+        }
         #expect(!FileManager.default.fileExists(atPath: writer.journalURL.path))
     }
 
-    @Test("A stalled second mono export removes both temporary tracks and preserves the source")
-    func stalledSecondTrack() async throws {
+    @Test("Repeated brief waits give way to journaling before the live buffer fills")
+    func slowEncoder() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("capture.m4a")
+        let probes = OSAllocatedUnfairLock(initialState: 0)
+        let slow = EncoderBackpressure { _, input in
+            let count = probes.withLock {
+                $0 += 1
+                return $0
+            }
+            return count.isMultiple(of: 2) && input.isReadyForMoreMediaData
+        }
+        let writer = try DualChannelWriter(outputURL: url, backpressure: slow)
+        let samples = [Float](repeating: 0.2, count: 120_000)
+        writer.appendLeft(samples)
+        writer.appendRight(samples)
+        writer.flushJournalSync()
+        #expect(probes.withLock { $0 } == 1)
+        #expect(try Data(contentsOf: writer.journalURL).count == samples.count * 4)
+        let result = try await writer.finish()
+        let duration = try #require(await DualChannelWriter.playableDuration(at: result))
+        #expect(abs(duration - 2.5) < 0.05)
+    }
+
+    @Test(
+        "A stalled second mono export removes both temporary tracks and preserves the source", arguments: [true, false])
+    func stalledSecondTrack(cancel: Bool) async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let url = dir.appendingPathComponent("capture.m4a")
@@ -114,14 +153,18 @@ extension AudioChannelSplitterTests {
         let stalled = EncoderBackpressure(timeout: .milliseconds(500)) { writer, input in
             guard writer.outputURL.lastPathComponent == "ch1-remote.m4a" else { return input.isReadyForMoreMediaData }
             reachedSecond.withLock { $0 = true }
+            if cancel { withUnsafeCurrentTask { $0?.cancel() } }
             return false
         }
         let splitter = AudioChannelSplitter(backpressure: stalled, temporaryRoot: dir)
         do {
-            let tracks = try await splitter.splitStereoToMonoTracks(audioURL: url)
+            let tracks = try await Task { try await splitter.splitStereoToMonoTracks(audioURL: url) }.value
             tracks.cleanup()
             Issue.record("Stalled mono encoder reported success")
+        } catch is CancellationError {
+            #expect(cancel)
         } catch AudioCaptureError.assetWriterFailed(let reason) {
+            #expect(!cancel)
             #expect(reason == "Audio encoder timed out")
         }
         #expect(reachedSecond.withLock { $0 })

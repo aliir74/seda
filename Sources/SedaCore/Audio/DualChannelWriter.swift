@@ -394,9 +394,17 @@ public final class DualChannelWriter: @unchecked Sendable {
             do {
                 let deadline = ContinuousClock.now + backpressure.timeout
                 while try backpressure.shouldWait(assetWriter, audioInput, until: deadline) {
+                    // Short waits can accumulate faster than real time. Once half the live
+                    // buffer is full, drain to the journal and rebuild after capture stops.
+                    if journalHandle != nil, !journalFailed,
+                        state.withLock({ max($0.left.count, $0.right.count) >= Self.maxBufferedFrames / 2 })
+                    {
+                        encodingFailed = true
+                        break
+                    }
                     Thread.sleep(forTimeInterval: 0.002)
                 }
-                encodingFailed = !audioInput.append(sampleBuffer)
+                if !encodingFailed { encodingFailed = !audioInput.append(sampleBuffer) }
             } catch {
                 encodingFailed = true
             }
