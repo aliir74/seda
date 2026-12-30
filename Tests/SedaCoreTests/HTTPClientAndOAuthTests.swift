@@ -2,6 +2,7 @@ import Foundation
 import Network
 import Security
 import Testing
+import os
 
 @testable import SedaCore
 
@@ -177,8 +178,38 @@ struct HTTPClientAndOAuthTests {
 
     @Test("KeychainStore persists, updates, reads, and deletes isolated test secrets")
     func keychainStoreLifecycle() throws {
-        let store = KeychainStore(service: "com.aliirani.seda.unit-test.\(UUID().uuidString)")
-        defer { try? store.delete(.elevenLabsAPIKey) }
+        let value = OSAllocatedUnfairLock(initialState: Data?.none)
+        let operations = KeychainStore.Operations(
+            read: { _, output in
+                guard let data = value.withLock({ $0 }) else { return errSecItemNotFound }
+                output?.pointee = data as NSData
+                return errSecSuccess
+            },
+            update: { _, attributes in
+                let bytes = (attributes as NSDictionary)[kSecValueData] as? Data
+                return value.withLock { item in
+                    guard item != nil else { return errSecItemNotFound }
+                    item = bytes
+                    return errSecSuccess
+                }
+            },
+            add: { query, _ in
+                let bytes = (query as NSDictionary)[kSecValueData] as? Data
+                return value.withLock { item in
+                    guard item == nil else { return errSecDuplicateItem }
+                    item = bytes
+                    return errSecSuccess
+                }
+            },
+            delete: { _ in
+                value.withLock { item in
+                    guard item != nil else { return errSecItemNotFound }
+                    item = nil
+                    return errSecSuccess
+                }
+            })
+        let store = KeychainStore(service: "fixture", operations: operations)
+        #expect(KeychainStore().service == "com.aliirani.seda")
 
         #expect(try store.get(.elevenLabsAPIKey) == nil)
         try store.set("secret_v1", for: .elevenLabsAPIKey)
@@ -435,19 +466,20 @@ extension HTTPClientAndOAuthTests {
     func keychainReadResults() throws {
         func read(_ status: OSStatus, _ data: Data?) throws -> String? {
             let operations = KeychainStore.Operations(
-                read: { query in
+                read: { query, output in
                     let fields = query as NSDictionary
                     #expect(fields[kSecAttrService] as? String == "fixture")
                     #expect(fields[kSecAttrAccount] as? String == SecretKey.googleClientSecret.accountName)
                     #expect(fields[kSecReturnData] as? Bool == true)
                     #expect(fields[kSecMatchLimit] as? String == kSecMatchLimitOne as String)
-                    return (status, data as NSData?)
+                    output?.pointee = data as NSData?
+                    return status
                 },
                 update: { _, _ in
                     Issue.record("Unexpected update")
                     return errSecParam
                 },
-                add: { _ in
+                add: { _, _ in
                     Issue.record("Unexpected add")
                     return errSecParam
                 },
@@ -472,9 +504,9 @@ extension HTTPClientAndOAuthTests {
         let bytes = Data("sample-π".utf8)
         func store(_ status: OSStatus, add: OSStatus = errSecSuccess) -> KeychainStore {
             let operations = KeychainStore.Operations(
-                read: { _ in
+                read: { _, _ in
                     Issue.record("Unexpected read")
-                    return (errSecParam, nil)
+                    return errSecParam
                 },
                 update: { query, attributes in
                     let fields = query as NSDictionary
@@ -483,7 +515,8 @@ extension HTTPClientAndOAuthTests {
                     #expect((attributes as NSDictionary)[kSecValueData] as? Data == bytes)
                     return status
                 },
-                add: { query in
+                add: { query, output in
+                    #expect(output == nil)
                     #expect(status == errSecItemNotFound)
                     let fields = query as NSDictionary
                     #expect(fields[kSecAttrService] as? String == "fixture")

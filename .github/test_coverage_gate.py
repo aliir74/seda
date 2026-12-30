@@ -96,6 +96,20 @@ class GateTests(unittest.TestCase):
             with self.subTest(message):
                 self.assertEqual(check({"A.swift": data}, ["A.swift"]), [f"A.swift: {message}"])
 
+    def test_incomplete_llvm_data_cannot_pass_as_full_coverage(self):
+        for metric in ("functions", "regions"):
+            for empty in (None, {"covered": 0, "count": 0}):
+                data = summary((3, 3))
+                if empty is None:
+                    del data[metric]
+                else:
+                    data[metric] = empty
+                with self.subTest(metric=metric, empty=empty):
+                    self.assertIn(f"A.swift: no {metric} data", check({"A.swift": data}, ["A.swift"]))
+        data = summary((3, 3))
+        del data["branches"], data["regions"]
+        self.assertIn("A.swift: no regions data", check({"A.swift": data}, ["A.swift"]))
+
     def test_missing_file_and_empty_list_fail(self):
         self.assertEqual(check({}, ["A.swift"]), ["A.swift: missing instrumentation"])
         self.assertTrue(check({"A.swift": summary((3, 3))}, []))

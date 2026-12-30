@@ -43,20 +43,13 @@ public enum KeychainError: Error, LocalizedError, Equatable {
 
 public struct KeychainStore: SecretStore {
     struct Operations: Sendable {
-        let read: @Sendable (CFDictionary) -> (OSStatus, CFTypeRef?)
+        let read: @Sendable (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
         let update: @Sendable (CFDictionary, CFDictionary) -> OSStatus
-        let add: @Sendable (CFDictionary) -> OSStatus
+        let add: @Sendable (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
         let delete: @Sendable (CFDictionary) -> OSStatus
 
         static let system = Operations(
-            read: { query in
-                var item: CFTypeRef?
-                let status = SecItemCopyMatching(query, &item)
-                return (status, item)
-            },
-            update: { SecItemUpdate($0, $1) },
-            add: { SecItemAdd($0, nil) },
-            delete: { SecItemDelete($0) })
+            read: SecItemCopyMatching, update: SecItemUpdate, add: SecItemAdd, delete: SecItemDelete)
     }
 
     public let service: String
@@ -83,7 +76,8 @@ public struct KeychainStore: SecretStore {
         var query = query(for: key)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
-        let (status, item) = operations.read(query as CFDictionary)
+        var item: CFTypeRef?
+        let status = operations.read(query as CFDictionary, &item)
         if status == errSecItemNotFound {
             return nil
         }
@@ -107,7 +101,7 @@ public struct KeychainStore: SecretStore {
         if updateStatus == errSecItemNotFound {
             var addQuery = query
             addQuery[kSecValueData as String] = data
-            let addStatus = operations.add(addQuery as CFDictionary)
+            let addStatus = operations.add(addQuery as CFDictionary, nil)
             guard addStatus == errSecSuccess else {
                 throw KeychainError.unexpectedStatus(addStatus)
             }

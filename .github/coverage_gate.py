@@ -6,7 +6,8 @@ usage: coverage_gate.py export <summary.json>   merge test bundles and the app b
        coverage_gate.py check <summary.json>    enforce the gate (any OS)
 
 Swift emits no branch counters, so a 0/0 branch count is reported as unmeasured.
-Regions are the closest measure LLVM offers. They must be complete wherever LLVM provides them.
+Every production file needs LLVM line, function and region data. Supplementary
+Xcode results alone cannot satisfy the gate because xccov lacks region counts.
 """
 
 import json
@@ -150,14 +151,14 @@ def check(files: dict, expected: list) -> list:
         if summary is None:
             errors.append(f"{path}: missing instrumentation")
             continue
-        if not summary.get("lines", {}).get("count"):
-            errors.append(f"{path}: no line data")
         before = len(errors)
         for metric in METRICS:
             counts = summary.get(metric)
-            if counts is None:
-                if metric in ("lines", "functions") or (metric == "regions" and "branches" in summary):
-                    errors.append(f"{path}: no {metric} data")
+            if metric == "branches" and counts is None:
+                continue
+            if not counts or (metric != "branches" and counts.get("count", 0) <= 0):
+                label = "line" if metric == "lines" else metric
+                errors.append(f"{path}: no {label} data")
             elif counts["covered"] != counts["count"]:
                 errors.append(f"{path}: {metric} {counts['covered']}/{counts['count']}")
         if len(errors) > before and summary.get("missed"):

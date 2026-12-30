@@ -34,10 +34,8 @@ Build on the same Mac with the same signing identity. You may have to approve ac
 # Run unit + UI tests (works with CommandLineTools, no full Xcode needed)
 swift test --disable-xctest --enable-swift-testing
 
-# Run full CI gates locally (type coverage >= 99%, Swift 6 warnings-as-errors, llvm-cov coverage gate)
-python3 scripts/check-type-coverage.py
-swift build -Xswiftc -warnings-as-errors
-./scripts/check-coverage.sh
+# Run local checks on macOS with Xcode (Swift 6.1 or later) and Python 3.9+
+bash .github/check.sh
 
 # Build Seda.app bundle (debug builds use bundle ID com.aliirani.seda.dev;
 # BUILD_CONFIG=release builds the real com.aliirani.seda app)
@@ -46,6 +44,10 @@ swift build -Xswiftc -warnings-as-errors
 # Launch with sample bilingual fixtures (never touches your vault)
 open -n .build/Seda.app --args --demo
 ```
+
+The local check runs Swift formatting, the 99% declaration heuristic, theme and microphone source checks, coverage gate tests, a release build with warnings as errors, and the Swift suite. Keychain tests use in-memory operations. The app renders demo previews in a temporary home. Bundle signing runs separately.
+
+Every tracked Swift file in `Sources` must reach 100% of LLVM lines, functions and regions. Missing files and empty metrics fail. Swift does not emit branch counters. The gate checks branches if present.
 
 ## GitHub Branch Protection Ruleset
 
