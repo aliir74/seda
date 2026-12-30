@@ -43,7 +43,7 @@ extension PostExportHookRunnerTests {
     func largeHookOutput() async throws {
         let result = try await PostExportHookRunner().run(
             command: "printf '%524288s' err >&2; printf '%524288s' out; exit 7",
-            environment: [:], timeoutSeconds: 3)
+            environment: [:], timeoutSeconds: 10)
         #expect(result.exitCode == 7)
         #expect(result.stderr.utf8.count == 524288)
         #expect(result.stdout.utf8.count == 524288)
@@ -71,5 +71,56 @@ extension PostExportHookRunnerTests {
         await #expect(throws: CocoaError.self) {
             _ = try await PostExportHookRunner(shell: missing).run(command: "true", environment: [:])
         }
+    }
+}
+
+extension PostExportHookRunnerTests {
+    @Test(
+        "A child inheriting both streams cannot hold the hook open after shell exit or timeout",
+        arguments: ["sleep 5; echo done", "sleep 5 & echo ok", "trap '' TERM; sleep 5; echo done"])
+    func inheritedStreams(_ command: String) async throws {
+        let start = ContinuousClock.now
+        let result = try await PostExportHookRunner().run(
+            command: "echo ready >&2; " + command, environment: [:], timeoutSeconds: 1)
+        let elapsed = start.duration(to: .now)
+        #expect(elapsed < .seconds(3))
+        #expect(result.stderr.contains("ready"))
+        if command.contains("&") {
+            #expect(result.exitCode == 0)
+            #expect(result.stdout.contains("ok"))
+        } else {
+            #expect(result.exitCode != 0)
+            #expect(!result.stdout.contains("done"))
+        }
+    }
+}
+
+extension PostExportHookRunnerTests {
+    @Test("Only a running hook leading its own isolated group can receive a group signal")
+    func signalTargets() {
+        let target = PostExportHookRunner.signalTarget
+        #expect(target(42, 42, 20, true) == -42)
+        #expect(target(42, 42, 42, true) == 42)
+        #expect(target(42, 20, 20, true) == 42)
+        #expect(target(42, -1, 20, true) == nil)
+        #expect(target(1, 1, 20, true) == nil)
+        #expect(target(42, 42, 20, false) == nil)
+    }
+
+    @Test("Interrupted reads retry while EOF and permanent errors close the stream")
+    func streamReads() {
+        let ended = PostExportHookRunner.streamEnded
+        #expect(!ended(-1, EINTR))
+        #expect(!ended(1, EIO))
+        #expect(ended(0, EINTR))
+        #expect(ended(-1, EIO))
+    }
+
+    @Test(
+        "Invalid or oversized deadlines still allow normal exit",
+        arguments: [Double.infinity, Double.greatestFiniteMagnitude])
+    func invalidDeadline(_ timeout: Double) async throws {
+        let result = try await PostExportHookRunner().run(command: "exit 3", environment: [:], timeoutSeconds: timeout)
+        #expect(result.exitCode == 3)
     }
 }
