@@ -14,11 +14,12 @@ final class SedaAppDelegate: NSObject, NSApplicationDelegate {
         if let appState { SedaAppearance.apply(appState.config.appearance) }
 
         let args = CommandLine.arguments
-        if let idx = args.firstIndex(of: "--render-preview"), idx + 1 < args.count, let appState {
-            let outDir = URL(fileURLWithPath: args[idx + 1], isDirectory: true)
-            try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
-            guard SedaSnapshotRenderer.renderAll(appState: appState, to: outDir) else {
-                FileHandle.standardError.write(Data("--render-preview refused: not running on demo data\n".utf8))
+        if args.contains("--render-preview") {
+            guard let appState, let outDir = SedaLaunchMode.previewDirectory(arguments: args),
+                SedaSnapshotRenderer.renderAll(appState: appState, to: outDir)
+            else {
+                FileHandle.standardError.write(
+                    Data("--render-preview requires demo data and a writable output directory\n".utf8))
                 exit(1)
             }
             NSApp.terminate(nil)
@@ -26,16 +27,7 @@ final class SedaAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         guard args.contains("--demo"), let appState else { return }
-        let hosting = NSHostingController(rootView: ReviewWindowView(appState: appState))
-        let window = NSWindow(contentViewController: hosting)
-        window.title = "Seda"
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
-        window.styleMask.insert(.fullSizeContentView)
-        window.isMovableByWindowBackground = true
-        window.setContentSize(NSSize(width: 960, height: 640))
-        window.isReleasedWhenClosed = false
-        window.center()
+        let window = SedaLaunchMode.demoWindow(appState: appState)
         self.demoWindow = window
 
         let host = Host.current().localizedName ?? ProcessInfo.processInfo.hostName

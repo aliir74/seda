@@ -1,5 +1,7 @@
+import AppKit
 import Foundation
 import SedaCore
+import SwiftUI
 import Testing
 
 @testable import SedaUI
@@ -62,5 +64,51 @@ private struct RenderSafetyNoSTT: STTProvider {
     let engineName = "none"
     func transcribe(audioURL: URL, hints: TranscriptionHints) async throws -> TranscriptResult {
         TranscriptResult(engineName: engineName, utterances: [], durationSeconds: 0)
+    }
+}
+
+extension RenderPreviewSafetyTests {
+    @MainActor @Test("A preview cannot report success when an image path is a directory")
+    func blockedPreviewOutput() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let collision = root.appendingPathComponent("popover.png")
+        try FileManager.default.createDirectory(at: collision, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let state = AppState(isDemoMode: true)
+        #expect(!SedaSnapshotRenderer.renderAll(appState: state, to: root))
+        #expect(!state.isRecording)
+        let swatch = Color.clear
+        let size = NSSize(width: 8, height: 8)
+        #expect(!SedaSnapshotRenderer.renderView(swatch, size: size, to: collision))
+        #expect(SedaSnapshotRenderer.renderView(swatch, size: size, to: root.appendingPathComponent("single.png")))
+        #expect(try collision.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true)
+    }
+}
+
+extension RenderPreviewSafetyTests {
+    @Test func previewRequiresAnOutputDirectory() {
+        for args in [[], ["--render-preview"], ["--render-preview", ""], ["--render-preview", "--demo"]] {
+            #expect(SedaLaunchMode.previewDirectory(arguments: args) == nil)
+        }
+        let url = SedaLaunchMode.previewDirectory(arguments: ["--demo", "--render-preview", "/tmp/Preview Images"])
+        #expect(url?.path == "/tmp/Preview Images")
+        #expect(url?.hasDirectoryPath == true)
+    }
+
+    @MainActor @Test func demoWindowStartsOffscreen() throws {
+        _ = NSApplication.shared
+        let state = AppState(isDemoMode: true)
+        let window = SedaLaunchMode.demoWindow(appState: state)
+        defer { window.contentViewController = nil }
+        #expect(!window.isVisible)
+        #expect(!window.isKeyWindow)
+        #expect(window.title == "Seda")
+        #expect(window.styleMask.contains(.fullSizeContentView))
+        #expect(window.titleVisibility == .hidden)
+        #expect(window.titlebarAppearsTransparent)
+        #expect(window.isMovableByWindowBackground)
+        #expect(!window.isReleasedWhenClosed)
+        let view = try #require(window.contentViewController?.view)
+        #expect(view.frame.size == NSSize(width: 960, height: 640))
     }
 }

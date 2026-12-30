@@ -9,22 +9,45 @@ public enum SedaSnapshotRenderer {
     @discardableResult
     public static func renderAll(appState: AppState, to dir: URL) -> Bool {
         guard appState.isDemoMode else { return false }
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try writePreviews(appState: appState, to: dir)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private static func writePreviews(appState: AppState, to dir: URL) throws {
+        let meetings = appState.meetings
+        let recording = appState.isRecording
+        let ended = appState.scheduledEndPassed
+        let prompt = appState.scheduledPromptEvent
+        let title = appState.activeMeetingTitle
+        let levels = appState.levelSnapshot
+        defer {
+            appState.meetings = meetings
+            appState.isRecording = recording
+            appState.scheduledEndPassed = ended
+            appState.scheduledPromptEvent = prompt
+            appState.activeMeetingTitle = title
+            appState.levelSnapshot = levels
+        }
 
         appState.isRecording = true
         appState.activeMeetingTitle = "1-1 Reza"
         appState.levelSnapshot = AudioLevelSnapshot(micRMS: 0.12, systemRMS: 0.08, durationSeconds: 862)
-        renderView(
+        try writeView(
             MenuBarPopoverView(appState: appState), size: NSSize(width: 296, height: 356),
             to: dir.appendingPathComponent("popover.png"))
 
-        renderView(
+        try writeView(
             RecordingPanelView(appState: appState, animatesPulse: false).padding(14),
             size: NSSize(width: 340, height: 72),
             to: dir.appendingPathComponent("recording-panel.png")
         )
         appState.scheduledEndPassed = true
-        renderView(
+        try writeView(
             RecordingPanelView(appState: appState, animatesPulse: false).padding(14),
             size: NSSize(width: 420, height: 72),
             to: dir.appendingPathComponent("recording-panel-meeting-over.png")
@@ -33,71 +56,82 @@ public enum SedaSnapshotRenderer {
         appState.isRecording = false
 
         appState.scheduledPromptEvent = AppState.demoLiveEvent(endingIn: 1800)
-        renderView(
+        try writeView(
             MenuBarPopoverView(appState: appState), size: NSSize(width: 296, height: 356),
             to: dir.appendingPathComponent("popover-meeting-prompt.png"))
         let reminder = MeetingReminderView(title: "Design Review", record: {}, dismiss: {})
-        renderView(
+        try writeView(
             reminder, size: NSSize(width: 340, height: 132), to: dir.appendingPathComponent("meeting-reminder.png"))
-        renderView(
+        try writeView(
             reminder, size: NSSize(width: 340, height: 132),
             to: dir.appendingPathComponent("meeting-reminder-light.png"), windowAppearance: .aqua)
         appState.scheduledPromptEvent = nil
 
-        renderView(
+        try writeView(
             ReviewWindowView(appState: appState), size: NSSize(width: 960, height: 620),
             to: dir.appendingPathComponent("review-before.png"))
 
         if let first = appState.meetings.first {
             appState.renameSpeaker(meetingId: first.id, speakerId: "ch1_speaker_2", newName: "Payam")
         }
-        renderView(
+        try writeView(
             ReviewWindowView(appState: appState), size: NSSize(width: 960, height: 620),
             to: dir.appendingPathComponent("review-after.png"))
 
-        renderView(
+        try writeView(
             SettingsView(appState: appState), size: NSSize(width: 740, height: 500),
             to: dir.appendingPathComponent("settings.png"))
 
-        renderView(
+        try writeView(
             SettingsView(appState: appState, initialTab: 2), size: NSSize(width: 740, height: 500),
             to: dir.appendingPathComponent("settings-vault-after.png"), windowAppearance: .aqua)
 
-        renderView(
+        try writeView(
             SettingsView(appState: appState, initialTab: 5), size: NSSize(width: 740, height: 500),
             to: dir.appendingPathComponent("settings-permissions.png"))
 
         // Light theme
         appState.isRecording = true
-        renderView(
+        try writeView(
             MenuBarPopoverView(appState: appState), size: NSSize(width: 296, height: 356),
             to: dir.appendingPathComponent("popover-light.png"), windowAppearance: .aqua)
-        renderView(
+        try writeView(
             RecordingPanelView(appState: appState, animatesPulse: false).padding(14),
             size: NSSize(width: 340, height: 72),
             to: dir.appendingPathComponent("recording-panel-light.png"),
             windowAppearance: .aqua
         )
         appState.isRecording = false
-        renderView(
+        try writeView(
             ReviewWindowView(appState: appState), size: NSSize(width: 960, height: 620),
             to: dir.appendingPathComponent("review-light.png"), windowAppearance: .aqua)
-        renderView(
+        try writeView(
             SettingsView(appState: appState), size: NSSize(width: 740, height: 500),
             to: dir.appendingPathComponent("settings-light.png"), windowAppearance: .aqua)
-        return true
     }
 
+    @discardableResult
     public static func renderView<V: View>(
         _ view: V,
         size: NSSize,
         to url: URL,
         windowAppearance: NSAppearance.Name = .darkAqua
-    ) {
+    ) -> Bool {
+        do {
+            try writeView(view, size: size, to: url, windowAppearance: windowAppearance)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private static func writeView<V: View>(
+        _ view: V, size: NSSize, to url: URL, windowAppearance: NSAppearance.Name = .darkAqua
+    ) throws {
         guard let rep = renderBitmap(view, size: size, windowAppearance: windowAppearance),
             let png = rep.representation(using: .png, properties: [:])
-        else { return }
-        try? png.write(to: url)
+        else { throw CocoaError(.fileWriteUnknown) }
+        try png.write(to: url, options: .atomic)
     }
 
     /// Renders `view` offscreen in a window with `windowAppearance` (Aqua = Light theme,
