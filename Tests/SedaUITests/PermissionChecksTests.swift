@@ -1,6 +1,7 @@
 import AVFoundation
 import AppKit
 import Foundation
+import SedaCore
 import SwiftUI
 import Testing
 
@@ -325,5 +326,61 @@ extension PermissionChecksTests {
         #expect(checks.microphone == .unavailable)
         center.post(name: NSApplication.didBecomeActiveNotification, object: nil)
         try await expectDemo()
+    }
+}
+
+extension PermissionChecksTests {
+    @Test("Settings buttons route to their own panes only in live mode")
+    func permissionPanes() {
+        let folder = PermissionFolder(name: "Fixture", url: FileManager.default.temporaryDirectory)
+        let actions: [PermissionAction] = [.microphone, .audio, .notifications, .folder(folder)]
+        var opened: [String] = []
+        for live in [false, true] {
+            for action in actions {
+                action.settings(live: live, bundleID: "org.example.Seda") { opened.append($0.absoluteString) }()
+            }
+            if !live { #expect(opened.isEmpty) }
+        }
+        #expect(
+            opened == [
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+                "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=org.example.Seda",
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
+            ])
+    }
+
+    @Test("Delayed permission actions respect recording and routing changes")
+    func delayedPermissionActions() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let state = isolatedMeetingState(in: root, store: MeetingStore(baseDirectory: root), demo: false)
+        let checks = PermissionChecks(microphoneStatus: { .denied }, notificationStatus: { .denied })
+        await checks.refresh(demo: false, live: true)
+        state.config.defaultOutputFolder = root.path
+        let folder = try #require(PermissionFolder.configured(in: state.config).first)
+        let queued = PermissionAction.folder(folder)
+        state.config.defaultOutputFolder = ""
+        await queued.perform(in: state, checks: checks)
+        #expect(checks.folders.isEmpty)
+        state.config.defaultOutputFolder = root.path
+        await queued.perform(in: state, checks: checks)
+        #expect(checks.folders[folder.id] == .allowed)
+        state.isRecording = true
+        await PermissionAction.audio.perform(in: state, checks: checks)
+        #expect(!checks.testingAudio)
+        state.isRecording = false
+        await PermissionAction.audio.perform(in: state, checks: checks)
+        #expect(checks.testingAudio)
+        await checks.runAudioTest(recording: false) { .silent }
+        #expect(checks.audio == .silent)
+        await PermissionAction.microphone.perform(in: state, checks: checks)
+        await PermissionAction.notifications.perform(in: state, checks: checks)
+        #expect(checks.microphone == .denied)
+        #expect(checks.notifications == .denied)
+        let demo = isolatedMeetingState(in: root, store: MeetingStore(baseDirectory: root), demo: true)
+        await PermissionAction.audio.perform(in: demo, checks: checks)
+        #expect(!checks.testingAudio)
     }
 }

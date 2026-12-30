@@ -3,6 +3,41 @@ import AppKit
 import SedaCore
 import SwiftUI
 
+enum PermissionAction {
+    case microphone, audio, notifications
+    case folder(PermissionFolder)
+
+    func pane(bundleID: String) -> String {
+        switch self {
+        case .microphone: "com.apple.preference.security?Privacy_Microphone"
+        case .audio: "com.apple.preference.security?Privacy_ScreenCapture"
+        case .notifications: "com.apple.Notifications-Settings.extension?id=" + bundleID
+        case .folder: "com.apple.preference.security?Privacy_FilesAndFolders"
+        }
+    }
+
+    @MainActor func settings(live: Bool, bundleID: String, open: @escaping (URL) -> Void) -> () -> Void {
+        {
+            guard live, let url = URL(string: "x-apple.systempreferences:" + pane(bundleID: bundleID)) else { return }
+            open(url)
+        }
+    }
+
+    @MainActor func perform(in state: AppState, checks: PermissionChecks) async {
+        guard !state.isDemoMode else { return }
+        switch self {
+        case .microphone: await checks.requestMicrophone()
+        case .notifications: await checks.requestNotifications()
+        case .audio:
+            if !state.isRecording { checks.beginAudioTest() }
+        case .folder(let folder):
+            // Opening a directory can prompt. Ignore queued clicks for removed routes.
+            guard PermissionFolder.configured(in: state.config).contains(where: { $0.id == folder.id }) else { return }
+            await checks.check(folder)
+        }
+    }
+}
+
 struct PermissionsView: View {
     let appState: AppState
     @State private var checks: PermissionChecks
@@ -21,25 +56,19 @@ struct PermissionsView: View {
             Section("Recording and alerts") {
                 row(
                     "Microphone", "Your side of the call", icon: "mic", status: checks.microphone,
-                    pane: "com.apple.preference.security?Privacy_Microphone",
+                    permission: .microphone,
                     action: checks.microphone == .unrequested ? "Request" : nil
-                ) {
-                    Task { await checks.requestMicrophone() }
-                }
+                )
                 row(
                     "System audio", checks.audioHint(recording: appState.isRecording),
-                    icon: "waveform", status: checks.audio, pane: "com.apple.preference.security?Privacy_ScreenCapture",
+                    icon: "waveform", status: checks.audio, permission: .audio,
                     action: "Test", disabled: appState.isRecording
-                ) {
-                    checks.beginAudioTest()
-                }
+                )
                 row(
                     "Notifications", "Call reminders and meeting updates", icon: "bell", status: checks.notifications,
-                    pane: "com.apple.Notifications-Settings.extension?id=" + (Bundle.main.bundleIdentifier ?? ""),
+                    permission: .notifications,
                     action: checks.notifications == .unrequested ? "Request" : nil
-                ) {
-                    Task { await checks.requestNotifications() }
-                }
+                )
             }
 
             Section("Folder access") {
@@ -52,10 +81,8 @@ struct PermissionsView: View {
                     row(
                         folder.name, (folder.id as NSString).abbreviatingWithTildeInPath,
                         icon: "folder", status: checks.folders[folder.id] ?? .unknown,
-                        pane: "com.apple.preference.security?Privacy_FilesAndFolders", action: "Check"
-                    ) {
-                        Task { await checks.check(folder) }
-                    }
+                        permission: .folder(folder), action: "Check"
+                    )
                 }
                 if !targets.isEmpty {
                     Text("Check opens the folder to request access and verify it’s writable. It creates no files.")
@@ -82,8 +109,7 @@ struct PermissionsView: View {
 
     private func row(
         _ name: String, _ detail: String, icon: String, status: AccessStatus,
-        pane: String, action: String?, disabled: Bool = false,
-        perform: @escaping () -> Void
+        permission: PermissionAction, action: String?, disabled: Bool = false
     ) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
@@ -104,13 +130,15 @@ struct PermissionsView: View {
                 .font(.callout)
                 .fixedSize()
             if let action {
-                Button(action, action: perform)
+                Button(action) { Task { await permission.perform(in: appState, checks: checks) } }
                     .accessibilityLabel(action + " " + name)
                     .disabled(!isLive || status == .checking || disabled)
             }
-            Button {
-                if let url = URL(string: "x-apple.systempreferences:" + pane) { NSWorkspace.shared.open(url) }
-            } label: {
+            Button(
+                action: permission.settings(live: isLive, bundleID: Bundle.main.bundleIdentifier ?? "") {
+                    NSWorkspace.shared.open($0)
+                }
+            ) {
                 Label("Settings", systemImage: "arrow.up.forward.square")
             }
             .accessibilityLabel("Open System Settings for " + name)
