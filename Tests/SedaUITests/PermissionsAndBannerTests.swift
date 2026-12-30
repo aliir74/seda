@@ -3,6 +3,7 @@ import Foundation
 import SedaCore
 import Testing
 import UserNotifications
+import os
 
 @testable import SedaUI
 
@@ -74,5 +75,47 @@ struct PermissionsAndBannerTests {
         #expect(folder.check() == .missing)
         #expect(!FileManager.default.fileExists(atPath: folder.id))
         #expect(PermissionFolder.configured(in: SedaConfig()).isEmpty)
+    }
+}
+
+private struct SampleTap: SystemAudioTap {
+    let samples: [Float]?
+    let stops = OSAllocatedUnfairLock(initialState: 0)
+
+    func start(onMonoSamples: @escaping @Sendable ([Float]) -> Void) throws {
+        guard let samples else { throw CocoaError(.fileReadUnknown) }
+        onMonoSamples(samples)
+    }
+
+    func stop() { stops.withLock { $0 += 1 } }
+}
+
+extension PermissionsAndBannerTests {
+    @Test func systemAudioProbe() async {
+        let signal = SampleTap(samples: [0, -0.2])
+        let ticks = OSAllocatedUnfairLock(initialState: 0)
+        let detected = await SystemAudioCheck.run(tap: signal) { ticks.withLock { $0 += 1 } }
+        #expect(detected == .detected)
+        #expect(ticks.withLock { $0 } == 1)
+        #expect(signal.stops.withLock { $0 } == 1)
+
+        let quiet = SampleTap(samples: [0, 0.00001])
+        ticks.withLock { $0 = 0 }
+        let silent = await SystemAudioCheck.run(tap: quiet) { ticks.withLock { $0 += 1 } }
+        #expect(silent == .silent)
+        #expect(ticks.withLock { $0 } == 30)
+        #expect(quiet.stops.withLock { $0 } == 1)
+    }
+
+    @Test func systemAudioProbeAlwaysStops() async {
+        let cancelled = SampleTap(samples: [])
+        let status = await SystemAudioCheck.run(tap: cancelled) { throw CancellationError() }
+        #expect(status == .unknown)
+        #expect(cancelled.stops.withLock { $0 } == 1)
+
+        let unavailable = SampleTap(samples: nil)
+        let failed = await SystemAudioCheck.run(tap: unavailable) { Issue.record("Waited after failed start") }
+        #expect(failed == .failed)
+        #expect(unavailable.stops.withLock { $0 } == 1)
     }
 }

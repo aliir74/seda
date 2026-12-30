@@ -5,6 +5,33 @@ import Testing
 
 @Suite("CallAudioMonitor and MeetingDetector")
 struct MeetingDetectorTests {
+    @Test("Only active target inputs other than Seda count, even if processes disappear during lookup")
+    func processFiltering() {
+        let monitor = CallAudioMonitor(ignoredPID: 103)
+        var pidReads: [UInt32] = []
+        var bundleReads: [UInt32] = []
+        let bundles: [UInt32: String] = [
+            5: "", 6: "com.example.other", 7: "us.zoom.xos", 8: "com.google.Chrome.helper",
+        ]
+        let active = monitor.activeCallProcesses(
+            in: Array(1...8), running: { $0 != 1 },
+            pidFor: { id in
+                pidReads.append(id)
+                return id == 2 ? nil : pid_t(id + 100)
+            },
+            bundleFor: { id in
+                bundleReads.append(id)
+                return bundles[id]
+            })
+        #expect(pidReads == [2, 3, 4, 5, 6, 7, 8])
+        #expect(bundleReads == [4, 5, 6, 7, 8])
+        #expect(
+            active == [
+                ActiveCallProcess(pid: 107, bundleId: "us.zoom.xos"),
+                ActiveCallProcess(pid: 108, bundleId: "com.google.Chrome.helper"),
+            ])
+    }
+
     @Test("CallAudioMonitor matches browser helpers and Discord/Safari prefixes")
     func bundleMatching() {
         let monitor = CallAudioMonitor()

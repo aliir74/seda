@@ -41,13 +41,20 @@ public struct CallAudioMonitor: CallAudioMonitoring {
     }
 
     public func activeCallProcesses() -> [ActiveCallProcess] {
-        let processObjects = fetchProcessObjectList()
+        activeCallProcesses(
+            in: fetchProcessObjectList(), running: isRunningInput, pidFor: readPID, bundleFor: readBundleID)
+    }
+
+    func activeCallProcesses(
+        in processObjects: [AudioObjectID], running: (AudioObjectID) -> Bool,
+        pidFor: (AudioObjectID) -> pid_t?, bundleFor: (AudioObjectID) -> String?
+    ) -> [ActiveCallProcess] {
         var active: [ActiveCallProcess] = []
 
         for obj in processObjects {
-            guard isRunningInput(processObject: obj) else { continue }
-            guard let pid = readPID(processObject: obj), pid != ignoredPID else { continue }
-            guard let bundleId = readBundleID(processObject: obj), !bundleId.isEmpty else { continue }
+            guard running(obj) else { continue }
+            guard let pid = pidFor(obj), pid != ignoredPID else { continue }
+            guard let bundleId = bundleFor(obj), !bundleId.isEmpty else { continue }
 
             if matchesTargetBundle(bundleId) {
                 active.append(ActiveCallProcess(pid: pid, bundleId: bundleId))

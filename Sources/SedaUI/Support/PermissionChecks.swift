@@ -89,11 +89,20 @@ struct PermissionFolder: Identifiable, Equatable {
     }
 }
 
+protocol SystemAudioTap: Sendable {
+    func start(onMonoSamples: @escaping @Sendable ([Float]) -> Void) throws
+    func stop()
+}
+
+extension CoreAudioTapCapture: SystemAudioTap {}
+
 /// Core Audio has no public audio-only authorization getter. A working tap can also
 /// return silence, so only report the observed signal. Never save any audio here.
 enum SystemAudioCheck {
-    static func run() async -> AccessStatus {
-        let tap = CoreAudioTapCapture()
+    static func run(
+        tap: any SystemAudioTap = CoreAudioTapCapture(),
+        wait: @Sendable () async throws -> Void = { try await Task.sleep(for: .milliseconds(100)) }
+    ) async -> AccessStatus {
         let heard = OSAllocatedUnfairLock(initialState: false)
         defer { tap.stop() }
         do {
@@ -101,7 +110,7 @@ enum SystemAudioCheck {
                 if hasSignal(samples) { heard.withLock { $0 = true } }
             }
             for _ in 0..<30 {
-                try await Task.sleep(for: .milliseconds(100))
+                try await wait()
                 if heard.withLock({ $0 }) { return .detected }
             }
             return .silent
