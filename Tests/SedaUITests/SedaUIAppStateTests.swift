@@ -49,11 +49,23 @@ private final class StubCalHTTP: HTTPClient, @unchecked Sendable {
     init(invalidGrant: Bool) { self.invalidGrant = invalidGrant }
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let url = request.url!.absoluteString
+        if request.url?.path == "/oauth2/v2/userinfo" {
+            return (
+                Data(#"{"email":"test@example.invalid"}"#.utf8),
+                HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            )
+        }
         if url.contains("oauth2.googleapis.com/token") {
             if invalidGrant {
                 return (
                     Data(#"{"error":"invalid_grant"}"#.utf8),
                     HTTPURLResponse(url: request.url!, statusCode: 400, httpVersion: nil, headerFields: nil)!
+                )
+            }
+            if String(decoding: request.httpBody ?? Data(), as: UTF8.self).contains("grant_type=authorization_code") {
+                return (
+                    Data(#"{"access_token":"tok","expires_in":3600,"refresh_token":"test-refresh"}"#.utf8),
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
                 )
             }
             return (
@@ -100,7 +112,27 @@ struct SedaUIAppStateTests {
         let cfgMgr = ConfigManager(configURL: tmp.appendingPathComponent("config.json"))
         let mockAudio = MockAudioCapture()
         let calHTTP = StubCalHTTP(invalidGrant: false)
-        let oauth = GoogleOAuthClient(http: calHTTP, secrets: secrets)
+        let oauth = GoogleOAuthClient(http: calHTTP, secrets: secrets) { authorization in
+            // Simulate the browser callback without opening a browser or contacting Google.
+            let items = URLComponents(url: authorization, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            guard let redirect = items.first(where: { $0.name == "redirect_uri" })?.value,
+                let state = items.first(where: { $0.name == "state" })?.value,
+                var callback = URLComponents(string: redirect), callback.scheme == "http",
+                callback.host == "127.0.0.1", callback.port != nil, callback.path == "/oauth2callback"
+            else {
+                Issue.record("Expected a local OAuth callback")
+                return
+            }
+            callback.queryItems = [
+                URLQueryItem(name: "code", value: "fake"), URLQueryItem(name: "state", value: state),
+            ]
+            guard let url = callback.url else {
+                Issue.record("Invalid callback URL")
+                return
+            }
+            // The listener may close the connection before returning its HTML response.
+            _ = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 3))
+        }
         let cal = GoogleCalendarService(http: calHTTP, oauth: oauth, secrets: secrets)
         let pipeline = MeetingPipeline(store: store, sttProvider: StubSTT(), llmProviderFactory: { _ in nil })
 
@@ -120,6 +152,50 @@ struct SedaUIAppStateTests {
         )
         state.config.defaultOutputFolder = tmp.appendingPathComponent("vault").path
         return (state, store, mockAudio, secrets, cfgMgr, pipeline)
+    }
+
+    @MainActor
+    @Test(
+        "Calendar connection persists the account and preserves calendar choices on reauthorization",
+        arguments: [false, true])
+    func calendarConnection(reconnecting: Bool) async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let (state, _, _, secrets, _, _) = recordingFixture(in: tmp)
+        state.config.googleClientId = ""
+        state.connectGoogleAccount()
+        for _ in 0..<100 {
+            if state.statusBannerMessage != nil { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(state.statusBannerMessage == GoogleOAuthError.missingClientCredentials.localizedDescription)
+        #expect(state.config.googleAccounts.isEmpty)
+        state.statusBannerMessage = nil
+        state.config.googleClientId = "test-client"
+        var expected = GoogleAccountConfig(email: "test@example.invalid")
+        if reconnecting {
+            expected = GoogleAccountConfig(
+                email: "Test@Example.invalid", displayName: "Demo", selectedCalendarIds: ["work"], needsReauth: true)
+            state.config.googleAccounts = [expected]
+            expected.needsReauth = false
+        }
+        state.connectGoogleAccount()
+        let file = tmp.appendingPathComponent("config.json")
+        for _ in 0..<300 {
+            if state.statusBannerMessage != nil
+                || (!state.upcomingEvents.isEmpty && FileManager.default.fileExists(atPath: file.path))
+            {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(state.statusBannerMessage == nil)
+        #expect(state.config.googleAccounts == [expected])
+        #expect(state.upcomingEvents.map(\.calendarId) == expected.selectedCalendarIds)
+        let saved = try await ConfigManager(configURL: file).load()
+        #expect(saved.googleAccounts == [expected])
+        #expect(try secrets.get(.googleRefreshToken(accountEmail: "test@example.invalid")) == "test-refresh")
+        #expect(!String(decoding: try Data(contentsOf: file), as: UTF8.self).contains("test-refresh"))
     }
 
     @MainActor
