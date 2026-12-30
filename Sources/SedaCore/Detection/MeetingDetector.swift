@@ -70,7 +70,7 @@ public actor MeetingDetector {
         switch state {
         case .idle:
             micInactiveSince = nil
-            guard isCallAudioActive else {
+            guard let activeCall = activeProcesses.first else {
                 adHocMicStartedAt = nil
                 clearSuppressionIfCallEnded(now: now, config: config)
                 return []
@@ -94,7 +94,7 @@ public actor MeetingDetector {
                     return []
                 }
                 if let started = adHocMicStartedAt, now.timeIntervalSince(started) >= adHocPromptDelaySeconds {
-                    let bundle = activeProcesses.first?.bundleId ?? "Call"
+                    let bundle = activeCall.bundleId
                     state = .promptingAdHoc(bundleId: bundle)
                     return [.promptAdHocCall(bundleId: bundle)]
                 }

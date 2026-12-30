@@ -14,12 +14,11 @@ final class AudioPlayerController {
     private var loadedPath: String?
 
     func load(audioPath: String?, fallbackDuration: TimeInterval) {
-        if loadedPath == audioPath {
+        if player != nil, loadedPath == audioPath {
             if duration == 0 { duration = fallbackDuration }
             return
         }
         stop()
-        loadedPath = audioPath
         duration = fallbackDuration
         currentTime = 0
 
@@ -30,6 +29,7 @@ final class AudioPlayerController {
         do {
             let p = try AVAudioPlayer(contentsOf: URL(fileURLWithPath: audioPath))
             p.prepareToPlay()
+            loadedPath = audioPath
             player = p
             duration = p.duration > 0 ? p.duration : fallbackDuration
             hasAudioFile = true
@@ -52,7 +52,7 @@ final class AudioPlayerController {
     }
 
     func seek(to time: TimeInterval) {
-        let clamped = min(max(0, time), max(duration, 1))
+        let clamped = min(max(0, time), max(duration, 0))
         currentTime = clamped
         player?.currentTime = clamped
     }
@@ -62,6 +62,8 @@ final class AudioPlayerController {
         timer = nil
         player?.stop()
         player = nil
+        loadedPath = nil
+        hasAudioFile = false
         isPlaying = false
     }
 

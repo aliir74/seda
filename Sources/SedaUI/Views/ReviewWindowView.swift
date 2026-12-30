@@ -267,6 +267,9 @@ public struct ReviewWindowView: View {
                 .onChange(of: meeting.id) { _, _ in
                     audioPlayer.load(audioPath: meeting.audioPath, fallbackDuration: meeting.durationSeconds)
                 }
+                .onChange(of: meeting.audioPath) { _, _ in
+                    audioPlayer.load(audioPath: meeting.audioPath, fallbackDuration: meeting.durationSeconds)
+                }
 
             // Non-fatal processing problems (silent mic, failed speaker naming)
             if let notices = meeting.notices, !notices.isEmpty {

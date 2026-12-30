@@ -371,4 +371,32 @@ struct MeetingDetectorTests {
         #expect(prompt == [.promptAdHocCall(bundleId: "com.google.Chrome")])
         #expect(await detector.state == .promptingAdHoc(bundleId: "com.google.Chrome"))
     }
+
+    @Test("An unanswered call prompt stays quiet and follows a replacement calendar event")
+    func pendingPromptFollowsNewEvent() async {
+        let detector = MeetingDetector(adHocPromptDelaySeconds: 5)
+        let config = SedaConfig(scheduledMeetingStart: .ask, promptAdHocCalls: true)
+        let start = Date(timeIntervalSince1970: 1_765_200_000)
+        let active = [ActiveCallProcess(pid: 10, bundleId: "us.zoom.xos")]
+        func event(_ id: String) -> CalendarEventContext {
+            CalendarEventContext(
+                eventId: id, accountEmail: "test@example.invalid", calendarId: "primary",
+                calendarName: "Work", title: "Standup", startDate: start, endDate: start.addingTimeInterval(600))
+        }
+        func tick(_ seconds: Double, _ events: [CalendarEventContext] = []) async -> [MeetingDetectorAction] {
+            await detector.tick(
+                now: start.addingTimeInterval(seconds), activeProcesses: active, calendarEvents: events, config: config)
+        }
+        #expect(await tick(0).isEmpty)
+        #expect(await tick(4).isEmpty)
+        #expect(await tick(5) == [.promptAdHocCall(bundleId: "us.zoom.xos")])
+        #expect(await tick(6).isEmpty)
+        let a = event("a")
+        let b = event("b")
+        #expect(await tick(7, [a]) == [.clearPrompt, .promptScheduledRecording(a)])
+        #expect(await tick(8, [b]) == [.promptScheduledRecording(b)])
+        await detector.declineScheduledRecording(eventId: a.eventId)
+        #expect(await detector.state == .promptingScheduled(event: b))
+        #expect(await tick(9, [b]).isEmpty)
+    }
 }
