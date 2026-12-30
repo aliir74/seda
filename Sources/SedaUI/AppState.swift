@@ -409,13 +409,11 @@ public final class AppState {
             } catch let stale as MeetingStore.StaleSpeakerEdit {
                 replaceMeetingInList(stale.current)
                 reportSpeakerEdit(meetingId)
+            } catch let failure as MeetingPipeline.SpeakerNoteExportError {
+                replaceMeetingInList(failure.saved)
+                reportSpeakerEdit(
+                    meetingId, message: "Name saved, but the note could not be updated. Save the name again to retry.")
             } catch {
-                // The store commits the name before the note export can fail.
-                if let saved = try? await store.load(id: meetingId),
-                    let index = meetings.firstIndex(where: { $0.id == meetingId })
-                {
-                    meetings[index] = saved
-                }
                 reportSpeakerEdit(meetingId, message: "Rename failed: \(error.localizedDescription)")
             }
         }
@@ -431,6 +429,7 @@ public final class AppState {
             do {
                 let updated = try await pipeline.retranscribe(meetingId: meetingId, config: cfg)
                 replaceMeetingInList(updated)
+                clearSpeakerEdit(meetingId)
             } catch {
                 statusBannerMessage = "Re-transcribe failed: \(error.localizedDescription)"
             }
@@ -555,6 +554,7 @@ public final class AppState {
             let processed = try await pipeline.processCompletedRecording(
                 meeting: meeting, recordedAudioURL: audioURL, config: config)
             replaceMeetingInList(processed)
+            clearSpeakerEdit(processed.id)
             await runMeetingAutomation(for: processed)
         } catch {
             var record = meeting

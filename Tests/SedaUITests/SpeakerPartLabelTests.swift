@@ -283,6 +283,7 @@ extension SpeakerPartLabelTests {
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(state.statusBannerMessage == "Speakers changed. Review the updated list and try again.")
+        #expect(state.speakerEditMessages[record.id] == state.statusBannerMessage)
         let refreshed = try #require(state.selectedMeeting)
         #expect(refreshed.speakerMappings == record.speakerMappings)
         #expect(refreshed.transcript?.utterances == record.transcript?.utterances)
@@ -329,7 +330,8 @@ extension SpeakerPartLabelTests {
             if state.statusBannerMessage != nil { break }
             try await Task.sleep(for: .milliseconds(10))
         }
-        #expect(state.statusBannerMessage?.hasPrefix("Rename failed:") == true)
+        #expect(
+            state.statusBannerMessage == "Name saved, but the note could not be updated. Save the name again to retry.")
         #expect(state.speakerEditMessages[record.id] == state.statusBannerMessage)
         #expect(try await store.load(id: record.id)?.speakerMappings.first?.displayName == "Alex")
         #expect(state.selectedMeeting?.speakerMappings.first?.displayName == "Alex")

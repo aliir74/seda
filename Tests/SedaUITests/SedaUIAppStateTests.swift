@@ -243,6 +243,31 @@ struct SedaUIAppStateTests {
         #expect(!String(decoding: try Data(contentsOf: file), as: UTF8.self).contains("test-refresh"))
     }
 
+    @MainActor @Test
+    func speakerWarningLifecycle() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let (state, _, _, _, _, _) = recordingFixture(in: tmp)
+        await state.beginCapture(title: "Warning", event: nil)
+        let id = try #require(state.activeMeetingRecord?.id)
+        let other = UUID()
+        state.reportSpeakerEdit(other, message: "Keep this warning")
+        state.reportSpeakerEdit(id, message: "Busy")
+        await state.endCaptureAndProcess()
+        #expect(state.meetings.first?.status == .synced)
+        #expect(state.speakerEditMessages[id] == nil)
+        #expect(state.statusBannerMessage == nil)
+        state.reportSpeakerEdit(id, message: "Previous error")
+        state.statusBannerMessage = "Calendar"
+        state.retranscribe(meetingId: id)
+        for _ in 0..<200 {
+            if state.speakerEditMessages[id] == nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(state.speakerEditMessages == [other: "Keep this warning"])
+        #expect(state.statusBannerMessage == "Calendar")
+    }
+
     @MainActor
     @Test("Missing audio fails processing and retry without publishing a note")
     func missingAudioOnStopAndRetry() async throws {

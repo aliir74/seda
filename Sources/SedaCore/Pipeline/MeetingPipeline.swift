@@ -174,6 +174,12 @@ public actor MeetingPipeline {
         }
     }
 
+    /// The meeting already contains the saved name. Only the note needs a retry.
+    public struct SpeakerNoteExportError: Error {
+        public let saved: MeetingRecord
+        public let underlying: Error
+    }
+
     /// Renames a speaker in the MeetingStore and surgically updates the Obsidian markdown file in place.
     public func renameSpeaker(
         meetingId: UUID,
@@ -193,9 +199,13 @@ public actor MeetingPipeline {
             return nil
         }
         if let mdPath = updated.markdownPath {
-            let mdURL = URL(fileURLWithPath: mdPath)
-            let target = try router.resolve(meeting: updated, config: config).availableForRecording(updated)
-            try exporter.export(meeting: updated, to: mdURL, audioWikilink: target.audioWikilink)
+            do {
+                let mdURL = URL(fileURLWithPath: mdPath)
+                let target = try router.resolve(meeting: updated, config: config).availableForRecording(updated)
+                try exporter.export(meeting: updated, to: mdURL, audioWikilink: target.audioWikilink)
+            } catch {
+                throw SpeakerNoteExportError(saved: updated, underlying: error)
+            }
         }
         return updated
     }
