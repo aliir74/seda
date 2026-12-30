@@ -373,3 +373,48 @@ extension FailurePathTests {
         }
     }
 }
+
+extension FailurePathTests {
+    private actor CancelAtRateLimit: HTTPClient {
+        private(set) var uploads: [URL] = []
+
+        func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            Issue.record("Expected a file upload")
+            throw URLError(.badURL)
+        }
+
+        func upload(for request: URLRequest, fromFile fileURL: URL) async throws -> (Data, HTTPURLResponse) {
+            uploads.append(fileURL)
+            #expect(FileManager.default.fileExists(atPath: fileURL.path))
+            // Cancel at the retry boundary without racing a timer or cancelling the test itself.
+            withUnsafeCurrentTask { $0?.cancel() }
+            let response = HTTPURLResponse(
+                url: try #require(request.url), statusCode: 429, httpVersion: nil, headerFields: ["Retry-After": "15"])
+            return (Data(), try #require(response))
+        }
+    }
+
+    @Test("Cancelling at the rate limit stops retries and cleans up both temporary files")
+    func cancelTranscriptionRetry() async throws {
+        try await withTemporaryFolder { folder in
+            let source = folder.appendingPathComponent("original.m4a")
+            let split = folder.appendingPathComponent("split")
+            let track = split.appendingPathComponent("mic.m4a")
+            try FileManager.default.createDirectory(at: split, withIntermediateDirectories: false)
+            try Data("source".utf8).write(to: source)
+            try Data("track".utf8).write(to: track)
+            let http = CancelAtRateLimit()
+            let client = ElevenLabsScribeClient(
+                http: http, secrets: InMemorySecretStore(initial: [.elevenLabsAPIKey: "fixture"]),
+                splitter: FixedSplitter(left: track, right: nil), maxRetries: 1)
+            let job = Task { try await client.transcribe(audioURL: source, hints: .init()) }
+            await #expect(throws: CancellationError.self) { try await job.value }
+            let uploads = await http.uploads
+            #expect(uploads.count == 1)
+            let multipart = try #require(uploads.first)
+            #expect(!FileManager.default.fileExists(atPath: multipart.path))
+            #expect(!FileManager.default.fileExists(atPath: split.path))
+            #expect(try Data(contentsOf: source) == Data("source".utf8))
+        }
+    }
+}
