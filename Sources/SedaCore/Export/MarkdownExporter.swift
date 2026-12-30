@@ -262,18 +262,11 @@ public struct MarkdownExporter: Sendable {
     }
 
     public func formatTimestamp(_ seconds: TimeInterval) -> String {
-        let total = max(0, Int(seconds.rounded(.down)))
-        let h = total / 3600
-        let m = (total % 3600) / 60
-        let s = total % 60
-        if h > 0 {
-            return String(format: "%02d:%02d:%02d", h, m, s)
-        }
-        return String(format: "%02d:%02d", m, s)
+        MeetingTime.timestamp.label(seconds)
     }
 
     private func formatDuration(_ seconds: TimeInterval) -> String {
-        let totalMinutes = max(0, Int((seconds / 60.0).rounded()))
+        let totalMinutes = MeetingTime.roundedMinutes(seconds)
         if totalMinutes >= 60 {
             return "\(totalMinutes / 60)h \(totalMinutes % 60)m"
         }

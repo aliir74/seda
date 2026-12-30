@@ -209,8 +209,7 @@ public struct SpeakerAttributor: Sendable {
     /// ID still has evidence.
     static func transcriptForPrompt(_ transcript: TranscriptResult, userDisplayName: String) -> String {
         func line(_ u: Utterance) -> String {
-            let total = Int(u.startTime)
-            let stamp = String(format: "%02d:%02d", total / 60, total % 60)
+            let stamp = MeetingTime.minutes.label(u.startTime)
             let label = u.speakerId == "ch0_local" ? "ch0_local (\(userDisplayName))" : u.speakerId
             return "[\(stamp)] \(label): \(u.text)"
         }

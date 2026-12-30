@@ -231,3 +231,26 @@ extension AudioPlayerLifecycleTests {
         #expect(player.currentTime == 15)
     }
 }
+
+extension AudioPlayerLifecycleTests {
+    @Test("Invalid media times neither move playback nor overflow clock labels")
+    func invalidMediaTime() {
+        let player = AudioPlayerController()
+        player.duration = 120
+        player.seek(to: 12)
+        for value in [Double.nan, .infinity, -.infinity] {
+            player.seek(to: value)
+            #expect(player.currentTime == 12)
+            #expect(MeetingTime.minutes.label(value) == "00:00")
+            #expect(MeetingTime.roundedMinutes(value) == 0)
+        }
+        #expect(MeetingTime.timestamp.label(.greatestFiniteMagnitude) == "00:00")
+        #expect(MeetingTime.roundedMinutes(.greatestFiniteMagnitude) == 0)
+        #expect(MeetingTime.minutes.label(3725.99) == "62:05")
+        #expect(MeetingTime.elapsed.label(3725.99) == "1:02:05")
+        #expect(MeetingTime.timestamp.label(3725.99) == "01:02:05")
+        #expect(MeetingTime.minutes.label(60 * 3_000_000_000.0) == "3000000000:00")
+        #expect(MeetingTime.roundedMinutes(89.9) == 1)
+        #expect(MeetingTime.roundedMinutes(90) == 2)
+    }
+}

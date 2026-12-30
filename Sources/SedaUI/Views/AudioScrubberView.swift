@@ -1,4 +1,5 @@
 @preconcurrency import AVFoundation
+import SedaCore
 import SwiftUI
 
 @MainActor
@@ -94,6 +95,7 @@ final class AudioPlayerController {
     }
 
     func seek(to time: TimeInterval) {
+        guard time.isFinite else { return }
         let clamped = min(max(0, time), max(duration, 0))
         currentTime = clamped
         player?.currentTime = clamped
@@ -170,7 +172,7 @@ struct AudioScrubberView: View {
             .buttonStyle(.plain)
             .disabled(!player.hasAudioFile)
 
-            Text(formatTime(player.currentTime))
+            Text(MeetingTime.minutes.label(player.currentTime))
                 .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                 .foregroundStyle(SedaTheme.textSecondary)
                 .frame(width: 40, alignment: .leading)
@@ -197,9 +199,10 @@ struct AudioScrubberView: View {
                         }
                 )
             }
+            .id(seed)  // Retire the active drag when the Inspector switches meetings.
             .frame(height: 26)
 
-            Text(formatTime(player.duration))
+            Text(MeetingTime.minutes.label(player.duration))
                 .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                 .foregroundStyle(SedaTheme.textSecondary)
                 .frame(width: 40, alignment: .trailing)
@@ -213,8 +216,4 @@ struct AudioScrubberView: View {
         )
     }
 
-    private func formatTime(_ seconds: TimeInterval) -> String {
-        let s = max(0, Int(seconds))
-        return String(format: "%02d:%02d", s / 60, s % 60)
-    }
 }

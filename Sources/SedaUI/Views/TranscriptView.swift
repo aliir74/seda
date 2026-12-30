@@ -65,7 +65,7 @@ struct TranscriptView: View {
                 Button {
                     onSeek(utterance.startTime)
                 } label: {
-                    Text(formatTimestamp(utterance.startTime))
+                    Text(MeetingTime.minutes.label(utterance.startTime))
                         .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                         .foregroundStyle(SedaTheme.textSecondary)
                         .padding(.horizontal, 7)
@@ -96,11 +96,6 @@ struct TranscriptView: View {
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .strokeBorder(needsConfirm ? SedaTheme.amberText.opacity(0.45) : SedaTheme.hairline, lineWidth: 1)
         )
-    }
-
-    private func formatTimestamp(_ seconds: TimeInterval) -> String {
-        let s = max(0, Int(seconds))
-        return String(format: "%02d:%02d", s / 60, s % 60)
     }
 
     static func containsPersianOrArabic(_ text: String) -> Bool {

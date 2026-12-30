@@ -129,7 +129,7 @@ public struct ReviewWindowView: View {
                 }
                 Text(meeting.startedAt, format: .dateTime.month(.abbreviated).day())
                 Text("·")
-                Text("\(max(1, Int((meeting.durationSeconds / 60).rounded())))m")
+                Text("\(max(1, MeetingTime.roundedMinutes(meeting.durationSeconds)))m")
             }
             .font(.system(size: 11.5))
             .foregroundStyle(SedaTheme.textSecondary)
@@ -220,7 +220,7 @@ public struct ReviewWindowView: View {
                     HStack(spacing: 6) {
                         Text(meeting.startedAt, format: .dateTime.month(.abbreviated).day().hour().minute())
                         Text("·")
-                        Text("\(max(1, Int((meeting.durationSeconds / 60).rounded()))) min")
+                        Text("\(max(1, MeetingTime.roundedMinutes(meeting.durationSeconds))) min")
                         if let engine = meeting.transcript?.engineName {
                             Text("·")
                             Text(engine)
@@ -552,9 +552,9 @@ public struct ReviewWindowView: View {
         guard let first = meeting.transcript?.utterances.first(where: { $0.speakerId == speakerId }) else {
             return "Only \(speakerId)"
         }
-        let total = Int(first.startTime)
+        let stamp = MeetingTime.minutes.label(first.startTime)
         let shortId = speakerId.replacingOccurrences(of: "ch1_", with: "")
-        return String(format: "Only the part from %02d:%02d", total / 60, total % 60) + " (\(shortId))"
+        return "Only the part from \(stamp) (\(shortId))"
     }
 
     private static func attributedSummary(_ markdown: String) -> AttributedString {

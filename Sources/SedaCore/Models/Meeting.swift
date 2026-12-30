@@ -343,3 +343,27 @@ public struct MeetingRecord: Codable, Sendable, Equatable, Identifiable {
         speakerGroups.map(\.displayName)
     }
 }
+
+/// Audio metadata can be indefinite or too large to convert directly to Int.
+public enum MeetingTime {
+    case minutes, elapsed, timestamp
+
+    private static func whole(_ value: Double) -> Int {
+        guard value > 0 else { return 0 }
+        return Int(exactly: value.rounded(.down)) ?? 0
+    }
+
+    public static func roundedMinutes(_ seconds: TimeInterval) -> Int {
+        whole((seconds / 60).rounded())
+    }
+
+    public func label(_ seconds: TimeInterval) -> String {
+        let total = Self.whole(seconds)
+        let hours = total / 3600
+        let minutes = self == .minutes ? total / 60 : total / 60 % 60
+        let clock = String(format: "%02lld:%02lld", Int64(minutes), Int64(total % 60))
+        guard hours > 0, self != .minutes else { return clock }
+        let prefix = self == .elapsed ? String(hours) : String(format: "%02lld", Int64(hours))
+        return prefix + ":" + clock
+    }
+}

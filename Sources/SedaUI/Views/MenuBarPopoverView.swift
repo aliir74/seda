@@ -137,7 +137,7 @@ public struct MenuBarPopoverView: View {
                     .foregroundStyle(SedaTheme.textPrimary)
                     .lineLimit(1)
                 Spacer()
-                Text(formatDuration(appState.levelSnapshot.durationSeconds))
+                Text(MeetingTime.minutes.label(appState.levelSnapshot.durationSeconds))
                     .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(SedaTheme.textSecondary)
                 Button(appState.isPaused ? "Resume" : "Pause", action: controls.pauseOrResume)
@@ -299,7 +299,7 @@ public struct MenuBarPopoverView: View {
             HStack(spacing: 5) {
                 Text(meeting.calendarEvent?.calendarName ?? "Ad-hoc")
                 Text("·")
-                Text("\(max(1, Int((meeting.durationSeconds / 60).rounded())))m")
+                Text("\(max(1, MeetingTime.roundedMinutes(meeting.durationSeconds)))m")
                 if !meeting.speakerMappings.isEmpty {
                     Text("·")
                     Text("\(meeting.speakerGroups.count) speakers")
@@ -341,8 +341,4 @@ public struct MenuBarPopoverView: View {
             .background(fill.opacity(0.22), in: Capsule())
     }
 
-    private func formatDuration(_ seconds: TimeInterval) -> String {
-        let s = max(0, Int(seconds))
-        return String(format: "%02d:%02d", s / 60, s % 60)
-    }
 }
