@@ -14,6 +14,13 @@ import Testing
 /// unreadable on its own theme's background.
 @Suite("Light and Dark themes")
 struct ThemeAppearanceTests {
+    @MainActor @Test("The default sidebar blends with content behind the window")
+    func sidebarDefaults() {
+        let background = VisualEffectBackground()
+        #expect(background.material == .sidebar)
+        #expect(background.blendingMode == .behindWindow)
+    }
+
     @MainActor
     static func popoverStates() -> [(String, AppState)] {
         let now = Date()

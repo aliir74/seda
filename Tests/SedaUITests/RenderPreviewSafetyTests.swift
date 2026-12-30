@@ -88,6 +88,20 @@ private struct RenderSafetyNoSTT: STTProvider {
 }
 
 extension RenderPreviewSafetyTests {
+    @MainActor @Test("Invalid preview dimensions leave the last good image intact")
+    func invalidPreviewSize() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try #require(SedaSnapshotRenderer.renderView(Color.blue, size: NSSize(width: 12, height: 8), to: url))
+        let original = try Data(contentsOf: url)
+        for dimension in [CGFloat.zero, -1, .nan, .infinity, -.infinity] {
+            for size in [NSSize(width: dimension, height: 8), NSSize(width: 12, height: dimension)] {
+                #expect(!SedaSnapshotRenderer.renderView(Color.red, size: size, to: url))
+                #expect(try Data(contentsOf: url) == original)
+            }
+        }
+    }
+
     @MainActor @Test("A preview cannot report success when an image path is a directory")
     func blockedPreviewOutput() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

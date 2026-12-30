@@ -142,6 +142,8 @@ public enum SedaSnapshotRenderer {
         windowAppearance: NSAppearance.Name = .darkAqua,
         fillsBackground: Bool = true
     ) -> NSBitmapImageRep? {
+        // Reject invalid view geometry before AppKit tries to allocate a backing store.
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return nil }
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .resizable],
