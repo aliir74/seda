@@ -314,6 +314,7 @@ public enum SedaNotifications {
 
     /// Called with the banner's recording id when the user clicks "Stop recording" on the meeting-over banner.
     @MainActor public static var onStopRecordingRequested: (@MainActor (String) -> Void)?
+    @MainActor static var currentAdHocPromptID: (@MainActor () -> String?)?
     /// Called when the user answers a "Meeting starting" or "Call detected" banner.
     @MainActor public static var onRecordingPromptAnswered: (@MainActor (RecordingPromptAnswer) -> Void)?
 
@@ -335,6 +336,9 @@ public enum SedaNotifications {
         if actionIdentifier == stopRecordingAction, let recordingId {
             onStopRecordingRequested?(recordingId)
             return
+        }
+        if categoryIdentifier == adHocCallCategory {
+            guard let eventId, eventId == currentAdHocPromptID?() else { return }
         }
         if let answer = RecordingPromptAnswer(
             actionIdentifier: actionIdentifier, categoryIdentifier: categoryIdentifier, eventId: eventId)

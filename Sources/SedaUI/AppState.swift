@@ -50,7 +50,11 @@ public final class AppState {
     public var activeMeetingTitle: String?
     public var activeMeetingRecord: MeetingRecord?
     public var levelSnapshot: AudioLevelSnapshot = AudioLevelSnapshot()
-    public var adHocPromptBundleId: String?
+    // Two successive calls can use the same app. Each prompt needs its own identity.
+    @ObservationIgnored private(set) var adHocPromptID: String?
+    public var adHocPromptBundleId: String? {
+        didSet { adHocPromptID = adHocPromptBundleId == nil ? nil : UUID().uuidString }
+    }
     let meetingReminder = MeetingReminder()
     public var scheduledPromptEvent: CalendarEventContext? {
         didSet {
@@ -716,17 +720,20 @@ public final class AppState {
     }
 
     private func configureNotificationsIfBundled() {
+        SedaNotifications.currentAdHocPromptID = { [weak self] in self?.adHocPromptID }
         SedaNotifications.onRecordingPromptAnswered = { [weak self] answer in self?.handlePromptAnswer(answer) }
         SedaNotifications.configure()
     }
 
     private func postAdHocNotificationIfBundled(bundleId: String) {
+        guard let promptID = adHocPromptID else { return }
         SedaNotifications.post(
             identifier: "seda-adhoc",
             title: "Call detected",
             body: "Start recording this ad-hoc call in Seda? (\(bundleId))",
             categoryIdentifier: SedaNotifications.adHocCallCategory,
-            stillRelevant: { [weak self] in self?.adHocPromptBundleId == bundleId }
+            eventId: promptID,
+            stillRelevant: { [weak self] in self?.adHocPromptID == promptID }
         )
     }
 }

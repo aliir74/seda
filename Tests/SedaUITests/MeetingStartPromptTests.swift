@@ -53,7 +53,7 @@ struct MeetingStartPromptTests {
         let state = AppState(isDemoMode: true)
         SedaNotifications.handleResponse(
             actionIdentifier: SedaNotifications.skipRecordingAction,
-            categoryIdentifier: SedaNotifications.adHocCallCategory, recordingId: nil)
+            categoryIdentifier: SedaNotifications.meetingStartCategory, recordingId: nil, eventId: "e1")
         #expect(received.count == 1)  // AppState replaced the receiver
         #expect(!state.isRecording)
         SedaNotifications.onRecordingPromptAnswered = nil
@@ -174,5 +174,48 @@ extension MeetingStartPromptTests {
         #expect(state.isRecording)
         #expect(state.activeMeetingRecord?.calendarEvent == Self.event)
         #expect(state.meetingReminder.panel == nil)
+    }
+}
+
+extension MeetingStartPromptTests {
+    @MainActor
+    @Test("An old ad-hoc banner cannot start or dismiss a newer call in the same app")
+    func staleCallBanner() throws {
+        let previousID = SedaNotifications.currentAdHocPromptID
+        let previousAnswer = SedaNotifications.onRecordingPromptAnswered
+        defer {
+            SedaNotifications.currentAdHocPromptID = previousID
+            SedaNotifications.onRecordingPromptAnswered = previousAnswer
+        }
+        let state = AppState(isDemoMode: true)
+        let bundle = "test.fixture"
+        func respond(_ action: String, _ id: String?) {
+            SedaNotifications.handleResponse(
+                actionIdentifier: action, categoryIdentifier: SedaNotifications.adHocCallCategory,
+                recordingId: nil, eventId: id)
+        }
+        state.adHocPromptBundleId = bundle
+        let old = try #require(state.adHocPromptID)
+        state.adHocPromptBundleId = nil
+        #expect(state.adHocPromptID == nil)
+        state.adHocPromptBundleId = bundle
+        let current = try #require(state.adHocPromptID)
+        #expect(old != current)
+        for action in [SedaNotifications.skipRecordingAction, SedaNotifications.startRecordingAction] {
+            respond(action, old)
+            respond(action, nil)
+            #expect(state.adHocPromptID == current)
+            #expect(!state.isRecording)
+        }
+        respond(SedaNotifications.skipRecordingAction, current)
+        #expect(state.adHocPromptBundleId == nil)
+        state.adHocPromptBundleId = bundle
+        let next = try #require(state.adHocPromptID)
+        respond(SedaNotifications.startRecordingAction, next)
+        #expect(state.isRecording)
+        #expect(state.adHocPromptID == nil)
+        state.stopRecording()
+        respond(SedaNotifications.startRecordingAction, next)
+        #expect(!state.isRecording)
     }
 }
