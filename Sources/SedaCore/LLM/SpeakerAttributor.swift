@@ -73,13 +73,13 @@ public struct SpeakerAttributor: Sendable {
 
         // Several remote speakers or attendees: attempt LLM inference if available and attendees exist.
         var warning: String?
-        if let llm, !remoteAttendees.isEmpty {
+        if let llm, let calendarEvent, !remoteAttendees.isEmpty {
             let outcome = await inferWithLLM(
                 remoteIds: remoteIds,
                 transcript: transcript,
                 remoteAttendees: remoteAttendees,
                 userDisplayName: userDisplayName,
-                meetingTitle: calendarEvent?.title ?? "Meeting",
+                meetingTitle: calendarEvent.title,
                 llm: llm
             )
             switch outcome {
@@ -220,12 +220,13 @@ public struct SpeakerAttributor: Sendable {
         if full.count <= transcriptCharacterBudget { return full }
 
         // Excerpts get at most half the budget, each utterance clipped, so the total stays bounded.
+        let bySpeaker = Dictionary(grouping: transcript.utterances, by: \.speakerId)
         let speakerIds = transcript.uniqueSpeakerIds
         let perSpeakerBudget = (transcriptCharacterBudget / 2) / max(speakerIds.count, 1)
         var excerpts: [String] = ["", "Additional excerpts per speaker:"]
         for spkId in speakerIds {
             var used = 0
-            for u in transcript.utterances.filter({ $0.speakerId == spkId }).prefix(excerptsPerSpeaker) {
+            for u in bySpeaker[spkId, default: []].prefix(excerptsPerSpeaker) {
                 var entry = line(u)
                 if entry.count > excerptCharacterLimit { entry = String(entry.prefix(excerptCharacterLimit)) + "…" }
                 if used + entry.count + 1 > perSpeakerBudget, used > 0 { break }
@@ -236,7 +237,7 @@ public struct SpeakerAttributor: Sendable {
                 used += entry.count + 1
             }
         }
-        let tail = excerpts.joined(separator: "\n")
+        let tail = String(excerpts.joined(separator: "\n").prefix(transcriptCharacterBudget - 40))
         let headBudget = max(transcriptCharacterBudget - tail.count - 40, 0)
 
         var head: [String] = []
