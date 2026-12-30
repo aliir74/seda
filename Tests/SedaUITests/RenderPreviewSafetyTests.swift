@@ -249,3 +249,24 @@ extension RenderPreviewSafetyTests {
         #expect(!state.isRecording)
     }
 }
+
+extension RenderPreviewSafetyTests {
+    @Test func demoHostNameUsesFallbackOnlyWithoutALocalizedName() {
+        #expect(SedaLaunchMode.demoHostName("Office Mac") == "Office Mac")
+        #expect(SedaLaunchMode.demoHostName(nil) == ProcessInfo.processInfo.hostName)
+    }
+
+    @MainActor @Test func failedBitmapAllocationSkipsDrawing() {
+        final class UnavailableBitmapView: NSView {
+            override func bitmapImageRepForCachingDisplay(in rect: NSRect) -> NSBitmapImageRep? {
+                nil
+            }
+
+            override func cacheDisplay(in rect: NSRect, to bitmapImageRep: NSBitmapImageRep) {
+                Issue.record("Drawing requires a valid backing bitmap")
+            }
+        }
+        let view = UnavailableBitmapView(frame: NSRect(x: 0, y: 0, width: 40, height: 40))
+        #expect(SedaSnapshotRenderer.captureBitmap(of: view) == nil)
+    }
+}

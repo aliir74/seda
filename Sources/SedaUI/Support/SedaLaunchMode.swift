@@ -20,6 +20,10 @@ public enum SedaLaunchMode {
         return URL(fileURLWithPath: path, isDirectory: true)
     }
 
+    static func demoHostName(_ name: String?) -> String {
+        name ?? ProcessInfo.processInfo.hostName
+    }
+
     /// Keep the interactive demo separate from preview rendering and live data.
     @MainActor package static func launchDemo(
         arguments: [String], appState: AppState?,
@@ -34,7 +38,7 @@ public enum SedaLaunchMode {
             let appState, appState.isDemoMode
         else { return nil }
         let window = demoWindow(appState: appState)
-        let host = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
+        let host = demoHostName(Host.current().localizedName)
         print("Seda --demo running on \(host). Window: \"Seda\" (press Ctrl+C to quit)")
         fflush(stdout)
         present(appState, window)

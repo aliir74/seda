@@ -162,8 +162,12 @@ public enum SedaSnapshotRenderer {
         RunLoop.current.run(until: Date().addingTimeInterval(0.08))
         hosting.layoutSubtreeIfNeeded()
 
-        guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else { return nil }
-        hosting.cacheDisplay(in: hosting.bounds, to: rep)
+        return captureBitmap(of: hosting)
+    }
+
+    static func captureBitmap(of view: NSView) -> NSBitmapImageRep? {
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+        view.cacheDisplay(in: view.bounds, to: rep)
         return rep
     }
 }

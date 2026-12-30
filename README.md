@@ -32,7 +32,7 @@ Build on the same Mac with the same signing identity. You may have to approve ac
 
 ```bash
 # Run unit + UI tests (works with CommandLineTools, no full Xcode needed)
-swift test --disable-xctest --enable-swift-testing
+swift test --disable-xctest --enable-swift-testing --no-parallel
 
 # Run local checks on macOS with Xcode (Swift 6.1 or later) and Python 3.9+
 bash .github/check.sh
