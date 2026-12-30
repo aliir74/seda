@@ -5,10 +5,7 @@ public struct ReviewWindowView: View {
     @Bindable var appState: AppState
     @State private var searchText: String = ""
     @State private var audioPlayer = AudioPlayerController()
-    @State private var editingSpeaker: SpeakerMapping?
-    @State private var customSpeakerName: String = ""
-    /// nil renames every ID in the chip's group; an ID renames only that part (splits a wrong merge).
-    @State private var renameScopeId: String?
+    @State private var rename = SpeakerRename()
     @State private var showSummary: Bool = true
 
     public init(appState: AppState, initialSearchText: String = "") {
@@ -389,9 +386,7 @@ public struct ReviewWindowView: View {
         }()
 
         return Button {
-            customSpeakerName = mapping.displayName
-            renameScopeId = nil
-            editingSpeaker = mapping
+            rename = SpeakerRename(meeting: meeting, mapping: mapping)
         } label: {
             HStack(spacing: 6) {
                 Circle()
@@ -422,8 +417,10 @@ public struct ReviewWindowView: View {
         .buttonStyle(.plain)
         .popover(
             isPresented: Binding(
-                get: { editingSpeaker?.speakerId == mapping.speakerId },
-                set: { if !$0 { editingSpeaker = nil } }
+                get: { rename.matches(meeting: meeting, mapping: mapping) },
+                set: { visible in
+                    if !visible && rename.matches(meeting: meeting, mapping: mapping) { rename = SpeakerRename() }
+                }
             )
         ) {
             speakerRenamePopover(mapping: mapping, meeting: meeting)
@@ -449,7 +446,7 @@ public struct ReviewWindowView: View {
             }
 
             if groupIds.count > 1 {
-                Picker("Apply to", selection: $renameScopeId) {
+                Picker("Apply to", selection: $rename.partId) {
                     Text("All \(groupIds.count) parts").tag(String?.none)
                     ForEach(groupIds, id: \.self) { spkId in
                         Text(Self.partLabel(spkId, meeting: meeting)).tag(String?.some(spkId))
@@ -463,8 +460,7 @@ public struct ReviewWindowView: View {
             if let attendees = meeting.calendarEvent?.attendees, !attendees.isEmpty {
                 ForEach(attendees) { attendee in
                     Button {
-                        applyRename(meeting: meeting, mapping: mapping, newName: attendee.bestName)
-                        editingSpeaker = nil
+                        rename.save(in: appState, name: attendee.bestName)
                     } label: {
                         HStack {
                             Text(attendee.bestName)
@@ -482,15 +478,13 @@ public struct ReviewWindowView: View {
             }
 
             HStack {
-                TextField("Custom name", text: $customSpeakerName)
+                TextField("Custom name", text: $rename.name)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit {
-                        applyRename(meeting: meeting, mapping: mapping, newName: customSpeakerName)
-                        editingSpeaker = nil
+                        rename.save(in: appState)
                     }
                 Button("Save") {
-                    applyRename(meeting: meeting, mapping: mapping, newName: customSpeakerName)
-                    editingSpeaker = nil
+                    rename.save(in: appState)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
@@ -500,13 +494,36 @@ public struct ReviewWindowView: View {
         .frame(width: 240)
     }
 
-    private func applyRename(meeting: MeetingRecord, mapping: SpeakerMapping, newName: String) {
-        appState.renameSpeaker(
-            meetingId: meeting.id,
-            speakerId: renameScopeId ?? mapping.speakerId,
-            newName: newName,
-            onlyThisId: renameScopeId != nil
-        )
+    // Speaker IDs repeat across meetings. Keep the edit tied to the meeting that opened it.
+    struct SpeakerRename {
+        private var meetingId: UUID?
+        private var speakerId: String?
+        var name = ""
+        var partId: String?
+
+        init() {}
+
+        init(meeting: MeetingRecord, mapping: SpeakerMapping) {
+            meetingId = meeting.id
+            speakerId = mapping.speakerId
+            name = mapping.displayName
+        }
+
+        func matches(meeting: MeetingRecord, mapping: SpeakerMapping) -> Bool {
+            meetingId == meeting.id && speakerId == mapping.speakerId
+        }
+
+        @MainActor
+        mutating func save(in state: AppState, name override: String? = nil) {
+            defer { self = SpeakerRename() }
+            guard let meetingId, let speakerId, let meeting = state.selectedMeeting, meeting.id == meetingId,
+                meeting.speakerMappings.contains(where: { $0.speakerId == speakerId })
+            else { return }
+            if let partId, !meeting.speakerIdsInGroup(of: speakerId).contains(partId) { return }
+            state.renameSpeaker(
+                meetingId: meetingId, speakerId: partId ?? speakerId,
+                newName: override ?? name, onlyThisId: partId != nil)
+        }
     }
 
     /// "Only the part from 06:09" for a speaker ID, using its first utterance.

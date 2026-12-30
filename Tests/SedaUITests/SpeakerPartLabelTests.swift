@@ -28,3 +28,73 @@ struct SpeakerPartLabelTests {
         #expect(ReviewWindowView.partLabel("missing", meeting: record) == "Only missing")
     }
 }
+
+extension SpeakerPartLabelTests {
+    private func sample() -> MeetingRecord {
+        MeetingRecord(
+            title: "Demo", startedAt: Date(), status: .needsReview,
+            speakerMappings: [
+                SpeakerMapping(speakerId: "one", displayName: "Lee", confidence: 1, source: .manual),
+                SpeakerMapping(
+                    speakerId: "two", displayName: "Lee", confidence: 0.5, source: .llm, reason: "Shared mic"),
+                SpeakerMapping(speakerId: "ch0_local", displayName: "Lee", confidence: 1, source: .deterministic),
+            ], notices: ["Quiet microphone", "Speaker names need review"])
+    }
+
+    @MainActor @Test
+    func renameGroupThenSplitOnePart() throws {
+        let state = AppState(isDemoMode: true)
+        let meeting = sample()
+        state.meetings = [meeting]
+        state.selectedMeetingId = meeting.id
+        let mapping = meeting.speakerMappings[0]
+        var edit = ReviewWindowView.SpeakerRename(meeting: meeting, mapping: mapping)
+        #expect(edit.matches(meeting: meeting, mapping: mapping))
+        #expect(edit.name == "Lee")
+        edit.name = "  Alex  "
+        edit.save(in: state)
+        let updated = try #require(state.selectedMeeting)
+        #expect(updated.speakerMappings.map(\.displayName) == ["Alex", "Alex", "Lee"])
+        #expect(!edit.matches(meeting: meeting, mapping: mapping))
+        edit = ReviewWindowView.SpeakerRename(meeting: updated, mapping: updated.speakerMappings[0])
+        edit.partId = "two"
+        edit.save(in: state, name: "Sam")
+        #expect(state.selectedMeeting?.speakerMappings.map(\.displayName) == ["Alex", "Sam", "Lee"])
+        #expect(edit.partId == nil)
+    }
+
+    @MainActor @Test
+    func staleEditsCannotCrossMeetingsOrSpeakerGroups() {
+        let state = AppState(isDemoMode: true)
+        let first = sample()
+        let second = sample()
+        state.meetings = [first, second]
+        state.selectedMeetingId = second.id
+        let mapping = first.speakerMappings[0]
+        var edit = ReviewWindowView.SpeakerRename(meeting: first, mapping: mapping)
+        #expect(!edit.matches(meeting: second, mapping: mapping))
+        edit.save(in: state, name: "Wrong meeting")
+        state.selectedMeetingId = first.id
+        edit = ReviewWindowView.SpeakerRename(meeting: first, mapping: mapping)
+        edit.partId = "ch0_local"
+        edit.save(in: state, name: "Wrong group")
+        #expect(state.meetings == [first, second])
+    }
+
+    @MainActor @Test
+    func renderNoticesAndGroupedSpeakerPicker() throws {
+        let state = AppState(isDemoMode: true)
+        let meeting = sample()
+        state.meetings = [meeting]
+        state.selectedMeetingId = meeting.id
+        let review = ReviewWindowView(appState: state)
+        let size = CGSize(width: 960, height: 620)
+        let warnings = try #require(SedaSnapshotRenderer.renderBitmap(review, size: size))
+        state.meetings[0].notices = []
+        let clean = try #require(SedaSnapshotRenderer.renderBitmap(review, size: size))
+        #expect(warnings.tiffRepresentation != clean.tiffRepresentation)
+        let picker = review.speakerRenamePopover(mapping: meeting.speakerMappings[0], meeting: meeting)
+        let image = try #require(SedaSnapshotRenderer.renderBitmap(picker, size: CGSize(width: 240, height: 260)))
+        #expect(image.pixelsWide >= 240)
+    }
+}
