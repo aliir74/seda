@@ -35,6 +35,9 @@ public struct ReviewWindowView: View {
         }
         .background(SedaTheme.windowBackground)
         .frame(minWidth: 820, minHeight: 560)
+        .onChange(of: appState.selectedMeeting?.id) { _, _ in
+            rename = SpeakerRename()
+        }
         .onDisappear {
             audioPlayer.stop()
             appState.restoreAccessoryPolicyIfNoWindows()

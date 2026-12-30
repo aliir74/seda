@@ -1,5 +1,6 @@
 import Foundation
 import SedaCore
+import SwiftUI
 import Testing
 
 @testable import SedaUI
@@ -93,8 +94,18 @@ extension SpeakerPartLabelTests {
         state.meetings[0].notices = []
         let clean = try #require(SedaSnapshotRenderer.renderBitmap(review, size: size))
         #expect(warnings.tiffRepresentation != clean.tiffRepresentation)
-        let picker = review.speakerRenamePopover(mapping: meeting.speakerMappings[0], meeting: meeting)
-        let image = try #require(SedaSnapshotRenderer.renderBitmap(picker, size: CGSize(width: 240, height: 260)))
-        #expect(image.pixelsWide >= 240)
+        // Keep the hint and title line count identical so only the scope picker adds height.
+        var single = meeting
+        single.speakerMappings.remove(at: 1)
+        single.speakerMappings[0].reason = "Shared mic"
+        func popoverHeight(_ record: MeetingRecord) -> CGFloat {
+            let picker = review.speakerRenamePopover(mapping: record.speakerMappings[0], meeting: record)
+            let host = NSHostingView(rootView: picker)
+            host.layoutSubtreeIfNeeded()
+            return host.fittingSize.height
+        }
+        let singleHeight = popoverHeight(single)
+        #expect(singleHeight > 0)
+        #expect(popoverHeight(meeting) > singleHeight)
     }
 }
