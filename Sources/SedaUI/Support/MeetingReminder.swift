@@ -7,12 +7,14 @@ import SwiftUI
 final class MeetingReminder {
     private(set) var panel: NSPanel?
     private var currentID: UUID?
+    private var accountID: String?
 
     func show(_ event: CalendarEventContext, in state: AppState, expired: Bool = false) {
         dismiss()
         // A delayed click must not act on a replacement panel, even for the same event.
         let id = UUID()
         currentID = id
+        accountID = event.accountEmail.lowercased()
         let view = MeetingReminderView(
             title: event.title,
             expired: expired,
@@ -44,7 +46,13 @@ final class MeetingReminder {
         if SedaNotifications.isRunningInsideAppBundle { panel.orderFrontRegardless() }
     }
 
+    // An expired reminder can outlive the scheduled prompt.
+    func dismiss(forAccount id: String) {
+        if accountID == id { dismiss() }
+    }
+
     func dismiss() {
+        accountID = nil
         currentID = nil
         panel?.orderOut(nil)
         panel = nil

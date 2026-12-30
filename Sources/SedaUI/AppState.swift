@@ -81,7 +81,7 @@ public final class AppState {
     private let store: MeetingStore
     private let audioEngine: any AudioCapturing
     private let oauthClient: GoogleOAuthClient
-    private let calendarService: GoogleCalendarService
+    private let calendarService: any CalendarEventsProviding
     private let callMonitor: CallAudioMonitor
     private let detector: MeetingDetector
     private let pipeline: MeetingPipeline
@@ -133,7 +133,7 @@ public final class AppState {
         store: MeetingStore,
         audioEngine: any AudioCapturing,
         oauthClient: GoogleOAuthClient,
-        calendarService: GoogleCalendarService,
+        calendarService: any CalendarEventsProviding,
         callMonitor: CallAudioMonitor,
         detector: MeetingDetector,
         pipeline: MeetingPipeline,
@@ -270,7 +270,15 @@ public final class AppState {
         }
     }
 
+    private var calendarRefresh = UUID()
+    private var disconnectedCalendars: Set<String> = []
+
     func disconnectGoogleAccount(_ account: GoogleAccountConfig) {
+        calendarRefresh = UUID()
+        disconnectedCalendars.insert(account.id)
+        upcomingEvents.removeAll { $0.accountEmail.lowercased() == account.id }
+        if scheduledPromptEvent?.accountEmail.lowercased() == account.id { scheduledPromptEvent = nil }
+        meetingReminder.dismiss(forAccount: account.id)
         config.googleAccounts.removeAll { $0.id == account.id }
         saveSecret("", for: .googleRefreshToken(accountEmail: account.email))
         saveConfig()
@@ -648,11 +656,18 @@ public final class AppState {
         }
     }
 
+    private var pollingCalls = false
+
     func pollCalls(now: Date, activeProcesses: [ActiveCallProcess]) async {
-        guard !changingCapture else { return }
+        guard !changingCapture, !pollingCalls else { return }
+        pollingCalls = true
+        defer { pollingCalls = false }
         let recordingId = activeMeetingRecord?.id
+        let disconnected = disconnectedCalendars
+        disconnectedCalendars.removeAll()
         let actions = await detector.tick(
-            now: now, activeProcesses: activeProcesses, calendarEvents: upcomingEvents, config: config)
+            now: now, activeProcesses: activeProcesses, calendarEvents: upcomingEvents, config: config,
+            disconnectedAccounts: disconnected)
         guard !changingCapture, recordingId == activeMeetingRecord?.id else { return }
         for action in actions {
             await handleDetectorAction(action)
@@ -662,9 +677,15 @@ public final class AppState {
     func handleDetectorAction(_ action: MeetingDetectorAction) async {
         switch action {
         case .startScheduledRecording(let event):
+            // A disconnect can run while the detector is computing this tick.
+            guard !disconnectedCalendars.contains(event.accountEmail.lowercased()) else {
+                await detector.cancelPendingStart(for: event)
+                return
+            }
             clearRecordingPrompts()
             await beginCapture(title: event.title, event: event, source: .autoStart)
         case .promptScheduledRecording(let event):
+            guard !disconnectedCalendars.contains(event.accountEmail.lowercased()) else { return }
             Self.log.notice("Showing scheduled recording prompt")
             adHocPromptBundleId = nil
             scheduledPromptEvent = event
@@ -699,14 +720,19 @@ public final class AppState {
 
     func refreshCalendarEvents() async {
         guard !config.googleAccounts.isEmpty else { return }
+        let revision = UUID()
+        calendarRefresh = revision
         let now = Date()
         do {
-            upcomingEvents = try await calendarService.fetchEvents(
+            let events = try await calendarService.fetchEvents(
                 from: now.addingTimeInterval(-3600),
                 to: now.addingTimeInterval(43_200),
                 config: config
             )
+            guard calendarRefresh == revision else { return }
+            upcomingEvents = events
         } catch let err as GoogleOAuthError {
+            guard calendarRefresh == revision else { return }
             if case .invalidGrant(let email) = err,
                 let idx = config.googleAccounts.firstIndex(where: {
                     $0.email.caseInsensitiveCompare(email) == .orderedSame

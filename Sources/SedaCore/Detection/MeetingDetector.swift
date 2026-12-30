@@ -57,8 +57,12 @@ public actor MeetingDetector {
         now: Date,
         activeProcesses: [ActiveCallProcess],
         calendarEvents: [CalendarEventContext],
-        config: SedaConfig
+        config: SedaConfig,
+        disconnectedAccounts: Set<String> = []
     ) -> [MeetingDetectorAction] {
+        if case .promptingScheduled(let event) = state, disconnectedAccounts.contains(event.accountEmail.lowercased()) {
+            state = .idle
+        }
         let isCallAudioActive = !activeProcesses.isEmpty
         // Drop stopped events before picking, so a stopped event in its grace window cannot hide the next one.
         let matchingEvent = GoogleCalendarService.activeEvent(
@@ -175,6 +179,11 @@ public actor MeetingDetector {
         case .off:
             return nil
         }
+    }
+
+    // The account disconnected after tick chose auto-start but before capture began.
+    public func cancelPendingStart(for event: CalendarEventContext) {
+        if state == .recordingScheduled(event: event) { state = .idle }
     }
 
     /// "Don't record": no prompt for this event, and no ad-hoc prompt, until the call ends.

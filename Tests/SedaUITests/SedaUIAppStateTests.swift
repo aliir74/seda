@@ -124,7 +124,9 @@ private final class NoteWorkspaceSpy: MeetingNoteWorkspace {
 @Suite("AppState unit and interaction tests")
 struct SedaUIAppStateTests {
     @MainActor
-    private func recordingFixture(in tmp: URL) -> (
+    private func recordingFixture(
+        in tmp: URL, calendar: (any CalendarEventsProviding)? = nil, detector: MeetingDetector = MeetingDetector()
+    ) -> (
         AppState, MeetingStore, MockAudioCapture, InMemorySecretStore, ConfigManager, MeetingPipeline
     ) {
         let secrets = InMemorySecretStore(initial: [
@@ -166,9 +168,9 @@ struct SedaUIAppStateTests {
             store: store,
             audioEngine: mockAudio,
             oauthClient: oauth,
-            calendarService: cal,
+            calendarService: calendar ?? cal,
             callMonitor: CallAudioMonitor(),
-            detector: MeetingDetector(),
+            detector: detector,
             pipeline: pipeline,
             stagingDirectory: tmp.appendingPathComponent("staging"),
             autoBootstrap: false
@@ -744,5 +746,92 @@ extension SedaUIAppStateTests {
         #expect(url.absoluteString.hasSuffix("%2FNotes%20%2B%2050%25%20%26%20%231%3F.md"))
         let components = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
         #expect(components.queryItems == [URLQueryItem(name: "path", value: path)])
+    }
+}
+
+private struct DelayedCalendar: CalendarEventsProviding {
+    let fetch: @Sendable () async throws -> [CalendarEventContext]
+    func fetchEvents(from start: Date, to end: Date, config: SedaConfig) async throws -> [CalendarEventContext] {
+        try await fetch()
+    }
+}
+
+extension SedaUIAppStateTests {
+    @MainActor
+    @Test("Disconnect removes only that calendar and ignores its in-flight refresh", arguments: [false, true])
+    func disconnectDuringRefresh(rejected: Bool) async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let removed = GoogleAccountConfig(email: "Demo@example.com")
+        let retained = GoogleAccountConfig(email: "other@example.com")
+        let event = AppState.demoLiveEvent(endingIn: 300)
+        let other = CalendarEventContext(
+            eventId: "other", accountEmail: retained.email, calendarId: "primary", calendarName: "Other",
+            title: "Other", startDate: event.startDate, endDate: event.endDate)
+        let started = AsyncStream<Void>.makeStream()
+        let resume = AsyncStream<Void>.makeStream()
+        let calendar = DelayedCalendar {
+            started.continuation.finish()
+            for await _ in resume.stream {}
+            if rejected { throw GoogleOAuthError.invalidGrant(accountEmail: removed.email) }
+            return [event, other]
+        }
+        let detector = MeetingDetector()
+        let (state, _, _, _, _, _) = recordingFixture(in: tmp, calendar: calendar, detector: detector)
+        state.config.googleAccounts = [removed, retained]
+        state.config.scheduledMeetingStart = .ask
+        state.upcomingEvents = [event, other]
+        let active = [ActiveCallProcess(pid: 42, bundleId: "fixture")]
+        await state.pollCalls(now: Date(), activeProcesses: active)
+        #expect(state.scheduledPromptEvent == event)
+        let refresh = Task { await state.refreshCalendarEvents() }
+        for await _ in started.stream {}
+        state.disconnectGoogleAccount(removed)
+        #expect(state.upcomingEvents == [other])
+        #expect(state.scheduledPromptEvent == nil)
+        #expect(state.meetingReminder.panel == nil)
+        resume.continuation.finish()
+        await refresh.value
+        #expect(state.statusBannerMessage == nil)
+        #expect(state.upcomingEvents == [other])
+        #expect(state.config.googleAccounts == [retained])
+        try await expectSavedConfig(state.config, at: tmp.appendingPathComponent("config.json"))
+        await state.pollCalls(now: Date(), activeProcesses: [])
+        #expect(await detector.state == .idle)
+        state.scheduledPromptEvent = nil
+    }
+}
+
+extension SedaUIAppStateTests {
+    @MainActor @Test("Offline refresh preserves events, disconnect clears expired reminders and pending starts")
+    func offlineCalendarDisconnect() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let calendar = DelayedCalendar { throw URLError(.notConnectedToInternet) }
+        let detector = MeetingDetector()
+        let (state, _, _, _, _, _) = recordingFixture(in: tmp, calendar: calendar, detector: detector)
+        let event = AppState.demoLiveEvent(endingIn: 300)
+        let account = GoogleAccountConfig(email: event.accountEmail)
+        state.config.googleAccounts = [account]
+        state.upcomingEvents = [event]
+        await state.refreshCalendarEvents()
+        #expect(state.upcomingEvents == [event])
+        #expect(state.statusBannerMessage == nil)
+        state.meetingReminder.show(event, in: state, expired: true)
+        #expect(state.meetingReminder.panel != nil)
+        state.config.scheduledMeetingStart = .autoStart
+        let actions = await detector.tick(
+            now: Date(), activeProcesses: [ActiveCallProcess(pid: 42, bundleId: "fixture")], calendarEvents: [event],
+            config: state.config)
+        #expect(actions == [.startScheduledRecording(event)])
+        state.disconnectGoogleAccount(account)
+        await state.handleDetectorAction(.startScheduledRecording(event))
+        await state.handleDetectorAction(.promptScheduledRecording(event))
+        #expect(!state.isRecording)
+        #expect(state.scheduledPromptEvent == nil)
+        #expect(await detector.state == .idle)
+        #expect(state.meetingReminder.panel == nil)
+        #expect(state.upcomingEvents.isEmpty)
+        try await expectSavedConfig(state.config, at: tmp.appendingPathComponent("config.json"))
     }
 }
