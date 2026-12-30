@@ -130,7 +130,9 @@ final class PermissionChecks {
     private var audioTestID: UUID?
     var testingAudio: Bool { audioTestID != nil }
 
-    private var liveChecksEnabled = false
+    // A refresh supersedes older reads. Leaving live mode also invalidates outstanding actions.
+    @ObservationIgnored private var liveSession: UUID?
+    @ObservationIgnored private var refreshID = UUID()
     private let microphoneStatus: () -> AVAuthorizationStatus
     private let notificationStatus: () async -> AccessStatus
 
@@ -143,7 +145,16 @@ final class PermissionChecks {
     }
 
     func refresh(demo: Bool, live: Bool) async {
-        liveChecksEnabled = live && !demo
+        let id = UUID()
+        refreshID = id
+        if demo || !live {
+            liveSession = nil
+            audioTestID = nil
+            audio = .unknown
+            folders = [:]
+        } else if liveSession == nil {
+            liveSession = id
+        }
         if demo {
             microphone = .allowed
             notifications = .unrequested
@@ -155,31 +166,37 @@ final class PermissionChecks {
             return
         }
         microphone = .microphone(microphoneStatus())
-        notifications = await notificationStatus()
+        let result = await notificationStatus()
+        guard refreshID == id else { return }
+        notifications = result
     }
 
     func requestMicrophone(prompt: () async -> Void = { _ = await AVCaptureDevice.requestAccess(for: .audio) }) async {
-        guard liveChecksEnabled, microphone == .unrequested else { return }
+        guard let session = liveSession, microphone == .unrequested else { return }
         microphone = .checking
         if microphoneStatus() == .notDetermined { await prompt() }
+        guard liveSession == session else { return }
         await refresh(demo: false, live: true)
     }
 
     func requestNotifications(prompt: () async -> Void = { await SedaNotifications.requestAuthorization() }) async {
-        guard liveChecksEnabled, notifications == .unrequested else { return }
+        guard let session = liveSession, notifications == .unrequested else { return }
         notifications = .checking
         await prompt()
+        guard liveSession == session else { return }
         await refresh(demo: false, live: true)
     }
 
     func check(_ folder: PermissionFolder) async {
-        guard liveChecksEnabled else { return }
+        guard let session = liveSession else { return }
         folders[folder.id] = .checking
-        folders[folder.id] = await Task.detached { folder.check() }.value
+        let result = await Task.detached { folder.check() }.value
+        guard liveSession == session else { return }
+        folders[folder.id] = result
     }
 
     func beginAudioTest() {
-        guard liveChecksEnabled, !testingAudio else { return }
+        guard liveSession != nil, !testingAudio else { return }
         audio = .checking
         audioTestID = UUID()
     }

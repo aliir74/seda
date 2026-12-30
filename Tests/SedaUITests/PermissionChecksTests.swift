@@ -155,3 +155,70 @@ struct PermissionChecksTests {
         #expect(AccessStatus.checking.color == SedaTheme.textSecondary)
     }
 }
+
+extension PermissionChecksTests {
+    @Test("A delayed notification read cannot replace a newer permission result")
+    func newestRefreshWins() async {
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let (responses, reply) = AsyncStream<AccessStatus>.makeStream()
+        var first = true
+        let checks = PermissionChecks(
+            microphoneStatus: { .authorized },
+            notificationStatus: {
+                if first {
+                    first = false
+                    signal.yield(())
+                    signal.finish()
+                    for await response in responses { return response }
+                    return .unknown
+                }
+                return .denied
+            })
+        let pending = Task { await checks.refresh(demo: false, live: true) }
+        for await _ in started { break }
+        await checks.refresh(demo: false, live: true)
+        #expect(checks.notifications == .denied)
+        reply.yield(.allowed)
+        reply.finish()
+        await pending.value
+        #expect(checks.notifications == .denied)
+    }
+
+    @Test("Leaving live mode during a permission request cannot enable live checks again", arguments: [true, false])
+    func latePermissionAnswer(microphone: Bool) async {
+        let checks = PermissionChecks(microphoneStatus: { .notDetermined }, notificationStatus: { .unrequested })
+        await checks.refresh(demo: false, live: true)
+        if microphone {
+            await checks.requestMicrophone { await checks.refresh(demo: true, live: false) }
+        } else {
+            await checks.requestNotifications { await checks.refresh(demo: true, live: false) }
+        }
+        #expect(checks.microphone == .allowed)
+        #expect(checks.notifications == .unrequested)
+        checks.beginAudioTest()
+        #expect(!checks.testingAudio)
+    }
+}
+
+extension PermissionChecksTests {
+    @Test("Leaving live mode clears folder results and drops a suspended audio probe")
+    func invalidatesLiveResults() async throws {
+        let checks = PermissionChecks(microphoneStatus: { .authorized }, notificationStatus: { .allowed })
+        await checks.refresh(demo: false, live: true)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data().write(to: root)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = PermissionFolder(name: "Not a directory", url: root)
+        await checks.check(folder)
+        #expect(checks.folders[folder.id] == .missing)
+        checks.beginAudioTest()
+        await checks.runAudioTest(recording: false) {
+            await checks.refresh(demo: false, live: false)
+            return .detected
+        }
+        #expect(checks.audio == .unknown)
+        #expect(!checks.testingAudio)
+        #expect(checks.folders.isEmpty)
+        #expect(checks.notifications == .unavailable)
+    }
+}
