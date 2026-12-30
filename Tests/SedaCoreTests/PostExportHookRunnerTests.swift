@@ -124,3 +124,40 @@ extension PostExportHookRunnerTests {
         #expect(result.exitCode == 3)
     }
 }
+
+extension PostExportHookRunnerTests {
+    @Test("A drain cutoff preserves text before a split UTF-8 scalar")
+    func splitScalar() async throws {
+        let result = try await PostExportHookRunner().run(
+            command: "sleep 2 & printf 'ready\\360\\237\\230'; printf 'ok\\342' >&2", environment: [:])
+        #expect(result.stdout == "ready")
+        #expect(result.stderr == "ok")
+    }
+
+    @Test("A timed-out hook cannot leave a TERM-ignoring child in its group")
+    func survivingChild() async throws {
+        let result = try await PostExportHookRunner().run(
+            command: "(trap '' TERM; exec sleep 5) & echo $!; wait; echo done", environment: [:], timeoutSeconds: 1)
+        #expect(result.exitCode != 0)
+        let child = try #require(Int32(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)))
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(kill(child, 0) == -1)
+    }
+}
+
+extension PostExportHookRunnerTests {
+    @Test("Only incomplete UTF-8 scalars may be discarded at a drain cutoff")
+    func partialUTF8() {
+        for scalar in ["é", "ࠀ", "€", "𐀀", "😀"] {
+            let bytes = Array(scalar.utf8)
+            for n in 1..<bytes.count {
+                let data = Data("abc".utf8) + bytes.prefix(n)
+                #expect(PostExportHookRunner.decode(data, cutOff: true) == "abc")
+                #expect(PostExportHookRunner.decode(data, cutOff: false).isEmpty)
+            }
+        }
+        for invalid: [UInt8] in [[0xff], [0xc2, 0x41], [0xed, 0xa0], [0xff, 0xc2], [0xe0, 0x80], [0xf4, 0x90]] {
+            #expect(PostExportHookRunner.decode(Data("abc".utf8) + invalid, cutOff: true).isEmpty)
+        }
+    }
+}
