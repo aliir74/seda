@@ -173,3 +173,49 @@ extension DualChannelWriterTests {
         _ = try await writer.finish()
     }
 }
+
+extension DualChannelWriterTests {
+    @Test("An oversized stereo callback keeps the newest four seconds in channel order")
+    func oversizedStereoCallback() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let writer = try DualChannelWriter(outputURL: root.appendingPathComponent("oversized.m4a"))
+        let limit = Int(DualChannelWriter.sampleRate * 4)
+        let prefix = [Float](repeating: 0.75, count: 137)
+        writer.appendLeft(prefix + [Float](repeating: 0.5, count: limit))
+        writer.appendRight(prefix + [Float](repeating: -0.5, count: limit))
+        writer.flushJournalSync()
+        let pcm = try Data(contentsOf: writer.journalURL)
+        #expect(pcm.count == limit * 4)
+        #expect(writer.levelSnapshot().durationSeconds == 4)
+        let aligned = pcm.withUnsafeBytes { raw in
+            raw.bindMemory(to: Int16.self).enumerated().allSatisfy {
+                $0.element == ($0.offset.isMultiple(of: 2) ? 16383 : -16383)
+            }
+        }
+        #expect(aligned)
+        _ = try await writer.finish()
+    }
+
+    @Test("A second callback displaces only the oldest pending frames", arguments: [true, false])
+    func partialBufferOverflow(left: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let writer = try DualChannelWriter(outputURL: root.appendingPathComponent("overflow.m4a"))
+        let limit = Int(DualChannelWriter.sampleRate * 4)
+        let append = left ? writer.appendLeft : writer.appendRight
+        append([0.75, 0.75, 0.5, 0.5])
+        append([Float](repeating: -0.5, count: limit - 2))
+        writer.flushJournalSync()
+        let pcm = try Data(contentsOf: writer.journalURL)
+        #expect(pcm.count == limit * 4)
+        let retained = pcm.withUnsafeBytes { raw in
+            raw.bindMemory(to: Int16.self).enumerated().allSatisfy { index, sample in
+                if index.isMultiple(of: 2) != left { return sample == 0 }
+                return sample == (index < 4 ? 16383 : -16383)
+            }
+        }
+        #expect(retained)
+        _ = try await writer.finish()
+    }
+}

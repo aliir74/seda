@@ -195,6 +195,15 @@ public final class DualChannelWriter: @unchecked Sendable {
         }
     }
 
+    // Make room before copying so an oversized callback cannot grow the live
+    // buffer beyond its four-second limit, even briefly under the audio lock.
+    private static func appendBuffered(_ samples: [Float], to buffer: inout [Float]) {
+        let incoming = samples.suffix(maxBufferedFrames)
+        let excess = buffer.count + incoming.count - maxBufferedFrames
+        if excess > 0 { buffer.removeFirst(excess) }
+        buffer.append(contentsOf: incoming)
+    }
+
     public func appendLeft(_ samples: [Float]) {
         guard !samples.isEmpty else { return }
         let rms = Self.computeRMS(samples)
@@ -205,10 +214,7 @@ public final class DualChannelWriter: @unchecked Sendable {
                 return false
             }
             let hadPendingSamples = !s.left.isEmpty
-            s.left.append(contentsOf: samples)
-            if s.left.count > Self.maxBufferedFrames {
-                s.left.removeFirst(s.left.count - Self.maxBufferedFrames)
-            }
+            Self.appendBuffered(samples, to: &s.left)
             s.micRMS = rms
             return s.canDrain(allowPadding: hadPendingSamples)
         }
@@ -227,10 +233,7 @@ public final class DualChannelWriter: @unchecked Sendable {
                 return false
             }
             let hadPendingSamples = !s.right.isEmpty
-            s.right.append(contentsOf: samples)
-            if s.right.count > Self.maxBufferedFrames {
-                s.right.removeFirst(s.right.count - Self.maxBufferedFrames)
-            }
+            Self.appendBuffered(samples, to: &s.right)
             s.systemRMS = rms
             s.totalRightFrames += samples.count
             if rms > 0.00001 {
