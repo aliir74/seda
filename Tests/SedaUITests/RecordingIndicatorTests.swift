@@ -410,6 +410,8 @@ struct RecordingIndicatorTests {
         controller.recordingDidStart(appState: state, title: "Panel")
         #expect(controller.panelFrame.size == before.size)
         #expect(controller.installedContentAcceptsFirstMouse)
+        controller.mover.onClick?()
+        #expect(controller.panelFrame.width < before.width)
         controller.recordingDidStop()
 
         let noop = NoopRecordingIndicator()
