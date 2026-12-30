@@ -37,13 +37,9 @@ raw = subprocess.check_output(
 data = json.loads(raw)
 files = data["data"][0]["files"]
 
-hardware_shims = {
-    "Sources/SedaCore/Audio/AudioCaptureCoordinator.swift",
-    "Sources/SedaCore/Audio/CoreAudioTapCapture.swift",
-}
-
+# Both historical thresholds now apply to the same complete set of library sources.
+minimum = max(min_testable, min_overall)
 overall_covered = overall_count = 0
-testable_covered = testable_count = 0
 ui_covered = ui_count = 0
 core_covered = core_count = 0
 
@@ -56,34 +52,23 @@ for f in files:
     cov, cnt = lines["covered"], lines["count"]
     overall_covered += cov
     overall_count += cnt
-    if rel not in hardware_shims:
-        testable_covered += cov
-        testable_count += cnt
-        if rel.startswith("Sources/SedaUI/"):
-            ui_covered += cov
-            ui_count += cnt
-        elif rel.startswith("Sources/SedaCore/"):
-            core_covered += cov
-            core_count += cnt
+    if rel.startswith("Sources/SedaUI/"):
+        ui_covered += cov
+        ui_count += cnt
+    elif rel.startswith("Sources/SedaCore/"):
+        core_covered += cov
+        core_count += cnt
 
 overall_pct = (overall_covered / overall_count * 100.0) if overall_count else 0.0
-testable_pct = (testable_covered / testable_count * 100.0) if testable_count else 0.0
 core_pct = (core_covered / core_count * 100.0) if core_count else 0.0
 ui_pct = (ui_covered / ui_count * 100.0) if ui_count else 0.0
 
-print(f"SedaCore testable line coverage : {core_pct:.2f}% ({core_covered}/{core_count})")
-print(f"SedaUI   testable line coverage : {ui_pct:.2f}% ({ui_covered}/{ui_count})")
-print(f"Combined testable line coverage : {testable_pct:.2f}% ({testable_covered}/{testable_count}) [gate >= {min_testable:.1f}%]")
-print(f"Overall repo line coverage      : {overall_pct:.2f}% ({overall_covered}/{overall_count}) [gate >= {min_overall:.1f}%]")
-
-failed = False
-if testable_pct < min_testable:
-    print(f"FAIL: Testable line coverage {testable_pct:.2f}% < {min_testable:.1f}%", file=sys.stderr)
-    failed = True
-if overall_pct < min_overall:
-    print(f"FAIL: Overall line coverage {overall_pct:.2f}% < {min_overall:.1f}%", file=sys.stderr)
-    failed = True
-if failed:
-    sys.exit(1)
+print(f"SedaCore line coverage: {core_pct:.2f}% ({core_covered}/{core_count})")
+print(f"SedaUI line coverage: {ui_pct:.2f}% ({ui_covered}/{ui_count})")
+print(f"Combined library line coverage: {overall_pct:.2f}% ({overall_covered}/{overall_count}) [gate >= {minimum:.1f}%]")
+if not core_count or not ui_count:
+    sys.exit("Missing coverage data for SedaCore or SedaUI")
+if overall_pct < minimum:
+    sys.exit(f"FAIL: Library line coverage {overall_pct:.2f}% < {minimum:.1f}%")
 print("PASS: Coverage gates satisfied.")
 PY
