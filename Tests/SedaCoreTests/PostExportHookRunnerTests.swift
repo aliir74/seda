@@ -81,7 +81,9 @@ extension PostExportHookRunnerTests {
             "sleep 30; echo done",
             // Exit on a closed pipe instead of leaving an orphan sleep for 30 seconds.
             "(for i in {1..30}; do sleep 1; echo tick || break; done) & echo ok",
-            "trap '' TERM; sleep 30; echo done",
+            // The shell ignores TERM, but its sleep can still be interrupted.
+            // Keep waiting for escalation unless the full sleep completes.
+            "trap '' TERM; until sleep 30; do :; done; echo done",
         ])
     func inheritedStreams(_ command: String) async throws {
         let start = ContinuousClock.now

@@ -105,7 +105,8 @@ public struct MenuBarPopoverView: View {
     }
 
     private var recordingBanner: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let controls = RecordingControls(appState)
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Circle()
                     .fill(SedaTheme.pink)
@@ -119,13 +120,9 @@ public struct MenuBarPopoverView: View {
                 Text(formatDuration(appState.levelSnapshot.durationSeconds))
                     .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(SedaTheme.textSecondary)
-                Button(appState.isPaused ? "Resume" : "Pause") {
-                    Task { await appState.togglePause() }
-                }
-                .controlSize(.small)
-                Button {
-                    appState.stopRecording()
-                } label: {
+                Button(appState.isPaused ? "Resume" : "Pause", action: controls.pauseOrResume)
+                    .controlSize(.small)
+                Button(action: controls.stop) {
                     Text("Stop")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(SedaTheme.onAccent)

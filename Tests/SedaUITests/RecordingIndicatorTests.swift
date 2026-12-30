@@ -502,3 +502,45 @@ struct RecordingIndicatorTests {
         #expect(FileManager.default.fileExists(atPath: tmp.path))
     }
 }
+
+@MainActor @Test("Queued recording controls cannot pause or stop the next session", .timeLimit(.minutes(1)))
+func recordingControlsFollowDisplayedSession() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let state = isolatedMeetingState(in: root, store: MeetingStore(baseDirectory: root), demo: true)
+    defer { state.stopRecording() }
+    let idle = RecordingControls(state)
+    state.startManualRecording()
+    let first = RecordingControls(state)
+    let pending = first.requestPauseChange()
+    // No suspension until after the replacement recording starts.
+    state.stopRecording()
+    state.startManualRecording()
+    let replacement = try #require(state.activeMeetingRecord?.id)
+    await pending.value
+    #expect(!state.isPaused)
+    first.stop()
+    idle.stop()
+    await idle.requestPauseChange().value
+    #expect(state.activeMeetingRecord?.id == replacement)
+    #expect(!state.isPaused)
+
+    let playing = RecordingControls(state)
+    let (changes, signal) = AsyncStream<Void>.makeStream()
+    defer { signal.finish() }
+    withObservationTracking {
+        _ = state.isPaused
+    } onChange: {
+        signal.yield()
+    }
+    playing.pauseOrResume()
+    for await _ in changes { break }
+    #expect(state.isPaused)
+    await playing.requestPauseChange().value
+    #expect(state.isPaused)
+    let paused = RecordingControls(state)
+    await paused.requestPauseChange().value
+    #expect(!state.isPaused)
+    playing.stop()
+    #expect(!state.isRecording)
+    #expect(state.activeMeetingRecord == nil)
+}

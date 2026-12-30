@@ -1,6 +1,39 @@
 import SedaCore
 import SwiftUI
 
+/// Bind both recording surfaces to the session and pause state shown when drawn.
+@MainActor
+struct RecordingControls {
+    private let state: AppState
+    private let recordingID: UUID?
+    private let paused: Bool
+
+    init(_ state: AppState) {
+        self.state = state
+        recordingID = state.activeMeetingRecord?.id
+        paused = state.isPaused
+    }
+
+    func pauseOrResume() {
+        requestPauseChange()
+    }
+
+    @discardableResult
+    func requestPauseChange() -> Task<Void, Never> {
+        Task {
+            guard let recordingID, state.activeMeetingRecord?.id == recordingID, state.isPaused == paused else {
+                return
+            }
+            await state.togglePause()
+        }
+    }
+
+    func stop() {
+        guard let recordingID else { return }
+        state.stopRecording(ifRecordingId: recordingID.uuidString)
+    }
+}
+
 /// Compact always-on-top pill shown while Seda records: pulsing dot, title, timer, live levels, Stop.
 public struct RecordingPanelView: View {
     @Bindable var appState: AppState
@@ -23,6 +56,7 @@ public struct RecordingPanelView: View {
     }
 
     public var body: some View {
+        let controls = RecordingControls(appState)
         let layout = compact ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 10))
         let left = mover?.dockLeft == true
         let leading: CGFloat = compact ? (left ? 0 : 15) : 23
@@ -69,9 +103,7 @@ public struct RecordingPanelView: View {
             .onTapGesture { mover?.onClick?() }
             .help(compact ? "Expand recording controls" : "Minimize to screen edge")
 
-            Button {
-                Task { await appState.togglePause() }
-            } label: {
+            Button(action: controls.pauseOrResume) {
                 Image(systemName: appState.isPaused ? "play.fill" : "pause.fill")
                     .font(.system(size: 12, weight: .bold))
                     .frame(width: 24, height: 24)
@@ -81,9 +113,7 @@ public struct RecordingPanelView: View {
             .help(appState.isPaused ? "Resume recording" : "Pause recording")
 
             if !compact {
-                Button {
-                    appState.stopRecording()
-                } label: {
+                Button(action: controls.stop) {
                     Image(systemName: "stop.fill")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(SedaTheme.onAccent)
