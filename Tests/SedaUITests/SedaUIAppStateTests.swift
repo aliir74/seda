@@ -89,12 +89,9 @@ private final class MockAutomationLauncher: MeetingAutomationLaunching, @uncheck
 @Suite("AppState unit and interaction tests")
 struct SedaUIAppStateTests {
     @MainActor
-    @Test("AppState full recording start/stop -> pipeline -> vault export and calendar refresh / invalidGrant")
-    func appStateRecordingAndCalendar() async throws {
-        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: tmp) }
-        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
-
+    private func recordingFixture(in tmp: URL) -> (
+        AppState, MeetingStore, MockAudioCapture, InMemorySecretStore, ConfigManager, MeetingPipeline
+    ) {
         let secrets = InMemorySecretStore(initial: [
             .googleClientSecret: "sec",
             .googleRefreshToken(accountEmail: "ali@ovou.com"): "ref",
@@ -122,6 +119,53 @@ struct SedaUIAppStateTests {
             autoBootstrap: false
         )
         state.config.defaultOutputFolder = tmp.appendingPathComponent("vault").path
+        return (state, store, mockAudio, secrets, cfgMgr, pipeline)
+    }
+
+    @MainActor
+    @Test("Missing audio fails processing and retry without publishing a note")
+    func missingAudioOnStopAndRetry() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let (state, store, mockAudio, _, _, _) = recordingFixture(in: tmp)
+        await state.beginCapture(title: "Missing audio", event: nil)
+        let id = try #require(state.activeMeetingRecord?.id)
+        let audio = try #require(await mockAudio.lastOutputURL)
+        try #require(
+            audio.deletingLastPathComponent().standardizedFileURL.path
+                == tmp.appendingPathComponent("staging").standardizedFileURL.path)
+        try FileManager.default.moveItem(at: audio, to: tmp.appendingPathComponent("displaced.m4a"))
+        await state.endCaptureAndProcess()
+        let reason = STTError.emptyAudio.localizedDescription
+        #expect(state.statusBannerMessage == "Transcription failed: " + reason)
+        #expect(state.meetings.first?.status == .failed)
+        let original = try #require(try await store.load(id: id))
+        #expect(original.status == .failed)
+        #expect(original.audioPath == audio.path)
+        #expect(original.markdownPath == nil)
+
+        state.retranscribe(meetingId: id)
+        for _ in 0..<150 {
+            if state.statusBannerMessage == "Re-transcribe failed: " + reason { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(state.statusBannerMessage == "Re-transcribe failed: " + reason)
+        let retry = try #require(try await store.load(id: id))
+        #expect(retry.status == .failed)
+        #expect(retry.lastError == reason)
+        #expect(retry.markdownPath == nil)
+    }
+
+    @MainActor
+    @Test("AppState full recording start/stop -> pipeline -> vault export and calendar refresh / invalidGrant")
+    func appStateRecordingAndCalendar() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let (state, store, mockAudio, secrets, cfgMgr, pipeline) = recordingFixture(in: tmp)
         state.config.googleClientId = "cid"
         state.config.googleAccounts = [GoogleAccountConfig(email: "ali@ovou.com")]
         state.saveConfig()
@@ -171,7 +215,7 @@ struct SedaUIAppStateTests {
         #expect(await !mockAudio.isRecording)
         #expect(state.meetings.filter { $0.status == .synced }.count == 2)
 
-        // A missing audio file must persist a failed record, never a successful export.
+        // The engine fails to stop and returns no output URL.
         state.startManualRecording()
         for _ in 0..<150 {
             if state.isRecording { break }
