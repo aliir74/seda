@@ -249,3 +249,48 @@ extension MeetingStartPromptTests {
         #expect(await Self.bannerFields(second, authorized: true) == nil)
     }
 }
+
+extension MeetingStartPromptTests {
+    @MainActor @Test(arguments: [true, false])
+    func popoverOnlyAnswersDisplayedMeeting(accept: Bool) throws {
+        let state = AppState(isDemoMode: true)
+        defer { if state.isRecording { state.stopRecording() } }
+        let view = MenuBarPopoverView(appState: state)
+        state.scheduledPromptEvent = Self.event
+        let old = try #require(view.recordingPrompt)
+        #expect(old.detail == Self.event.title)
+        let next = AppState.demoLiveEvent(endingIn: 60)
+        state.scheduledPromptEvent = next
+        old.accept()
+        old.skip()
+        #expect(state.scheduledPromptEvent == next)
+        #expect(!state.isRecording)
+        let current = try #require(view.recordingPrompt)
+        if accept { current.accept() } else { current.skip() }
+        #expect(state.scheduledPromptEvent == nil)
+        #expect(state.isRecording == accept)
+        if accept { #expect(state.activeMeetingRecord?.calendarEvent == next) }
+    }
+
+    @MainActor @Test(arguments: [true, false])
+    func popoverDistinguishesCallsInSameApp(accept: Bool) throws {
+        let state = AppState(isDemoMode: true)
+        defer { if state.isRecording { state.stopRecording() } }
+        let view = MenuBarPopoverView(appState: state)
+        let bundle = "com.example.calls"
+        state.adHocPromptBundleId = bundle
+        let old = try #require(view.recordingPrompt)
+        #expect(old.detail == bundle)
+        state.adHocPromptBundleId = bundle
+        let id = try #require(state.adHocPromptID)
+        old.accept()
+        old.skip()
+        #expect(!state.isRecording)
+        #expect(state.adHocPromptID == id)
+        let current = try #require(view.recordingPrompt)
+        if accept { current.accept() } else { current.skip() }
+        #expect(state.adHocPromptID == nil)
+        #expect(state.isRecording == accept)
+        #expect(view.recordingPrompt == nil)
+    }
+}

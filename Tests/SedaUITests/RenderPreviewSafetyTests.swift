@@ -212,3 +212,25 @@ extension RenderPreviewSafetyTests {
         #expect(!FileManager.default.fileExists(atPath: tmp.path))
     }
 }
+
+extension RenderPreviewSafetyTests {
+    @MainActor @Test(.timeLimit(.minutes(1)))
+    func defaultSchedulerPresentsSameDemoWindowAgain() async throws {
+        _ = NSApplication.shared
+        let state = AppState(isDemoMode: true)
+        let (stream, signal) = AsyncStream<Void>.makeStream()
+        defer { signal.finish() }
+        var presentations: [NSWindow] = []
+        let launched = SedaLaunchMode.launchDemo(arguments: ["--demo"], appState: state) { _, window in
+            presentations.append(window)
+            if presentations.count == 2 { signal.yield() }
+        }
+        let window = try #require(launched)
+        defer { window.contentViewController = nil }
+        #expect(presentations.count == 1)
+        for await _ in stream { break }
+        #expect(presentations.count == 2)
+        #expect(presentations.allSatisfy { $0 === window && !$0.isVisible })
+        #expect(!state.isRecording)
+    }
+}

@@ -14,22 +14,10 @@ public struct MenuBarPopoverView: View {
         VStack(alignment: .leading, spacing: 11) {
             if appState.isRecording {
                 recordingBanner
-            } else if let event = appState.scheduledPromptEvent {
+            } else if let prompt = recordingPrompt {
                 recordingPromptBanner(
-                    title: "Meeting starting",
-                    detail: event.title,
-                    skipLabel: "Don't record",
-                    accept: { appState.acceptScheduledPrompt() },
-                    skip: { appState.declineScheduledPrompt() }
-                )
-            } else if let bundleId = appState.adHocPromptBundleId {
-                recordingPromptBanner(
-                    title: "Ad-hoc call detected",
-                    detail: bundleId,
-                    skipLabel: "Ignore",
-                    accept: { appState.acceptAdHocPrompt() },
-                    skip: { appState.dismissAdHocPrompt() }
-                )
+                    title: prompt.title, detail: prompt.detail, skipLabel: prompt.skipLabel,
+                    accept: prompt.accept, skip: prompt.skip)
             } else {
                 idleHeader
             }
@@ -159,6 +147,30 @@ public struct MenuBarPopoverView: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(SedaTheme.pink.opacity(0.42), lineWidth: 1)
         )
+    }
+
+    struct RecordingPrompt {
+        let title: String
+        let detail: String
+        let skipLabel: String
+        let accept: @MainActor () -> Void
+        let skip: @MainActor () -> Void
+    }
+
+    // A button can outlive its banner, even when the next call uses the same app.
+    var recordingPrompt: RecordingPrompt? {
+        let state = appState
+        if let event = state.scheduledPromptEvent {
+            return RecordingPrompt(
+                title: "Meeting starting", detail: event.title, skipLabel: "Don't record",
+                accept: { state.acceptScheduledPrompt(eventId: event.eventId) },
+                skip: { state.declineScheduledPrompt(eventId: event.eventId) })
+        }
+        guard let bundle = state.adHocPromptBundleId, let id = state.adHocPromptID else { return nil }
+        return RecordingPrompt(
+            title: "Ad-hoc call detected", detail: bundle, skipLabel: "Ignore",
+            accept: { if state.adHocPromptID == id { state.acceptAdHocPrompt() } },
+            skip: { if state.adHocPromptID == id { state.dismissAdHocPrompt() } })
     }
 
     /// "Record this?" banner, shared by the scheduled-meeting and ad-hoc call prompts.
