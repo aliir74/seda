@@ -309,17 +309,21 @@ extension AudioChannelSplitterTests {
         }
     }
 
-    @Test("A rejected mono export removes temporary files and keeps the recording", arguments: Failure.allCases)
-    func rejectedMonoExport(failure: Failure) async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let source = dir.appendingPathComponent("source.m4a")
+    private func stereoFixture(at source: URL) async throws -> Data {
         let writer = try DualChannelWriter(outputURL: source, enableCrashJournal: false)
         let samples = (0..<12000).map { Float(sin(Double($0) * 0.05) * 0.3) }
         writer.appendLeft(samples)
         writer.appendRight(samples)
         _ = try await writer.finish()
-        let original = try Data(contentsOf: source)
+        return try Data(contentsOf: source)
+    }
+
+    @Test("A rejected mono export removes temporary files and keeps the recording", arguments: Failure.allCases)
+    func rejectedMonoExport(failure: Failure) async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appendingPathComponent("source.m4a")
+        let original = try await stereoFixture(at: source)
         let splitter = AudioChannelSplitter(
             backpressure: EncoderBackpressure(), temporaryRoot: dir, encoder: failure.encoder)
         do {
@@ -378,5 +382,70 @@ extension AudioChannelSplitterTests {
         let duration = try #require(await DualChannelWriter.playableDuration(at: output))
         #expect(!FileManager.default.fileExists(atPath: writer.journalURL.path))
         #expect(abs(duration - 0.5) < 0.05)
+    }
+}
+
+extension AudioChannelSplitterTests {
+    @Test("A composition without an audio track cannot be split")
+    func missingTrack() async {
+        await #expect(throws: STTError.emptyAudio) {
+            try await AudioChannelSplitter().split(asset: AVMutableComposition())
+        }
+    }
+
+    @Test("A reader that cannot start never requests a sample")
+    func failedReaderStart() {
+        #expect(throws: STTError.emptyAudio) {
+            try AudioChannelSplitter.decode(
+                started: false,
+                next: {
+                    Issue.record("Read attempted before startup")
+                    return nil
+                }, finalState: { (false, nil) })
+        }
+    }
+
+    @Test("A partial read propagates its error instead of exporting truncated audio")
+    func interruptedReader() throws {
+        let format = try #require(
+            AVAudioFormat(
+                commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: true))
+        let sample = try #require(PCMFrames.buffer([1, -1], format: format, startFrame: 0))
+        var calls = 0
+        #expect(throws: STTError.decodingFailed("interrupted")) {
+            try AudioChannelSplitter.decode(
+                started: true,
+                next: {
+                    calls += 1
+                    return calls == 1 ? sample : nil
+                }, finalState: { (false, STTError.decodingFailed("interrupted")) })
+        }
+        #expect(calls == 2)
+        #expect(throws: STTError.emptyAudio) {
+            try AudioChannelSplitter.decode(started: true, next: { nil }, finalState: { (false, nil) })
+        }
+    }
+
+    @Test("Clean EOF without frames produces two empty channels with zero energy")
+    func emptyReader() throws {
+        let decoded = try AudioChannelSplitter.decode(started: true, next: { nil }, finalState: { (true, nil) })
+        #expect(decoded.left.isEmpty && decoded.right.isEmpty)
+        #expect(decoded.leftRMS == 0 && decoded.rightRMS == 0)
+    }
+
+    @Test("Failed mono format or buffer creation preserves the original recording", arguments: [true, false])
+    func failedPCMConversion(formatFailure: Bool) async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appendingPathComponent("source.m4a")
+        let original = try await stereoFixture(at: source)
+        var pcm = AudioChannelSplitter.MonoPCM()
+        if formatFailure { pcm.format = { _ in nil } } else { pcm.buffer = { _, _, _ in nil } }
+        let splitter = AudioChannelSplitter(backpressure: EncoderBackpressure(), temporaryRoot: dir, pcm: pcm)
+        await #expect(throws: STTError.emptyAudio) {
+            try await splitter.splitStereoToMonoTracks(audioURL: source)
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == ["source.m4a"])
+        #expect(try Data(contentsOf: source) == original)
     }
 }
