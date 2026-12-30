@@ -304,6 +304,23 @@ extension ThemeAppearanceTests {
                     speakerId: "unmapped", startTime: 1, endTime: 4, text: "A speaker without a mapping", channel: 1)
             ], durationSeconds: 5)
         #expect(meeting.speakerMappings.isEmpty)
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let unmapped = try render(appearance)
+            meeting.speakerMappings = [
+                SpeakerMapping(speakerId: "unmapped", displayName: "unmapped", confidence: 1, source: .manual)
+            ]
+            let confirmed = try render(appearance)
+            #expect(unmapped == confirmed)
+            meeting.speakerMappings[0].displayName = "Different name"
+            let renamed = try render(appearance)
+            #expect(renamed != unmapped)
+            meeting.speakerMappings = [
+                SpeakerMapping(speakerId: "unmapped", displayName: "unmapped", confidence: 0.3, source: .llm)
+            ]
+            let unconfirmed = try render(appearance)
+            #expect(unconfirmed != unmapped)
+            meeting.speakerMappings = []
+        }
         try Self.expectFollowsTheme(transcript(meeting), size: size, name: "transcript-unmapped", fillsBackground: true)
     }
 }

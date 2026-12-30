@@ -418,19 +418,13 @@ public struct ReviewWindowView: View {
             )
         }
         .buttonStyle(.plain)
-        .popover(
-            isPresented: Binding(
-                get: { rename.matches(meeting: meeting, mapping: mapping) },
-                set: { visible in
-                    if !visible && rename.matches(meeting: meeting, mapping: mapping) { rename = SpeakerRename() }
-                }
-            )
-        ) {
+        .popover(isPresented: SpeakerRename.presentation($rename, meeting: meeting, mapping: mapping)) {
             speakerRenamePopover(mapping: mapping, meeting: meeting)
         }
     }
 
     func speakerRenamePopover(mapping: SpeakerMapping, meeting: MeetingRecord) -> some View {
+        let editor = SpeakerRename.editor($rename, meeting: meeting, mapping: mapping)
         let groupIds = meeting.speakerIdsInGroup(of: mapping.speakerId)
         let reason = meeting.speakerGroups.first { $0.speakerIds.contains(mapping.speakerId) }?.reason ?? mapping.reason
         return VStack(alignment: .leading, spacing: 8) {
@@ -449,7 +443,7 @@ public struct ReviewWindowView: View {
             }
 
             if groupIds.count > 1 {
-                Picker("Apply to", selection: $rename.partId) {
+                Picker("Apply to", selection: editor.partId) {
                     Text("All \(groupIds.count) parts").tag(String?.none)
                     ForEach(groupIds, id: \.self) { spkId in
                         Text(Self.partLabel(spkId, meeting: meeting)).tag(String?.some(spkId))
@@ -463,7 +457,7 @@ public struct ReviewWindowView: View {
             if let attendees = meeting.calendarEvent?.attendees, !attendees.isEmpty {
                 ForEach(attendees) { attendee in
                     Button {
-                        rename.save(in: appState, name: attendee.bestName)
+                        editor.wrappedValue.save(in: appState, name: attendee.bestName)
                     } label: {
                         HStack {
                             Text(attendee.bestName)
@@ -481,13 +475,13 @@ public struct ReviewWindowView: View {
             }
 
             HStack {
-                TextField("Custom name", text: $rename.name)
+                TextField("Custom name", text: editor.name)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit {
-                        rename.save(in: appState)
+                        editor.wrappedValue.save(in: appState)
                     }
                 Button("Save") {
-                    rename.save(in: appState)
+                    editor.wrappedValue.save(in: appState)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
@@ -499,6 +493,7 @@ public struct ReviewWindowView: View {
 
     // Speaker IDs repeat across meetings. Keep the edit tied to the meeting that opened it.
     struct SpeakerRename {
+        private let session = UUID()
         private var meetingId: UUID?
         private var speakerId: String?
         var name = ""
@@ -510,6 +505,34 @@ public struct ReviewWindowView: View {
             meetingId = meeting.id
             speakerId = mapping.speakerId
             name = mapping.displayName
+        }
+
+        static func presentation(_ source: Binding<Self>, meeting: MeetingRecord, mapping: SpeakerMapping) -> Binding<
+            Bool
+        > {
+            let edit = editor(source, meeting: meeting, mapping: mapping)
+            return Binding(
+                get: { edit.wrappedValue.meetingId != nil },
+                set: { visible in
+                    if !visible { edit.wrappedValue = Self() }
+                })
+        }
+
+        static func editor(_ source: Binding<Self>, meeting: MeetingRecord, mapping: SpeakerMapping) -> Binding<Self> {
+            // Text fields and attendee buttons can outlive their popover. Even
+            // reopening the same speaker starts a separate edit.
+            let edit = source.wrappedValue
+            guard edit.matches(meeting: meeting, mapping: mapping) else { return .constant(Self()) }
+            let session = edit.session
+            return Binding(
+                get: {
+                    let current = source.wrappedValue
+                    return current.session == session ? current : Self()
+                },
+                set: { updated in
+                    guard source.wrappedValue.session == session else { return }
+                    source.wrappedValue = updated
+                })
         }
 
         func matches(meeting: MeetingRecord, mapping: SpeakerMapping) -> Bool {

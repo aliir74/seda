@@ -109,3 +109,45 @@ extension SpeakerPartLabelTests {
         #expect(popoverHeight(meeting) > singleHeight)
     }
 }
+
+extension SpeakerPartLabelTests {
+    @MainActor @Test("Delayed popover edits cannot rename a different or reopened speaker", arguments: [true, false])
+    func stalePopover(reopen: Bool) throws {
+        typealias Edit = ReviewWindowView.SpeakerRename
+        let state = AppState(isDemoMode: true)
+        let meeting = sample()
+        state.meetings = [meeting]
+        state.selectedMeetingId = meeting.id
+        let original = meeting.speakerMappings[0]
+        let replacement = meeting.speakerMappings[reopen ? 0 : 2]
+        var active = Edit(meeting: meeting, mapping: original)
+        let source = Binding(get: { active }, set: { active = $0 })
+        let prior = Edit.presentation(source, meeting: meeting, mapping: original)
+        #expect(prior.wrappedValue)
+        let old = Edit.editor(source, meeting: meeting, mapping: original)
+        old.name.wrappedValue = "Initial"
+        #expect(active.name == "Initial")
+        active = Edit(meeting: meeting, mapping: replacement)
+        let current = Edit.editor(source, meeting: meeting, mapping: replacement)
+        current.name.wrappedValue = "Current"
+        #expect(!prior.wrappedValue)
+        prior.wrappedValue = false
+        old.name.wrappedValue = "Delayed"
+        old.wrappedValue.save(in: state, name: "Old attendee")
+        #expect(active.name == "Current")
+        #expect(state.selectedMeeting == meeting)
+        current.wrappedValue.save(in: state)
+        let updated = try #require(state.selectedMeeting)
+        #expect(
+            updated.speakerMappings.map(\.displayName)
+                == (reopen ? ["Current", "Current", "Lee"] : ["Lee", "Lee", "Current"]))
+        #expect(!active.matches(meeting: meeting, mapping: replacement))
+        active = Edit(meeting: updated, mapping: replacement)
+        let presented = Edit.presentation(source, meeting: updated, mapping: replacement)
+        presented.wrappedValue = true
+        #expect(presented.wrappedValue)
+        presented.wrappedValue = false
+        #expect(!presented.wrappedValue)
+        #expect(!active.matches(meeting: updated, mapping: replacement))
+    }
+}
