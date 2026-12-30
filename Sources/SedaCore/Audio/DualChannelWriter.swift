@@ -456,58 +456,7 @@ public final class DualChannelWriter: @unchecked Sendable {
             interleaved[i * 2 + 1] = right[i]
         }
 
-        let byteCount = interleaved.count * MemoryLayout<Float>.size
-        var blockBuffer: CMBlockBuffer?
-        let createStatus = CMBlockBufferCreateWithMemoryBlock(
-            allocator: kCFAllocatorDefault,
-            memoryBlock: nil,
-            blockLength: byteCount,
-            blockAllocator: kCFAllocatorDefault,
-            customBlockSource: nil,
-            offsetToData: 0,
-            dataLength: byteCount,
-            flags: 0,
-            blockBufferOut: &blockBuffer
-        )
-        guard createStatus == kCMBlockBufferNoErr, let blockBuffer else { return nil }
-
-        let copyStatus = interleaved.withUnsafeBytes { rawBytes in
-            CMBlockBufferReplaceDataBytes(
-                with: rawBytes.baseAddress!,
-                blockBuffer: blockBuffer,
-                offsetIntoDestination: 0,
-                dataLength: byteCount
-            )
-        }
-        guard copyStatus == kCMBlockBufferNoErr else { return nil }
-
-        var formatDesc: CMAudioFormatDescription?
-        var asbd = pcmFormat.streamDescription.pointee
-        let fmtStatus = CMAudioFormatDescriptionCreate(
-            allocator: kCFAllocatorDefault,
-            asbd: &asbd,
-            layoutSize: 0,
-            layout: nil,
-            magicCookieSize: 0,
-            magicCookie: nil,
-            extensions: nil,
-            formatDescriptionOut: &formatDesc
-        )
-        guard fmtStatus == noErr, let formatDesc else { return nil }
-
-        var sampleBuffer: CMSampleBuffer?
-        let pts = CMTime(value: startFrame, timescale: CMTimeScale(Self.sampleRate))
-        let sbStatus = CMAudioSampleBufferCreateReadyWithPacketDescriptions(
-            allocator: kCFAllocatorDefault,
-            dataBuffer: blockBuffer,
-            formatDescription: formatDesc,
-            sampleCount: frameCount,
-            presentationTimeStamp: pts,
-            packetDescriptions: nil,
-            sampleBufferOut: &sampleBuffer
-        )
-        guard sbStatus == noErr else { return nil }
-        return sampleBuffer
+        return PCMFrames.buffer(interleaved[...], format: pcmFormat, startFrame: startFrame)
     }
 
     private static func computeRMS(_ samples: [Float]) -> Float {
@@ -515,5 +464,36 @@ public final class DualChannelWriter: @unchecked Sendable {
         var sum: Float = 0
         for s in samples { sum += s * s }
         return sqrt(sum / Float(samples.count))
+    }
+}
+
+// Core Media owns a copy so the encoder can retain it past the Swift slice's lifetime.
+enum PCMFrames {
+    static func buffer(_ samples: ArraySlice<Float>, format: AVAudioFormat, startFrame: Int64) -> CMSampleBuffer? {
+        let channels = Int(format.channelCount)
+        guard format.commonFormat == .pcmFormatFloat32, channels == 1 || (channels == 2 && format.isInterleaved),
+            !samples.isEmpty, samples.count.isMultiple(of: channels),
+            let scale = CMTimeScale(exactly: format.sampleRate), scale > 0
+        else { return nil }
+
+        let byteCount = samples.count * MemoryLayout<Float>.size
+        var block: CMBlockBuffer?
+        let created = CMBlockBufferCreateWithMemoryBlock(
+            allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: byteCount,
+            blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0,
+            dataLength: byteCount, flags: 0, blockBufferOut: &block)
+        guard created == kCMBlockBufferNoErr, let block else { return nil }
+        let copied = samples.withUnsafeBytes { bytes in
+            CMBlockBufferReplaceDataBytes(
+                with: bytes.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: byteCount)
+        }
+        guard copied == kCMBlockBufferNoErr else { return nil }
+
+        var result: CMSampleBuffer?
+        let status = CMAudioSampleBufferCreateReadyWithPacketDescriptions(
+            allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format.formatDescription,
+            sampleCount: samples.count / channels, presentationTimeStamp: CMTime(value: startFrame, timescale: scale),
+            packetDescriptions: nil, sampleBufferOut: &result)
+        return status == noErr ? result : nil
     }
 }

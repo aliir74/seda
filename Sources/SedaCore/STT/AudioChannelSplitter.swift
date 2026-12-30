@@ -142,54 +142,16 @@ public struct AudioChannelSplitter: AudioSplitting {
         defer { if writer.status == .writing { writer.cancelWriting() } }
         writer.startSession(atSourceTime: .zero)
 
-        let format = AVAudioFormat(
-            commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false)!
-        var asbd = format.streamDescription.pointee
-        var fmtDesc: CMAudioFormatDescription?
-        CMAudioFormatDescriptionCreate(
-            allocator: kCFAllocatorDefault, asbd: &asbd, layoutSize: 0, layout: nil, magicCookieSize: 0,
-            magicCookie: nil, extensions: nil, formatDescriptionOut: &fmtDesc)
-        guard let fmtDesc else { throw STTError.emptyAudio }
+        guard
+            let format = AVAudioFormat(
+                commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false)
+        else { throw STTError.emptyAudio }
 
         let chunkSize = 4096
-        var frameOffset: Int64 = 0
         for start in stride(from: 0, to: samples.count, by: chunkSize) {
             let end = min(start + chunkSize, samples.count)
-            let slice = Array(samples[start..<end])
-            let byteCount = slice.count * MemoryLayout<Float>.size
-
-            var blockBuffer: CMBlockBuffer?
-            CMBlockBufferCreateWithMemoryBlock(
-                allocator: kCFAllocatorDefault,
-                memoryBlock: nil,
-                blockLength: byteCount,
-                blockAllocator: kCFAllocatorDefault,
-                customBlockSource: nil,
-                offsetToData: 0,
-                dataLength: byteCount,
-                flags: 0,
-                blockBufferOut: &blockBuffer
-            )
-            guard let blockBuffer else { throw STTError.emptyAudio }
-            let copied = slice.withUnsafeBytes { raw in
-                CMBlockBufferReplaceDataBytes(
-                    with: raw.baseAddress!, blockBuffer: blockBuffer, offsetIntoDestination: 0, dataLength: byteCount)
-            }
-
-            guard copied == kCMBlockBufferNoErr else { throw STTError.emptyAudio }
-            var sb: CMSampleBuffer?
-            let pts = CMTime(value: frameOffset, timescale: CMTimeScale(sampleRate))
-            CMAudioSampleBufferCreateReadyWithPacketDescriptions(
-                allocator: kCFAllocatorDefault,
-                dataBuffer: blockBuffer,
-                formatDescription: fmtDesc,
-                sampleCount: slice.count,
-                presentationTimeStamp: pts,
-                packetDescriptions: nil,
-                sampleBufferOut: &sb
-            )
-            frameOffset += Int64(slice.count)
-            guard let sb else { throw STTError.emptyAudio }
+            guard let sb = PCMFrames.buffer(samples[start..<end], format: format, startFrame: Int64(start))
+            else { throw STTError.emptyAudio }
             try Task.checkCancellation()
             let deadline = ContinuousClock.now + backpressure.timeout
             while try backpressure.shouldWait(writer, input, until: deadline) {

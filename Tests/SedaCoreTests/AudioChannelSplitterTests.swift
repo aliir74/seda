@@ -253,3 +253,41 @@ extension AudioChannelSplitterTests {
         }
     }
 }
+
+extension AudioChannelSplitterTests {
+    @Test("Mono and stereo slices preserve frame timestamps and own their samples", arguments: [1, 2])
+    func pcmSlice(channels: Int) throws {
+        let format = try #require(
+            AVAudioFormat(
+                commonFormat: .pcmFormatFloat32, sampleRate: 48_000,
+                channels: AVAudioChannelCount(channels), interleaved: channels == 2))
+        var samples: [Float] = [1, 0.25, -0.25, 0.5, -0.5, 1]
+        let buffer = try #require(PCMFrames.buffer(samples[1..<5], format: format, startFrame: 4096))
+        samples[1] = 0
+        #expect(CMSampleBufferGetNumSamples(buffer) == 4 / channels)
+        #expect(CMSampleBufferGetPresentationTimeStamp(buffer) == CMTime(value: 4096, timescale: 48_000))
+        let desc = try #require(CMSampleBufferGetFormatDescription(buffer))
+        let stream = try #require(CMAudioFormatDescriptionGetStreamBasicDescription(desc))
+        #expect(stream.pointee.mChannelsPerFrame == channels)
+        let block = try #require(CMSampleBufferGetDataBuffer(buffer))
+        var actual = [Float](repeating: 0, count: 4)
+        let status = actual.withUnsafeMutableBytes { bytes in
+            CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: bytes.count, destination: bytes.baseAddress!)
+        }
+        #expect(status == kCMBlockBufferNoErr)
+        #expect(actual == [0.25, -0.25, 0.5, -0.5])
+    }
+
+    @Test("PCM encoding rejects empty, incomplete, planar stereo and mismatched sample formats")
+    func invalidPCMFrames() throws {
+        let stereo = try #require(
+            AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: true))
+        let planar = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        let integer = try #require(
+            AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000, channels: 1, interleaved: false))
+        #expect(PCMFrames.buffer([], format: stereo, startFrame: 0) == nil)
+        #expect(PCMFrames.buffer([1], format: stereo, startFrame: 0) == nil)
+        #expect(PCMFrames.buffer([1, 2], format: planar, startFrame: 0) == nil)
+        #expect(PCMFrames.buffer([1, 2], format: integer, startFrame: 0) == nil)
+    }
+}
