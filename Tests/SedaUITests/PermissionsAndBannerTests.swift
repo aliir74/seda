@@ -331,3 +331,56 @@ extension PermissionsAndBannerTests {
         }
     }
 }
+
+extension PermissionsAndBannerTests {
+    @Test("Folder access follows the opened directory and distinguishes read errors from end of directory")
+    func directoryProbe() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: root) }
+        let alias = root.appendingPathComponent("alias")
+        try manager.createSymbolicLink(at: alias, withDestinationURL: root)
+        let folder = PermissionFolder(name: "Vault", url: alias)
+        #expect(
+            folder.check { _ in
+                errno = EIO
+                return nil
+            } == .inaccessible)
+        #expect(
+            folder.check { _ in
+                errno = 0
+                return nil
+            } == .allowed)
+        let result = folder.check { directory in
+            let entry = readdir(directory)
+            if unlink(alias.path) != 0 { Issue.record("Failed to retire temporary alias") }
+            return entry
+        }
+        #expect(result == .allowed)
+        #expect(folder.check() == .missing)
+        try manager.createSymbolicLink(at: alias, withDestinationURL: alias)
+        #expect(folder.check() == .inaccessible)
+    }
+
+    @Test("Cancellation before audio testing never starts a tap, and cancellation during the wait discards signal")
+    func cancelledTapProbe() async {
+        let skipped = SampleTap(samples: [1])
+        let early = await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await SystemAudioCheck.run(tap: skipped) { Issue.record("Waited after cancellation") }
+        }.value
+        #expect(early == .unknown)
+        #expect(skipped.stops.withLock { $0 } == 0)
+        let active = SampleTap(samples: [1])
+        let late = await Task {
+            await SystemAudioCheck.run(tap: active) {
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+        }.value
+        #expect(late == .unknown)
+        #expect(active.stops.withLock { $0 } == 1)
+        #expect(!SystemAudioCheck.hasSignal([.infinity, -.infinity, .nan, -0.00001]))
+        #expect(SystemAudioCheck.hasSignal([.nan, -0.001]))
+    }
+}

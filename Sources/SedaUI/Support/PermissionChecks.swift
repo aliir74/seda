@@ -68,14 +68,17 @@ struct PermissionFolder: Identifiable, Equatable {
     }
 
     /// Only run on an explicit click. Opening a protected directory can itself prompt.
-    func check() -> AccessStatus {
+    func check(readEntry: (UnsafeMutablePointer<DIR>) -> UnsafeMutablePointer<dirent>? = { readdir($0) })
+        -> AccessStatus
+    {
         guard let directory = opendir(url.path) else {
             return errno == ENOENT || errno == ENOTDIR ? .missing : .inaccessible
         }
         defer { closedir(directory) }
         errno = 0
-        if readdir(directory) == nil && errno != 0 { return .inaccessible }
-        return access(url.path, W_OK | X_OK) == 0 ? .allowed : .inaccessible
+        if readEntry(directory) == nil && errno != 0 { return .inaccessible }
+        // Keep both checks on the same directory even if a symlink changes mid-probe.
+        return faccessat(dirfd(directory), ".", W_OK | X_OK, 0) == 0 ? .allowed : .inaccessible
     }
 }
 
@@ -86,6 +89,7 @@ enum SystemAudioCheck {
         tap: any SystemAudioTap = CoreAudioTapCapture(),
         wait: @Sendable () async throws -> Void = { try await Task.sleep(for: .milliseconds(100)) }
     ) async -> AccessStatus {
+        guard !Task.isCancelled else { return .unknown }
         let heard = OSAllocatedUnfairLock(initialState: false)
         defer { tap.stop() }
         do {
@@ -94,6 +98,7 @@ enum SystemAudioCheck {
             }
             for _ in 0..<30 {
                 try await wait()
+                try Task.checkCancellation()
                 if heard.withLock({ $0 }) { return .detected }
             }
             return .silent
@@ -105,7 +110,7 @@ enum SystemAudioCheck {
     }
 
     static func hasSignal(_ samples: [Float]) -> Bool {
-        samples.contains { abs($0) > 0.00001 }
+        samples.contains { $0.isFinite && abs($0) > 0.00001 }
     }
 }
 
