@@ -127,7 +127,8 @@ final class PermissionChecks {
     private(set) var notifications: AccessStatus = .checking
     private(set) var audio: AccessStatus = .unknown
     private(set) var folders: [String: AccessStatus] = [:]
-    private(set) var testingAudio = false
+    private var audioTestID: UUID?
+    var testingAudio: Bool { audioTestID != nil }
 
     private var liveChecksEnabled = false
     private let microphoneStatus: () -> AVAuthorizationStatus
@@ -178,15 +179,18 @@ final class PermissionChecks {
     }
 
     func beginAudioTest() {
-        guard liveChecksEnabled else { return }
+        guard liveChecksEnabled, !testingAudio else { return }
         audio = .checking
-        testingAudio = true
+        audioTestID = UUID()
     }
 
     func runAudioTest(recording: Bool, probe: () async -> AccessStatus = { await SystemAudioCheck.run() }) async {
-        guard testingAudio else { return }
-        defer { testingAudio = false }
-        audio = recording ? .unknown : await probe()
+        guard let id = audioTestID else { return }
+        let result: AccessStatus = recording || Task.isCancelled ? .unknown : await probe()
+        // A recording may have interrupted this probe and a new test may already be running.
+        guard audioTestID == id else { return }
+        audio = Task.isCancelled ? .unknown : result
+        audioTestID = nil
     }
 
     func audioHint(recording: Bool) -> String {

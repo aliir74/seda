@@ -16,17 +16,66 @@ struct PermissionChecksTests {
                 Issue.record("Read notification permission")
                 return .denied
             })
-        await checks.refresh(demo: true, live: false)
-        #expect(checks.microphone == .allowed)
-        #expect(checks.notifications == .unrequested)
-        await checks.requestNotifications { Issue.record("Prompted in demo mode") }
-        checks.beginAudioTest()
-        #expect(!checks.testingAudio)
-        await checks.check(PermissionFolder(name: "Demo", url: FileManager.default.temporaryDirectory))
-        #expect(checks.folders.isEmpty)
-        await checks.refresh(demo: false, live: false)
-        #expect(checks.microphone == .unavailable)
-        #expect(checks.notifications == .unavailable)
+        for demo in [true, false] {
+            await checks.refresh(demo: demo, live: false)
+            await checks.requestMicrophone { Issue.record("Prompted for microphone access") }
+            await checks.requestNotifications { Issue.record("Prompted for notifications") }
+            checks.beginAudioTest()
+            await checks.runAudioTest(recording: false) {
+                Issue.record("Probed system audio")
+                return .failed
+            }
+            await checks.check(PermissionFolder(name: "Demo", url: FileManager.default.temporaryDirectory))
+            #expect(checks.microphone == (demo ? .allowed : .unavailable))
+            #expect(checks.notifications == (demo ? .unrequested : .unavailable))
+            #expect(!checks.testingAudio)
+            #expect(checks.audio == .unknown)
+            #expect(checks.folders.isEmpty)
+        }
+    }
+
+    @Test func recordingInvalidatesTheOutstandingProbe() async {
+        let checks = PermissionChecks(microphoneStatus: { .authorized }, notificationStatus: { .allowed })
+        await checks.refresh(demo: false, live: true)
+        for restart in [false, true] {
+            checks.beginAudioTest()
+            // Suspend exactly where the system probe would yield to the recording change.
+            await checks.runAudioTest(recording: false) {
+                await checks.runAudioTest(recording: true) {
+                    Issue.record("Started another probe while recording")
+                    return .failed
+                }
+                #expect(checks.audio == .unknown)
+                #expect(!checks.testingAudio)
+                if restart { checks.beginAudioTest() }
+                return .detected
+            }
+            #expect(checks.audio == (restart ? .checking : .unknown))
+            #expect(checks.testingAudio == restart)
+            if restart {
+                await checks.runAudioTest(recording: false) { .silent }
+                #expect(checks.audio == .silent)
+            }
+        }
+    }
+
+    @Test func cancelledAudioTestDiscardsLateSignal() async {
+        let checks = PermissionChecks(microphoneStatus: { .authorized }, notificationStatus: { .allowed })
+        await checks.refresh(demo: false, live: true)
+        for cancelBeforeStart in [true, false] {
+            checks.beginAudioTest()
+            let task = Task { @MainActor in
+                if cancelBeforeStart { withUnsafeCurrentTask { $0?.cancel() } }
+                await checks.runAudioTest(recording: false) {
+                    #expect(!cancelBeforeStart)
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    return .detected
+                }
+            }
+            await task.value
+            #expect(checks.audio == .unknown)
+            #expect(!checks.testingAudio)
+        }
     }
 
     @Test func requestsRefreshBothStatuses() async {
