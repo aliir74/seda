@@ -22,7 +22,17 @@ public protocol AudioSplitting: Sendable {
 public struct AudioChannelSplitter: AudioSplitting {
     private static let silenceThresholdRMS: Float = 0.0002
 
-    public init() {}
+    private let backpressure: EncoderBackpressure
+    private let temporaryRoot: URL
+
+    public init() {
+        self.init(backpressure: EncoderBackpressure(), temporaryRoot: FileManager.default.temporaryDirectory)
+    }
+
+    init(backpressure: EncoderBackpressure, temporaryRoot: URL) {
+        self.backpressure = backpressure
+        self.temporaryRoot = temporaryRoot
+    }
 
     public func splitStereoToMonoTracks(audioURL: URL) async throws -> SplitAudioTracks {
         let asset = AVURLAsset(url: audioURL)
@@ -77,10 +87,13 @@ public struct AudioChannelSplitter: AudioSplitting {
             }
         }
 
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+        guard reader.status == .completed else { throw reader.error ?? STTError.emptyAudio }
+        let tempDir = temporaryRoot.appendingPathComponent(
             "seda-split-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
 
+        var completed = false
+        defer { if !completed { try? FileManager.default.removeItem(at: tempDir) } }
         let leftRMS = leftSamples.isEmpty ? 0 : Float(sqrt(leftEnergy / Double(leftSamples.count)))
         let rightRMS = rightSamples.isEmpty ? 0 : Float(sqrt(rightEnergy / Double(rightSamples.count)))
 
@@ -98,6 +111,7 @@ public struct AudioChannelSplitter: AudioSplitting {
             rightURL = url
         }
 
+        completed = true
         return SplitAudioTracks(leftURL: leftURL, rightURL: rightURL, durationSeconds: duration, tempDirectory: tempDir)
     }
 
@@ -111,8 +125,14 @@ public struct AudioChannelSplitter: AudioSplitting {
         ]
         let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings)
         input.expectsMediaDataInRealTime = false
+        guard writer.canAdd(input) else {
+            throw AudioCaptureError.writerInitializationFailed("Cannot add mono AAC input")
+        }
         writer.add(input)
-        writer.startWriting()
+        guard writer.startWriting() else {
+            throw writer.error ?? AudioCaptureError.assetWriterFailed("Cannot start mono encoder")
+        }
+        defer { if writer.status == .writing { writer.cancelWriting() } }
         writer.startSession(atSourceTime: .zero)
 
         let format = AVAudioFormat(
@@ -143,12 +163,13 @@ public struct AudioChannelSplitter: AudioSplitting {
                 flags: 0,
                 blockBufferOut: &blockBuffer
             )
-            guard let blockBuffer else { continue }
-            slice.withUnsafeBytes { raw in
-                _ = CMBlockBufferReplaceDataBytes(
+            guard let blockBuffer else { throw STTError.emptyAudio }
+            let copied = slice.withUnsafeBytes { raw in
+                CMBlockBufferReplaceDataBytes(
                     with: raw.baseAddress!, blockBuffer: blockBuffer, offsetIntoDestination: 0, dataLength: byteCount)
             }
 
+            guard copied == kCMBlockBufferNoErr else { throw STTError.emptyAudio }
             var sb: CMSampleBuffer?
             let pts = CMTime(value: frameOffset, timescale: CMTimeScale(sampleRate))
             CMAudioSampleBufferCreateReadyWithPacketDescriptions(
@@ -161,15 +182,21 @@ public struct AudioChannelSplitter: AudioSplitting {
                 sampleBufferOut: &sb
             )
             frameOffset += Int64(slice.count)
-            if let sb {
-                while !input.isReadyForMoreMediaData {
-                    try await Task.sleep(nanoseconds: 2_000_000)
-                }
-                input.append(sb)
+            guard let sb else { throw STTError.emptyAudio }
+            try Task.checkCancellation()
+            let deadline = ContinuousClock.now + backpressure.timeout
+            while try backpressure.shouldWait(writer, input, until: deadline) {
+                try await Task.sleep(for: .milliseconds(2))
+            }
+            guard input.append(sb) else {
+                throw writer.error ?? AudioCaptureError.assetWriterFailed("Cannot append mono audio")
             }
         }
 
         input.markAsFinished()
         await writer.finishWriting()
+        guard writer.status == .completed else {
+            throw writer.error ?? AudioCaptureError.assetWriterFailed("Cannot finish mono audio")
+        }
     }
 }

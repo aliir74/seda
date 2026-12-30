@@ -48,6 +48,26 @@ public struct AudioLevelSnapshot: Sendable, Equatable {
     }
 }
 
+// Keep a stalled encoder from blocking the journal drain or a transcription export.
+// The live buffer holds four seconds. Leave room for incoming frames while recovering.
+struct EncoderBackpressure: Sendable {
+    var timeout: Duration = .seconds(2)
+    var ready: @Sendable (AVAssetWriter, AVAssetWriterInput) -> Bool = { _, input in input.isReadyForMoreMediaData }
+
+    func shouldWait(_ writer: AVAssetWriter, _ input: AVAssetWriterInput, until deadline: ContinuousClock.Instant)
+        throws -> Bool
+    {
+        guard writer.status == .writing else {
+            throw AudioCaptureError.assetWriterFailed(writer.error?.localizedDescription ?? "Audio encoder stopped")
+        }
+        if ready(writer, input) { return false }
+        guard ContinuousClock.now < deadline else {
+            throw AudioCaptureError.assetWriterFailed("Audio encoder timed out")
+        }
+        return true
+    }
+}
+
 /// Real-time-safe stereo `.m4a` (48kHz AAC) writer that interleaves Left (local mic) and Right (system audio)
 /// mono 48kHz Float32 sample streams with lock-guarded ring buffers, serial drain queue, AND a crash-safe
 /// raw Int16 stereo PCM journal (`.seda-pcm`) synced periodically so `kill -9` or power loss never loses audio.
@@ -96,7 +116,18 @@ public final class DualChannelWriter: @unchecked Sendable {
         m4aURL.deletingPathExtension().appendingPathExtension(journalExtension)
     }
 
-    public init(outputURL: URL, bitRate: Int = 128_000, enableCrashJournal: Bool = true) throws {
+    private let backpressure: EncoderBackpressure
+
+    public convenience init(outputURL: URL, bitRate: Int = 128_000, enableCrashJournal: Bool = true) throws {
+        try self.init(
+            outputURL: outputURL, bitRate: bitRate, enableCrashJournal: enableCrashJournal,
+            backpressure: EncoderBackpressure())
+    }
+
+    init(outputURL: URL, bitRate: Int = 128_000, enableCrashJournal: Bool = true, backpressure: EncoderBackpressure)
+        throws
+    {
+        self.backpressure = backpressure
         self.outputURL = outputURL
         self.journalURL = Self.journalURL(for: outputURL)
         let dir = outputURL.deletingLastPathComponent()
@@ -360,10 +391,13 @@ public final class DualChannelWriter: @unchecked Sendable {
                 continue
             }
 
-            while assetWriter.status == .writing && !audioInput.isReadyForMoreMediaData {
-                Thread.sleep(forTimeInterval: 0.002)
-            }
-            if assetWriter.status != .writing || !audioInput.append(sampleBuffer) {
+            do {
+                let deadline = ContinuousClock.now + backpressure.timeout
+                while try backpressure.shouldWait(assetWriter, audioInput, until: deadline) {
+                    Thread.sleep(forTimeInterval: 0.002)
+                }
+                encodingFailed = !audioInput.append(sampleBuffer)
+            } catch {
                 encodingFailed = true
             }
         }
