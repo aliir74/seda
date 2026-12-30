@@ -67,7 +67,7 @@ public struct PostExportHookRunner: PostExportHookRunning {
 
     // Read both streams on one utility worker. Polling bounds the wait even when a
     // descendant inherits the write ends or closes both streams before exiting.
-    private static func collect(_ process: Process, pipes: [Pipe], timeout: TimeInterval) -> HookExecutionResult {
+    static func collect(_ process: Process, pipes: [Pipe], timeout: TimeInterval) -> HookExecutionResult {
         var descriptors = pipes.map {
             pollfd(fd: $0.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)
         }

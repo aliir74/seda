@@ -127,9 +127,22 @@ extension PostExportHookRunnerTests {
 
 extension PostExportHookRunnerTests {
     @Test("A drain cutoff preserves text before a split UTF-8 scalar")
-    func splitScalar() async throws {
-        let result = try await PostExportHookRunner().run(
-            command: "sleep 2 & printf 'ready\\360\\237\\230'; printf 'ok\\342' >&2", environment: [:])
+    func splitScalar() throws {
+        // Hold the write ends ourselves so even a delayed collector sees a cutoff, never EOF.
+        let shell = Process()
+        shell.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try shell.run()
+        shell.waitUntilExit()
+        let stdout = Pipe()
+        let stderr = Pipe()
+        defer {
+            try? stdout.fileHandleForWriting.close()
+            try? stderr.fileHandleForWriting.close()
+        }
+        try stdout.fileHandleForWriting.write(contentsOf: Data("ready".utf8) + [0xF0, 0x9F, 0x98])
+        try stderr.fileHandleForWriting.write(contentsOf: Data("ok".utf8) + [0xE2])
+        let result = PostExportHookRunner.collect(shell, pipes: [stdout, stderr], timeout: 1)
+        #expect(result.exitCode == 0)
         #expect(result.stdout == "ready")
         #expect(result.stderr == "ok")
     }
