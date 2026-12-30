@@ -324,6 +324,10 @@ public struct ReviewWindowView: View {
                 noticesBanner(notices)
             }
 
+            if let message = appState.speakerEditMessages[meeting.id] {
+                noticesBanner([message])
+            }
+
             // Speaker Chips Bar
             if !meeting.speakerMappings.isEmpty {
                 speakerChipsBar(meeting)
@@ -582,7 +586,7 @@ public struct ReviewWindowView: View {
             guard
                 meeting.speakerEditTarget(containing: speakerId) == originalGroup
             else {
-                state.reportStaleSpeakerEdit()
+                state.reportSpeakerEdit(meetingId)
                 return
             }
             state.renameSpeaker(

@@ -242,6 +242,8 @@ extension SpeakerPartLabelTests {
                 edit.partId = part
                 edit.save(in: state, name: "Stale")
                 #expect(state.selectedMeeting == record)
+                #expect(
+                    state.speakerEditMessages[record.id] == "Speakers changed. Review the updated list and try again.")
                 #expect(edit.name.isEmpty)
             }
         }
@@ -249,6 +251,7 @@ extension SpeakerPartLabelTests {
         state.meetings[0].speakerMappings.reverse()
         var edit = ReviewWindowView.SpeakerRename(meeting: original, mapping: original.speakerMappings[0])
         edit.save(in: state, name: "Alex")
+        #expect(state.speakerEditMessages.isEmpty)
         #expect(state.meetings[0].speakerMappings.map(\.displayName) == ["Lee", "Alex", "Alex"])
     }
 
@@ -294,5 +297,50 @@ extension SpeakerPartLabelTests {
         #expect(state.selectedMeeting?.speakerMappings.map(\.displayName) == ["Lee", "Alex", "Lee"])
         #expect(try await store.load(id: record.id)?.speakerMappings[1].displayName == "Alex")
         #expect(state.statusBannerMessage == nil)
+    }
+}
+
+extension SpeakerPartLabelTests {
+    @MainActor @Test
+    func failedExportCanRetryWithSavedName() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = MeetingStore(baseDirectory: root)
+        let state = isolatedMeetingState(in: root, store: store, demo: false)
+        var record = sample()
+        record.transcript = TranscriptResult(
+            engineName: "test",
+            utterances: [
+                Utterance(speakerId: "one", startTime: 0, endTime: 1, text: "Hello", channel: 1)
+            ], durationSeconds: 1)
+        let note = root.appendingPathComponent("demo.md")
+        record.markdownPath = note.path
+        try await store.save(record)
+        try FileManager.default.createDirectory(at: note, withIntermediateDirectories: false)
+        state.meetings = [record]
+        state.selectedMeetingId = record.id
+        func save() {
+            let current = state.meetings[0]
+            var edit = ReviewWindowView.SpeakerRename(meeting: current, mapping: current.speakerMappings[0])
+            edit.save(in: state, name: "Alex")
+        }
+        save()
+        for _ in 0..<200 {
+            if state.statusBannerMessage != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(state.statusBannerMessage?.hasPrefix("Rename failed:") == true)
+        #expect(state.speakerEditMessages[record.id] == state.statusBannerMessage)
+        #expect(try await store.load(id: record.id)?.speakerMappings.first?.displayName == "Alex")
+        #expect(state.selectedMeeting?.speakerMappings.first?.displayName == "Alex")
+        try FileManager.default.removeItem(at: note)
+        save()
+        for _ in 0..<200 {
+            if state.statusBannerMessage == nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(state.statusBannerMessage == nil)
+        #expect(state.speakerEditMessages.isEmpty)
+        #expect(try String(contentsOf: note, encoding: .utf8).contains("Alex"))
     }
 }

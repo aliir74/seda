@@ -368,10 +368,17 @@ public final class AppState {
         }
     }
 
-    private static let staleSpeakerMessage = "Speakers changed. Review the updated list and try again."
+    private(set) var speakerEditMessages: [UUID: String] = [:]
 
-    func reportStaleSpeakerEdit() {
-        statusBannerMessage = Self.staleSpeakerMessage
+    func reportSpeakerEdit(_ id: UUID, message: String = "Speakers changed. Review the updated list and try again.") {
+        speakerEditMessages[id] = message
+        statusBannerMessage = message
+    }
+
+    private func clearSpeakerEdit(_ id: UUID) {
+        if let message = speakerEditMessages.removeValue(forKey: id), statusBannerMessage == message {
+            statusBannerMessage = nil
+        }
     }
 
     public func renameSpeaker(
@@ -383,6 +390,7 @@ public final class AppState {
 
         if isDemoMode {
             if let idx = meetings.firstIndex(where: { $0.id == meetingId }) {
+                clearSpeakerEdit(meetingId)
                 meetings[idx].renameSpeakerGroup(containing: speakerId, to: trimmed, onlyThisId: onlyThisId)
             }
             return
@@ -396,13 +404,19 @@ public final class AppState {
                     expectedGroup: expectedGroup, config: cfg
                 ) {
                     replaceMeetingInList(updated)
-                    if statusBannerMessage == Self.staleSpeakerMessage { statusBannerMessage = nil }
+                    clearSpeakerEdit(meetingId)
                 }
             } catch let stale as MeetingStore.StaleSpeakerEdit {
                 replaceMeetingInList(stale.current)
-                reportStaleSpeakerEdit()
+                reportSpeakerEdit(meetingId)
             } catch {
-                statusBannerMessage = "Rename failed: \(error.localizedDescription)"
+                // The store commits the name before the note export can fail.
+                if let saved = try? await store.load(id: meetingId),
+                    let index = meetings.firstIndex(where: { $0.id == meetingId })
+                {
+                    meetings[index] = saved
+                }
+                reportSpeakerEdit(meetingId, message: "Rename failed: \(error.localizedDescription)")
             }
         }
     }
