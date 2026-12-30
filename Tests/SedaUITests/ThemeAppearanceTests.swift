@@ -221,3 +221,89 @@ struct ThemeAppearanceTests {
         return 0.2126 * lin(c.redComponent) + 0.7152 * lin(c.greenComponent) + 0.0722 * lin(c.blueComponent)
     }
 }
+
+extension ThemeAppearanceTests {
+    @MainActor
+    @Test("Paused recording controls freeze both meters and the timer in both themes")
+    func pausedRecordingControls() async throws {
+        let state = AppState(isDemoMode: true)
+        let start = Date().addingTimeInterval(-65)
+        state.isRecording = true
+        state.activeMeetingRecord = MeetingRecord(title: "Fixture", startedAt: start, status: .recording)
+        state.activeMeetingTitle = "Fixture"
+        state.captureStartedAt = start
+        state.meetings = []
+        await state.togglePause()
+        let paused = try #require(state.pausedAt)
+        #expect(paused >= start)
+        try Self.expectFollowsTheme(
+            MenuBarPopoverView(appState: state), size: NSSize(width: 296, height: 200), name: "popover-paused")
+        try Self.expectFollowsTheme(
+            RecordingPanelView(appState: state, animatesPulse: false, mover: nil, compact: true),
+            size: NSSize(width: 44, height: 80), name: "recording-compact-paused")
+
+        func snapshot(_ appearance: NSAppearance.Name) throws -> Data {
+            let panel = RecordingPanelView(appState: state, animatesPulse: false)
+            let image = try #require(
+                SedaSnapshotRenderer.renderBitmap(
+                    panel, size: NSSize(width: 340, height: 50), windowAppearance: appearance))
+            return try #require(image.representation(using: .png, properties: [:]))
+        }
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            state.levelSnapshot = AudioLevelSnapshot(micRMS: 0, systemRMS: 0, durationSeconds: 65)
+            state.activeMeetingTitle = "Fixture"
+            // The fallback clock renders a fixed 01:05. The live clock must
+            // use the pause instant even after wall time crosses the next second.
+            state.captureStartedAt = nil
+            let quiet = try snapshot(appearance)
+            state.captureStartedAt = paused.addingTimeInterval(-65.99)
+            state.levelSnapshot = AudioLevelSnapshot(micRMS: 0.8, systemRMS: 0.9, durationSeconds: 300)
+            state.activeMeetingTitle = "Different meeting title"
+            let loud = try snapshot(appearance)
+            #expect(quiet == loud)
+            state.scheduledEndPassed = true
+            let ended = try snapshot(appearance)
+            #expect(ended != loud)
+            state.scheduledEndPassed = false
+        }
+        await state.togglePause()
+        #expect(!state.isPaused)
+        #expect(state.pausedDuration > 0)
+    }
+
+    @MainActor
+    @Test("Transcript renders the fallback error and unmapped speakers in both themes")
+    func incompleteTranscriptMetadata() throws {
+        var meeting = MeetingRecord(title: "Fixture", startedAt: Date(), status: .failed)
+        func transcript(_ record: MeetingRecord) -> TranscriptView {
+            TranscriptView(meeting: record, onSeek: { _ in }, onRenameSpeaker: { _, _ in })
+        }
+        let size = NSSize(width: 500, height: 300)
+        func render(_ appearance: NSAppearance.Name) throws -> Data {
+            let image = try #require(
+                SedaSnapshotRenderer.renderBitmap(
+                    transcript(meeting), size: size, windowAppearance: appearance, fillsBackground: true))
+            return try #require(image.representation(using: .png, properties: [:]))
+        }
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            meeting.lastError = nil
+            let fallback = try render(appearance)
+            meeting.lastError = "Transcription failed."
+            let explicit = try render(appearance)
+            #expect(fallback == explicit)
+            meeting.lastError = "Fixture audio was missing."
+            let detail = try render(appearance)
+            #expect(detail != fallback)
+        }
+        meeting.lastError = nil
+        meeting.status = .synced
+        meeting.transcript = TranscriptResult(
+            engineName: "fixture",
+            utterances: [
+                Utterance(
+                    speakerId: "unmapped", startTime: 1, endTime: 4, text: "A speaker without a mapping", channel: 1)
+            ], durationSeconds: 5)
+        #expect(meeting.speakerMappings.isEmpty)
+        try Self.expectFollowsTheme(transcript(meeting), size: size, name: "transcript-unmapped", fillsBackground: true)
+    }
+}
