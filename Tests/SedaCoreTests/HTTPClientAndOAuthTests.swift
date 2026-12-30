@@ -288,3 +288,72 @@ extension HTTPClientAndOAuthTests {
         }
     }
 }
+
+extension HTTPClientAndOAuthTests {
+    @Test(.timeLimit(.minutes(1)))
+    func loopbackWaitTimesOutWithoutCallback() async throws {
+        let server = try LoopbackOAuthServer()
+        _ = try await server.start()
+        defer { server.stop() }
+        await #expect(throws: GoogleOAuthError.cancelledOrTimedOut) {
+            _ = try await server.waitForCallback(timeoutSeconds: 0.05)
+        }
+    }
+
+    private func sendPart(_ text: String, to connection: NWConnection, final: Bool = false) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            connection.send(
+                content: Data(text.utf8), contentContext: final ? .finalMessage : .defaultMessage,
+                isComplete: true,
+                completion: .contentProcessed { error in
+                    if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                })
+        }
+    }
+
+    private func readReply(_ connection: NWConnection) async throws -> Data {
+        var reply = Data()
+        while true {
+            let (chunk, finished): (Data, Bool) = try await withCheckedThrowingContinuation { continuation in
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { bytes, _, complete, error in
+                    if let error {
+                        continuation.resume(throwing: error)
+                    } else {
+                        continuation.resume(returning: (bytes ?? Data(), complete))
+                    }
+                }
+            }
+            reply.append(chunk)
+            if finished { return reply }
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func loopbackIgnoresDisconnectAndAcceptsFragmentedCallback() async throws {
+        let server = try LoopbackOAuthServer()
+        let port = try await server.start()
+        defer { server.stop() }
+        async let result = server.waitForCallback(timeoutSeconds: 8)
+        func connect() -> NWConnection {
+            let client = NWConnection(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+            client.start(queue: .global())
+            return client
+        }
+
+        let abandoned = connect()
+        defer { abandoned.cancel() }
+        try await sendPart("GET /oauth2callback?state=unfinished", to: abandoned, final: true)
+        let empty = try await readReply(abandoned)
+        #expect(empty.isEmpty)
+
+        let client = connect()
+        defer { client.cancel() }
+        try await sendPart("GET /oauth2callback?state=ok&code=a%", to: client)
+        try await Task.sleep(for: .milliseconds(50))
+        try await sendPart("2Bb HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", to: client)
+        let reply = try await readReply(client)
+        #expect(String(decoding: reply, as: UTF8.self).hasPrefix("HTTP/1.1 200 OK"))
+        let query = try await result
+        #expect(query == ["state": "ok", "code": "a+b"])
+    }
+}

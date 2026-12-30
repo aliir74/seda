@@ -302,7 +302,7 @@ enum OAuthRequestLine: Equatable {
 }
 
 /// Minimal IPv4-only (`127.0.0.1`) loopback HTTP listener for RFC 8252 OAuth callbacks.
-private final class LoopbackOAuthServer: @unchecked Sendable {
+final class LoopbackOAuthServer: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "com.aliirani.seda.oauth-loopback")
     private var continuation: CheckedContinuation<[String: String], Error>?
