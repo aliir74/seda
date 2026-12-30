@@ -142,7 +142,9 @@ struct HTTPClientAndOAuthTests {
         }
     }
 
-    @Test("Full interactive loopback OAuth signInInteractively exchanges code and stores refresh token")
+    @Test(
+        "Full interactive loopback OAuth signInInteractively exchanges code and stores refresh token",
+        .timeLimit(.minutes(1)))
     func interactiveLoopbackSignIn() async throws {
         let secrets = InMemorySecretStore()
         let mock = OAuthMockHTTP { req in
@@ -157,14 +159,7 @@ struct HTTPClientAndOAuthTests {
         }
 
         let oauth = GoogleOAuthClient(http: mock, secrets: secrets) { authURL in
-            guard let comps = URLComponents(url: authURL, resolvingAgainstBaseURL: false),
-                let redirectURI = comps.queryItems?.first(where: { $0.name == "redirect_uri" })?.value,
-                let state = comps.queryItems?.first(where: { $0.name == "state" })?.value,
-                let cbURL = URL(string: "\(redirectURI)?code=auth_code_123&state=\(state)")
-            else {
-                return
-            }
-            _ = try? await URLSession.shared.data(from: cbURL)
+            await Self.sendCallback(authURL, failure: nil)
         }
 
         let account = try await oauth.signInInteractively(clientId: "cid", clientSecret: "csec")
@@ -200,6 +195,8 @@ extension HTTPClientAndOAuthTests {
             #expect(fields.contains("client_secret=a%2Bb%26c%3Dd%25%20%C3%A9"))
             if fields.contains("grant_type=authorization_code") {
                 #expect(fields.count == 6)
+                #expect(fields.contains("redirect_uri=http%3A%2F%2F127.0.0.1%2Fcallback"))
+                #expect(fields.contains("code_verifier=Example-1._~%0A%F0%9F%8C%8D"))
                 #expect(fields.contains("code=x%2By%26z"))
                 return (Data([0xff]), 400)
             }
@@ -211,7 +208,7 @@ extension HTTPClientAndOAuthTests {
         await #expect(throws: GoogleOAuthError.tokenExchangeFailed("HTTP 400: ")) {
             _ = try await client.exchangeAuthorizationCode(
                 code: "x+y&z", clientId: "id", clientSecret: "a+b&c=d% é",
-                redirectURI: "http://127.0.0.1/callback", codeVerifier: "test")
+                redirectURI: "http://127.0.0.1/callback", codeVerifier: "Example-1._~\n🌍")
         }
         await #expect(throws: GoogleOAuthError.tokenExchangeFailed("HTTP 503: ")) {
             _ = try await client.refreshAccessToken(
@@ -225,7 +222,30 @@ extension HTTPClientAndOAuthTests {
         func delete(_ key: SecretKey) { Issue.record("Unexpected token deletion") }
     }
 
-    @Test func rejectedSignInCallbacksDoNotSaveTokens() async throws {
+    private static func sendCallback(_ url: URL, failure: GoogleOAuthError?) async {
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+        guard let redirect = items?.first(where: { $0.name == "redirect_uri" })?.value,
+            let state = items?.first(where: { $0.name == "state" })?.value,
+            var callback = URLComponents(string: redirect), callback.host == "127.0.0.1",
+            callback.scheme == "http", callback.port != nil
+        else {
+            Issue.record("Missing state or invalid loopback redirect")
+            return
+        }
+        callback.queryItems = [
+            URLQueryItem(name: "state", value: failure == .invalidState ? "wrong" : state),
+            URLQueryItem(name: "code", value: failure == .missingAuthorizationCode ? "" : "demo"),
+        ]
+        do {
+            let target = try #require(callback.url)
+            let (_, response) = try await URLSession.shared.data(from: target)
+            #expect((response as? HTTPURLResponse)?.statusCode == 200)
+        } catch {
+            Issue.record(error)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func rejectedSignInCallbacksDoNotSaveTokens() async throws {
         for failure in [
             GoogleOAuthError.invalidState, .missingAuthorizationCode, .tokenExchangeFailed("userinfo HTTP 403"),
         ] {
@@ -239,16 +259,7 @@ extension HTTPClientAndOAuthTests {
                 return (Data(), 403)
             }
             let client = GoogleOAuthClient(http: mock, secrets: secrets) { url in
-                let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
-                guard let redirect = items?.first(where: { $0.name == "redirect_uri" })?.value,
-                    let state = items?.first(where: { $0.name == "state" })?.value,
-                    var callback = URLComponents(string: redirect), callback.host == "127.0.0.1"
-                else { return }
-                callback.queryItems = [
-                    URLQueryItem(name: "state", value: failure == .invalidState ? "wrong" : state),
-                    URLQueryItem(name: "code", value: failure == .missingAuthorizationCode ? "" : "demo"),
-                ]
-                if let target = callback.url { _ = try? await URLSession.shared.data(from: target) }
+                await Self.sendCallback(url, failure: failure)
             }
             await #expect(throws: failure) {
                 _ = try await client.signInInteractively(clientId: "demo", clientSecret: "example")

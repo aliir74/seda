@@ -201,7 +201,7 @@ public actor GoogleOAuthClient {
         var req = URLRequest(url: URL(string: Self.tokenEndpoint)!)
         req.httpMethod = "POST"
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try formEncoded([
+        req.httpBody = formEncoded([
             "grant_type": "authorization_code",
             "code": code,
             "client_id": clientId,
@@ -227,7 +227,7 @@ public actor GoogleOAuthClient {
         var req = URLRequest(url: URL(string: Self.tokenEndpoint)!)
         req.httpMethod = "POST"
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try formEncoded([
+        req.httpBody = formEncoded([
             "grant_type": "refresh_token",
             "refresh_token": refreshToken,
             "client_id": clientId,
@@ -256,16 +256,25 @@ public actor GoogleOAuthClient {
         return try JSONDecoder().decode(UserInfo.self, from: data).email
     }
 
-    private func formEncoded(_ params: [String: String]) throws -> Data {
+    private func formEncoded(_ params: [String: String]) -> Data {
         // Form parsers treat a literal + as a space and & as a field separator.
-        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
-        let encoded = try params.map { key, value in
-            guard let k = key.addingPercentEncoding(withAllowedCharacters: allowed),
-                let v = value.addingPercentEncoding(withAllowedCharacters: allowed)
-            else { throw GoogleOAuthError.tokenExchangeFailed("Cannot encode token request") }
-            return "\(k)=\(v)"
-        }.joined(separator: "&")
-        return Data(encoded.utf8)
+        let unreserved = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~".utf8)
+        let hex = Array("0123456789ABCDEF".utf8)
+        func encode(_ text: String) -> String {
+            var bytes: [UInt8] = []
+            for byte in text.utf8 {
+                if unreserved.contains(byte) {
+                    bytes.append(byte)
+                } else {
+                    bytes.append(UInt8(ascii: "%"))
+                    bytes.append(hex[Int(byte >> 4)])
+                    bytes.append(hex[Int(byte & 15)])
+                }
+            }
+            return String(decoding: bytes, as: UTF8.self)
+        }
+        let fields = params.map { key, value in "\(encode(key))=\(encode(value))" }
+        return Data(fields.joined(separator: "&").utf8)
     }
 }
 
@@ -335,14 +344,15 @@ private final class LoopbackOAuthServer: @unchecked Sendable {
     private func handle(_ connection: NWConnection) {
         connection.start(queue: queue)
         connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] data, _, _, _ in
-            defer { connection.cancel() }
             guard let self, let data,
                 let requestLine = String(data: data, encoding: .utf8)?.components(separatedBy: "\r\n").first
             else {
+                connection.cancel()
                 return
             }
             let parts = requestLine.components(separatedBy: " ")
             guard parts.count >= 2, let components = URLComponents(string: "http://127.0.0.1\(parts[1])") else {
+                connection.cancel()
                 return
             }
             var queryMap: [String: String] = [:]
@@ -353,7 +363,8 @@ private final class LoopbackOAuthServer: @unchecked Sendable {
                 "<html><body style='font-family:-apple-system;padding:32px'><h2>Seda connected</h2><p>You can close this tab and return to Seda.</p></body></html>"
             let response =
                 "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(html.utf8.count)\r\nConnection: close\r\n\r\n\(html)"
-            connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in })
+            // Keep the connection alive until Network has processed the entire response.
+            connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
 
             if let pending = self.continuation {
                 self.continuation = nil
