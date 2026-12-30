@@ -7,7 +7,7 @@ import os
 
 struct CoordinatorTests {
     private final class Mic: NSObject, MicrophoneInput {
-        let micFormat = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+        var micFormat = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
         var receive: (@Sendable (AVAudioPCMBuffer) -> Void)?
         var starts = 0
         var stops = 0
@@ -33,8 +33,10 @@ struct CoordinatorTests {
 
     private struct SystemTap: SystemAudioTap {
         let fail: Bool
+        let starts = OSAllocatedUnfairLock(initialState: 0)
         let stops = OSAllocatedUnfairLock(initialState: 0)
         func start(onMonoSamples: @escaping @Sendable ([Float]) -> Void) throws {
+            starts.withLock { $0 += 1 }
             if fail { throw AudioCaptureError.tapCreationFailed(-1) }
             onMonoSamples(Array(repeating: 0.125, count: 48000))
         }
@@ -54,6 +56,52 @@ struct CoordinatorTests {
         #expect(mic.stops == 1)
         #expect(mic.receive == nil)
         await #expect(throws: AudioCaptureError.self) { try await session.stop() }
+    }
+
+    @Test("A disconnected mic retries at the same rate without accepting old tap buffers")
+    func disconnectedMic() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let mic = Mic()
+        let tap = SystemTap(fail: false)
+        let session = AudioCaptureCoordinator(audioEngine: mic, systemTap: tap)
+        let good = mic.micFormat
+        var description = good.streamDescription.pointee
+        description.mSampleRate = 0
+        let disconnected = try #require(AVAudioFormat(streamDescription: &description))
+        mic.micFormat = disconnected
+        do {
+            try session.start(outputURL: dir.appendingPathComponent("invalid.m4a"))
+            Issue.record("Started with a disconnected mic")
+            _ = try await session.stop()
+            return
+        } catch AudioCaptureError.micFormatUnavailable {}
+        #expect(mic.receive == nil)
+        #expect(mic.starts == 0)
+        #expect(tap.starts.withLock { $0 } == 0)
+
+        let output = dir.appendingPathComponent("recovered.m4a")
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: good, frameCapacity: 4800))
+        buffer.frameLength = 4800
+        let samples = try #require(buffer.floatChannelData)
+        samples[0].update(repeating: 0.25, count: 4800)
+        mic.micFormat = good
+        try session.start(outputURL: output)
+        let old = try #require(mic.receive)
+        mic.micFormat = disconnected
+        mic.reconnect()
+        #expect(mic.receive == nil)
+        #expect(mic.starts == 1)
+        mic.micFormat = good
+        mic.reconnect()
+        old(buffer)
+        #expect(session.levelSnapshot().micRMS == 0)
+        mic.receive?(buffer)
+        #expect(session.levelSnapshot().micRMS > 0)
+        #expect(mic.starts == 2)
+        #expect(tap.starts.withLock { $0 } == 1)
+        #expect(try await session.stop() == output)
+        #expect(await DualChannelWriter.verifyPlayableAudio(at: output))
     }
 
     @Test("A failed mic reconnect can recover without replacing the system tap")

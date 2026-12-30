@@ -49,7 +49,7 @@ final class AudioCaptureCoordinator: AudioCaptureSession, @unchecked Sendable {
         self.writer = writer
 
         do {
-            try configureAndStartMicEngine()
+            try configureAndStartMicEngine(writer: writer)
         } catch {
             self.writer = nil
             throw error
@@ -61,9 +61,9 @@ final class AudioCaptureCoordinator: AudioCaptureSession, @unchecked Sendable {
             object: audioEngine,
             queue: nil
         ) { [weak self] _ in
-            guard let self, self.writer != nil else { return }
+            guard let self, let writer = self.writer else { return }
             self.stopMic()
-            try? self.configureAndStartMicEngine()
+            try? self.configureAndStartMicEngine(writer: writer)
         }
 
         do {
@@ -77,7 +77,7 @@ final class AudioCaptureCoordinator: AudioCaptureSession, @unchecked Sendable {
         }
     }
 
-    private func configureAndStartMicEngine() throws {
+    private func configureAndStartMicEngine(writer: DualChannelWriter) throws {
         let tapFormat = audioEngine.micFormat
         // A device mid-disconnect can report 0 Hz / 0 channels; installTap raises on that format.
         // The configuration-change observer retries once the device settles.
@@ -85,10 +85,13 @@ final class AudioCaptureCoordinator: AudioCaptureSession, @unchecked Sendable {
             throw AudioCaptureError.micFormatUnavailable
         }
         // Mics can be multi-channel; MicDownmixer takes channel 0 before resampling.
-        self.micDownmixer = MicDownmixer(sourceFormat: tapFormat, targetSampleRate: DualChannelWriter.sampleRate)
+        let downmixer = MicDownmixer(sourceFormat: tapFormat, targetSampleRate: DualChannelWriter.sampleRate)
 
-        audioEngine.installMicTap(format: tapFormat) { [weak self] buffer in
-            guard let self, let writer = self.writer, let downmixer = self.micDownmixer else { return }
+        // A removed tap can still deliver queued buffers after a reconnect or a new recording.
+        // Only this installation owns this downmixer, even when the format stays the same.
+        micDownmixer = downmixer
+        audioEngine.installMicTap(format: tapFormat) { [weak writer, weak downmixer] buffer in
+            guard let writer, let downmixer else { return }
             let mono = downmixer.downmix(buffer)
             if !mono.isEmpty {
                 writer.appendLeft(mono)
