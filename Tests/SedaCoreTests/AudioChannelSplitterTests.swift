@@ -203,7 +203,7 @@ extension AudioChannelSplitterTests {
 }
 
 extension AudioChannelSplitterTests {
-    private func fragmentedPCM(_ lengths: [Int]) throws -> CMBlockBuffer {
+    private func fragmentedPCM(_ lengths: [Int], allocate: Bool = true) throws -> CMBlockBuffer {
         var result: CMBlockBuffer?
         let created = CMBlockBufferCreateEmpty(
             allocator: nil, capacity: UInt32(lengths.count), flags: 0, blockBufferOut: &result)
@@ -213,7 +213,7 @@ extension AudioChannelSplitterTests {
             let status = CMBlockBufferAppendMemoryBlock(
                 block, memoryBlock: nil, length: length, blockAllocator: kCFAllocatorDefault,
                 customBlockSource: nil, offsetToData: 0, dataLength: length,
-                flags: kCMBlockBufferAssureMemoryNowFlag)
+                flags: allocate ? kCMBlockBufferAssureMemoryNowFlag : 0)
             try #require(status == kCMBlockBufferNoErr)
         }
         return block
@@ -230,6 +230,15 @@ extension AudioChannelSplitterTests {
         try #require(status == kCMBlockBufferNoErr)
         try #require(!CMBlockBufferIsRangeContiguous(block, atOffset: 0, length: 16))
         #expect(try AudioChannelSplitter.stereoSamples(block) == expected)
+    }
+
+    @Test("An unallocated stereo frame reports the Core Media copy failure")
+    func unallocatedStereoFrame() throws {
+        let block = try fragmentedPCM([8], allocate: false)
+        let error = STTError.decodingFailed("Cannot read stereo audio (\(kCMBlockBufferUnallocatedBlockErr))")
+        #expect(throws: error) {
+            try AudioChannelSplitter.stereoSamples(block)
+        }
     }
 
     @Test("Empty buffers have no samples and partial stereo frames fail decoding")
