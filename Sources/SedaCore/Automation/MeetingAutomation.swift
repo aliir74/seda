@@ -105,13 +105,18 @@ public protocol MeetingAutomationLaunching: Sendable {
     func launch(meeting: MeetingRecord, settings: MeetingAutomationSettings) async throws -> MeetingAutomationResult
 }
 
+extension String {
+    /// Scan the original template once. Values can themselves contain literal braces.
+    func fillingPlaceholders(_ values: [String: String]) -> String {
+        replacing(/\{\{[a-z_]+\}\}/) { match in
+            let key = String(match.output)
+            return values[key] ?? key
+        }
+    }
+}
+
 /// Builds the agent prompt and the shell command; pure, so the rules are unit tested.
 public enum MeetingAutomationBuilder {
-    static let placeholders = [
-        "{{transcript_path}}", "{{audio_path}}", "{{title}}", "{{date}}",
-        "{{attendees}}", "{{calendar}}", "{{meeting_id}}",
-    ]
-
     /// The custom prompt stays first and verbatim (a slash command only works at the start).
     /// Placeholders are filled in; a prompt with none gets a meeting context block appended.
     public static func prompt(
@@ -120,20 +125,17 @@ public enum MeetingAutomationBuilder {
         timeZone: TimeZone = .current
     ) -> String {
         let values = values(for: meeting, timeZone: timeZone)
-        let usesPlaceholder = placeholders.contains { template.contains($0) }
-        var text = template.trimmingCharacters(in: .whitespacesAndNewlines)
-        for (key, value) in values {
-            text = text.replacingOccurrences(of: key, with: value)
+        let text = template.trimmingCharacters(in: .whitespacesAndNewlines)
+        if values.keys.contains(where: { text.contains($0) }) {
+            return text.fillingPlaceholders(values)
         }
-        guard !usesPlaceholder else { return text }
-
-        let block = [
-            "Meeting: \(values["{{title}}"] ?? "")",
-            "Date: \(values["{{date}}"] ?? "")",
-            "Transcript note: \(values["{{transcript_path}}"] ?? "")",
-            "Audio: \(values["{{audio_path}}"] ?? "")",
-            "Attendees: \(values["{{attendees}}"] ?? "")",
-        ].joined(separator: "\n")
+        let block = """
+            Meeting: {{title}}
+            Date: {{date}}
+            Transcript note: {{transcript_path}}
+            Audio: {{audio_path}}
+            Attendees: {{attendees}}
+            """.fillingPlaceholders(values)
         return text.isEmpty ? block : text + "\n\n" + block
     }
 
@@ -164,9 +166,10 @@ public enum MeetingAutomationBuilder {
 
     /// Fills `{{cwd}}` and `{{prompt_file}}` with single-quoted paths.
     public static func command(template: String, workingDirectory: String, promptFile: String) -> String {
-        template
-            .replacingOccurrences(of: "{{cwd}}", with: shellQuote(workingDirectory))
-            .replacingOccurrences(of: "{{prompt_file}}", with: shellQuote(promptFile))
+        template.fillingPlaceholders([
+            "{{cwd}}": shellQuote(workingDirectory),
+            "{{prompt_file}}": shellQuote(promptFile),
+        ])
     }
 
     /// The `.command` script Terminal runs for the interactive CLIs.

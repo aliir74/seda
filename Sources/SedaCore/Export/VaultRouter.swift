@@ -24,7 +24,6 @@ public struct ResolvedExportTarget: Sendable, Equatable {
     /// Allocate the note and audio together. A second start can have the exact same title and date.
     /// Call immediately before moving the audio, with no suspension until the note is written.
     func availableForRecording(_ record: MeetingRecord) throws -> Self {
-        let fm = FileManager.default
         if let path = record.markdownPath {
             let note = URL(fileURLWithPath: path)
             let audio = record.audioPath.map { URL(fileURLWithPath: $0) }
@@ -38,22 +37,23 @@ public struct ResolvedExportTarget: Sendable, Equatable {
         }
         var candidate = self
         var take = 1
-        while true {
-            let audioTaken =
-                candidate.audioTargetURL.map {
-                    $0.path != record.audioPath && fm.fileExists(atPath: $0.path)
-                } ?? false
-            let note = candidate.markdownURL
-            if !audioTaken {
-                if !fm.fileExists(atPath: note.path) { return candidate }
-                // A user's prep note without a Seda transcript still gets updated in place.
-                let text = try String(contentsOf: note, encoding: .utf8)
-                if !text.contains(MarkdownExporter.transcriptStart) && !text.contains("seda_id:") { return candidate }
-            }
+        let stem = markdownURL.deletingPathExtension().lastPathComponent
+        while try candidate.isTaken(byAnotherRecordingThan: record) {
             take += 1
-            let stem = markdownURL.deletingPathExtension().lastPathComponent
             candidate = usingNote(markdownURL.deletingLastPathComponent().appendingPathComponent("\(stem)-\(take).md"))
         }
+        return candidate
+    }
+
+    private func isTaken(byAnotherRecordingThan record: MeetingRecord) throws -> Bool {
+        let fm = FileManager.default
+        if let audioTargetURL, audioTargetURL.path != record.audioPath, fm.fileExists(atPath: audioTargetURL.path) {
+            return true
+        }
+        guard fm.fileExists(atPath: markdownURL.path) else { return false }
+        // A prep note without a Seda transcript can still be updated in place.
+        let text = try String(contentsOf: markdownURL, encoding: .utf8)
+        return text.contains(MarkdownExporter.transcriptStart) || text.contains("seda_id:")
     }
 
     private func usingNote(_ note: URL) -> Self {
@@ -173,11 +173,9 @@ public struct VaultRouter: Sendable {
         let slug = Self.slugify(meeting.title)
         let safeTitle = Self.sanitizeFilename(meeting.title)
 
-        var rendered =
-            template
-            .replacingOccurrences(of: "{{date}}", with: dateStr)
-            .replacingOccurrences(of: "{{slug}}", with: slug)
-            .replacingOccurrences(of: "{{title}}", with: safeTitle)
+        var rendered = template.fillingPlaceholders([
+            "{{date}}": dateStr, "{{slug}}": slug, "{{title}}": safeTitle,
+        ])
         if !rendered.lowercased().hasSuffix(".md") {
             rendered += ".md"
         }

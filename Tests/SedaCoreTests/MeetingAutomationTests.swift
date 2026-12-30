@@ -219,3 +219,66 @@ struct MeetingAutomationTests {
         #expect(failing.commands.count == 1)
     }
 }
+
+extension MeetingAutomationTests {
+    @Test("Template values stay literal even when they contain another placeholder")
+    func literalTemplateValues() {
+        var meeting = sampleMeeting(markdownPath: "/notes/{{title}}.md")
+        meeting.title = "Discuss {{transcript_path}}"
+        let prompt = MeetingAutomationBuilder.prompt(
+            template: "{{title}} | {{transcript_path}} | {{title}} | {{unknown}}", meeting: meeting, timeZone: utc)
+        #expect(
+            prompt == "Discuss {{transcript_path}} | /notes/{{title}}.md | Discuss {{transcript_path}} | {{unknown}}")
+        let command = MeetingAutomationBuilder.command(
+            template: "tool {{cwd}} {{prompt_file}}", workingDirectory: "/vault/{{prompt_file}}",
+            promptFile: "/tmp/my prompt")
+        #expect(command == "tool '/vault/{{prompt_file}}' '/tmp/my prompt'")
+        meeting.title = "{{date}} notes"
+        #expect(
+            VaultRouter().renderFilename(template: "{{date}} {{title}}", meeting: meeting, timeZone: utc)
+                == "2025-12-10 {{date}} notes.md")
+    }
+}
+
+extension MeetingAutomationTests {
+    @Test("Missing settings keep automation disabled and an omitted recording leaves no audio path")
+    func missingAutomationValues() async throws {
+        let settings = try JSONDecoder().decode(MeetingAutomationSettings.self, from: Data("{}".utf8))
+        #expect(!settings.enabled)
+        var meeting = sampleMeeting(markdownPath: nil)
+        meeting.audioPath = nil
+        let block = MeetingAutomationBuilder.prompt(template: "{{custom}}", meeting: meeting, timeZone: utc)
+        #expect(
+            block == """
+                {{custom}}
+
+                Meeting: 1-1 Reza
+                Date: 2025-12-10 17:00
+                Transcript note:\u{20}
+                Audio: (not kept)
+                Attendees: Ali, Reza
+                """)
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let runner = CapturingRunner()
+        let launcher = MeetingAutomationLauncher(runner: runner, workDirectory: tmp, timeZone: utc)
+        meeting.markdownPath = "/vault/{{prompt_file}}/meeting.md"
+        _ = try await launcher.launch(meeting: meeting, settings: MeetingAutomationSettings(enabled: true))
+        #expect(runner.environments.first?["SEDA_AUDIO_PATH"] == "")
+        #expect(runner.commands.first?.contains("--cwd '/vault/{{prompt_file}}'") == true)
+        let prompt = tmp.appendingPathComponent("\(meeting.id.uuidString)-prompt.txt")
+        #expect(try String(contentsOf: prompt, encoding: .utf8) == "/finish-meeting /vault/{{prompt_file}}/meeting.md")
+    }
+}
+
+extension MeetingAutomationTests {
+    @Test("Blank rule values fall back to the default template and temporary directory")
+    func blankRuleDefaults() {
+        let config = SedaConfig(
+            defaultOutputFolder: " ", defaultFilenameTemplate: "{{title}}",
+            routingRules: [RoutingRule(name: "Fallback", outputFolder: " ", filenameTemplate: " ")])
+        let target = VaultRouter().resolve(meeting: sampleMeeting(), config: config, timeZone: utc)
+        #expect(target.matchedRuleName == "Fallback")
+        #expect(target.markdownURL == FileManager.default.temporaryDirectory.appendingPathComponent("1-1 Reza.md"))
+    }
+}
