@@ -9,17 +9,9 @@ public final class CoreAudioTapCapture: @unchecked Sendable {
     private var aggregateDeviceID: AudioObjectID = kAudioObjectUnknown
     private var ioProcID: AudioDeviceIOProcID?
     private let callbackQueue = DispatchQueue(label: "com.aliirani.seda.coreaudio-tap", qos: .userInteractive)
-    private var converter: AVAudioConverter?
-    private var targetFormat: AVAudioFormat
+    private var converter: TapSampleConverter?
 
-    public init() {
-        self.targetFormat = AVAudioFormat(
-            commonFormat: .pcmFormatFloat32,
-            sampleRate: DualChannelWriter.sampleRate,
-            channels: 1,
-            interleaved: false
-        )!
-    }
+    public init() {}
 
     public func start(onMonoSamples: @escaping @Sendable ([Float]) -> Void) throws {
         var excludedObjects: [AudioObjectID] = []
@@ -64,15 +56,12 @@ public final class CoreAudioTapCapture: @unchecked Sendable {
         }
         self.aggregateDeviceID = createdAggID
 
-        // Query tap stream format for resampling
-        let sourceFormat =
-            Self.readTapFormat(tapID: createdTapID) ?? AVAudioFormat(
-                commonFormat: .pcmFormatFloat32,
-                sampleRate: DualChannelWriter.sampleRate,
-                channels: 2,
-                interleaved: false
-            )!
-        prepareConverter(from: sourceFormat)
+        do {
+            converter = try TapSampleConverter(source: Self.readTapFormat(tapID: createdTapID))
+        } catch {
+            stop()
+            throw error
+        }
 
         var createdIOProcID: AudioDeviceIOProcID?
         let ioStatus = AudioDeviceCreateIOProcIDWithBlock(
@@ -80,8 +69,8 @@ public final class CoreAudioTapCapture: @unchecked Sendable {
             createdAggID,
             callbackQueue
         ) { [weak self] _, inInputData, _, _, _ in
-            guard let self else { return }
-            let samples = self.extractMono48kSamples(from: inInputData, sourceFormat: sourceFormat)
+            guard let converter = self?.converter else { return }
+            let samples = converter.extractMono48kSamples(from: inInputData)
             if !samples.isEmpty {
                 onMonoSamples(samples)
             }
@@ -118,76 +107,6 @@ public final class CoreAudioTapCapture: @unchecked Sendable {
 
     deinit {
         stop()
-    }
-
-    func prepareConverter(from sourceFormat: AVAudioFormat) {
-        converter = AVAudioConverter(from: sourceFormat, to: targetFormat)
-    }
-
-    func extractMono48kSamples(
-        from bufferListPtr: UnsafePointer<AudioBufferList>,
-        sourceFormat: AVAudioFormat
-    ) -> [Float] {
-        let bufferList = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: bufferListPtr))
-        guard let firstBuf = bufferList.first, firstBuf.mDataByteSize > 0, firstBuf.mData != nil else {
-            return []
-        }
-
-        let bytesPerFrame = Int(sourceFormat.streamDescription.pointee.mBytesPerFrame)
-        guard bytesPerFrame > 0, sourceFormat.sampleRate > 0,
-            Int(firstBuf.mDataByteSize).isMultiple(of: bytesPerFrame)
-        else { return [] }
-        let frameCount = AVAudioFrameCount(Int(firstBuf.mDataByteSize) / bytesPerFrame)
-        guard frameCount > 0 else { return [] }
-
-        guard let inputBuffer = AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: frameCount) else {
-            return []
-        }
-        inputBuffer.frameLength = frameCount
-
-        let dstList = UnsafeMutableAudioBufferListPointer(inputBuffer.mutableAudioBufferList)
-        guard bufferList.count == dstList.count else { return [] }
-        for i in dstList.indices {
-            let src = bufferList[i]
-            let dst = dstList[i]
-            guard src.mNumberChannels == dst.mNumberChannels, src.mDataByteSize == dst.mDataByteSize,
-                let srcData = src.mData, let dstData = dst.mData
-            else { return [] }
-            memcpy(dstData, srcData, Int(dst.mDataByteSize))
-        }
-
-        if let converter {
-            let ratio = targetFormat.sampleRate / sourceFormat.sampleRate
-            let outCapacity = AVAudioFrameCount(Double(frameCount) * ratio) + 64
-            guard let outBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outCapacity) else {
-                return []
-            }
-            var error: NSError?
-            var consumed = false
-            converter.convert(to: outBuffer, error: &error) { _, outStatus in
-                if consumed {
-                    outStatus.pointee = .noDataNow
-                    return nil
-                }
-                consumed = true
-                outStatus.pointee = .haveData
-                return inputBuffer
-            }
-            if error == nil, let ch = outBuffer.floatChannelData?[0], outBuffer.frameLength > 0 {
-                return Array(UnsafeBufferPointer(start: ch, count: Int(outBuffer.frameLength)))
-            }
-        }
-
-        // Fallback direct mono downmix if already 48kHz Float32
-        guard sourceFormat.sampleRate == targetFormat.sampleRate, let channels = inputBuffer.floatChannelData
-        else { return [] }
-        let count = Int(sourceFormat.channelCount)
-        let stride = inputBuffer.stride
-        return (0..<Int(frameCount)).map { frame in
-            var sum: Float = 0
-            for channel in 0..<count { sum += channels[channel][frame * stride] }
-            return sum / Float(count)
-        }
     }
 
     private static func translatePIDToProcessObject(pid: pid_t) -> AudioObjectID? {

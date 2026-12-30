@@ -23,28 +23,32 @@ struct AudioCaptureTests {
     @Test("The fallback averages corresponding stereo frames", arguments: [true, false])
     func stereoFallback(interleaved: Bool) throws {
         let buffer = try stereo(interleaved: interleaved)
-        let tap = CoreAudioTapCapture()
-        let mixed = tap.extractMono48kSamples(from: buffer.audioBufferList, sourceFormat: buffer.format)
+        let tap = try TapSampleConverter(source: buffer.format) { _, _ in nil }
+        let mixed = tap.extractMono48kSamples(from: buffer.audioBufferList)
         #expect(mixed == [0.25, 0.375, 0.5])
     }
 
     @Test("The fallback cannot pass off 44.1 kHz samples as 48 kHz")
     func wrongRate() throws {
         let buffer = try stereo(interleaved: false, rate: 44_100)
-        let tap = CoreAudioTapCapture()
-        #expect(tap.extractMono48kSamples(from: buffer.audioBufferList, sourceFormat: buffer.format).isEmpty)
+        #expect(throws: AudioCaptureError.self) { try TapSampleConverter(source: buffer.format) { _, _ in nil } }
+        #expect(throws: AudioCaptureError.self) { try TapSampleConverter(source: nil) }
+        let integer = try #require(
+            AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000, channels: 1, interleaved: false))
+        #expect(throws: AudioCaptureError.self) { try TapSampleConverter(source: integer) { _, _ in nil } }
+        #expect(AudioCaptureError.systemFormatUnavailable.errorDescription?.contains("system audio") == true)
     }
 
     @Test("Empty buffers and a short second channel cannot inject uninitialized samples")
     func incompleteChannels() throws {
         let buffer = try stereo(interleaved: false)
-        let tap = CoreAudioTapCapture()
+        let tap = try TapSampleConverter(source: buffer.format) { _, _ in nil }
         let pointer = buffer.mutableAudioBufferList
         let data = UnsafeMutableAudioBufferListPointer(pointer)
         data[1].mDataByteSize = 4
-        #expect(tap.extractMono48kSamples(from: UnsafePointer(pointer), sourceFormat: buffer.format).isEmpty)
+        #expect(tap.extractMono48kSamples(from: UnsafePointer(pointer)).isEmpty)
         data[0].mDataByteSize = 0
-        #expect(tap.extractMono48kSamples(from: UnsafePointer(pointer), sourceFormat: buffer.format).isEmpty)
+        #expect(tap.extractMono48kSamples(from: UnsafePointer(pointer)).isEmpty)
     }
 
     @Test("Pausing an idle engine does not start capture")
@@ -65,17 +69,14 @@ extension AudioCaptureTests {
         buffer.frameLength = 4410
         let samples = try #require(buffer.floatChannelData?[0])
         samples.update(repeating: 0.25, count: 4410)
-        let tap = CoreAudioTapCapture()
-        tap.prepareConverter(from: format)
+        let tap = try TapSampleConverter(source: format)
         // Streaming conversion buffers part of a packet across calls. Check one second of input.
         var output = [Float]()
         for _ in 0..<10 {
-            output += tap.extractMono48kSamples(from: buffer.audioBufferList, sourceFormat: format)
+            output += tap.extractMono48kSamples(from: buffer.audioBufferList)
         }
         try #require(abs(output.count - 48_000) < 480)
         #expect(abs(output[2000] - 0.25) < 0.001)
-        tap.stop()
-        #expect(tap.extractMono48kSamples(from: buffer.audioBufferList, sourceFormat: format).isEmpty)
     }
 
     private final class Session: AudioCaptureSession {

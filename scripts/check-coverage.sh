@@ -38,7 +38,7 @@ data = json.loads(raw)
 files = data["data"][0]["files"]
 
 hardware_shims = {
-    "Sources/SedaCore/Audio/AudioCaptureEngine.swift",
+    "Sources/SedaCore/Audio/AudioCaptureCoordinator.swift",
     "Sources/SedaCore/Audio/CoreAudioTapCapture.swift",
 }
 

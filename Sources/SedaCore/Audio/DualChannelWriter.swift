@@ -11,6 +11,7 @@ public enum AudioCaptureError: Error, LocalizedError {
     case ioProcFailed(OSStatus)
     case engineAlreadyRunning
     case notRecording
+    case systemFormatUnavailable
     case micFormatUnavailable
 
     public var errorDescription: String? {
@@ -22,6 +23,7 @@ public enum AudioCaptureError: Error, LocalizedError {
         case .ioProcFailed(let status): return "Core Audio IOProc failed (OSStatus \(status))"
         case .engineAlreadyRunning: return "Audio capture engine is already running"
         case .notRecording: return "Audio capture engine is not recording"
+        case .systemFormatUnavailable: return "Cannot read or convert the system audio format."
         case .micFormatUnavailable: return "Microphone reported no usable audio format (0 Hz)."
         }
     }
