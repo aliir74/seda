@@ -84,6 +84,19 @@ struct PCMEncoding: Sendable {
     var buffer: @Sendable (ArraySlice<Float>, AVAudioFormat, Int64) -> CMSampleBuffer? = {
         PCMFrames.buffer($0, format: $1, startFrame: $2)
     }
+
+    func stereoBuffer(left: [Float], right: [Float], format: AVAudioFormat, startFrame: Int64) -> CMSampleBuffer? {
+        let frameCount = left.count
+        guard frameCount > 0, right.count == frameCount else { return nil }
+
+        var interleaved = [Float](repeating: 0, count: frameCount * 2)
+        for i in 0..<frameCount {
+            interleaved[i * 2] = left[i]
+            interleaved[i * 2 + 1] = right[i]
+        }
+
+        return buffer(interleaved[interleaved.indices], format, startFrame)
+    }
 }
 
 struct JournalIO: Sendable {
@@ -232,8 +245,7 @@ public final class DualChannelWriter: @unchecked Sendable {
     }
 
     public func appendLeft(_ samples: [Float]) {
-        guard !samples.isEmpty else { return }
-        let rms = Self.computeRMS(samples)
+        guard let rms = Self.computeRMS(samples) else { return }
         let shouldDrain = state.withLock { s -> Bool in
             guard !s.paused, !s.isClosed else { return false }
             if s.discardLeft {
@@ -251,8 +263,7 @@ public final class DualChannelWriter: @unchecked Sendable {
     }
 
     public func appendRight(_ samples: [Float]) {
-        guard !samples.isEmpty else { return }
-        let rms = Self.computeRMS(samples)
+        guard let rms = Self.computeRMS(samples) else { return }
         let shouldDrain = state.withLock { s -> Bool in
             guard !s.paused, !s.isClosed else { return false }
             if s.discardRight {
@@ -414,8 +425,8 @@ public final class DualChannelWriter: @unchecked Sendable {
             }
 
             guard
-                let sampleBuffer = makeStereoSampleBuffer(
-                    left: chunk.left, right: chunk.right, startFrame: chunk.startFrame)
+                let sampleBuffer = pcm.stereoBuffer(
+                    left: chunk.left, right: chunk.right, format: pcmFormat, startFrame: chunk.startFrame)
             else {
                 encodingFailed = true
                 continue
@@ -473,21 +484,8 @@ public final class DualChannelWriter: @unchecked Sendable {
         }
     }
 
-    private func makeStereoSampleBuffer(left: [Float], right: [Float], startFrame: Int64) -> CMSampleBuffer? {
-        let frameCount = left.count
-        guard frameCount > 0 else { return nil }
-
-        var interleaved = [Float](repeating: 0, count: frameCount * 2)
-        for i in 0..<frameCount {
-            interleaved[i * 2] = left[i]
-            interleaved[i * 2 + 1] = right[i]
-        }
-
-        return pcm.buffer(interleaved[...], pcmFormat, startFrame)
-    }
-
-    private static func computeRMS(_ samples: [Float]) -> Float {
-        guard !samples.isEmpty else { return 0 }
+    private static func computeRMS(_ samples: [Float]) -> Float? {
+        guard !samples.isEmpty else { return nil }
         var sum: Float = 0
         for s in samples { sum += s * s }
         return sqrt(sum / Float(samples.count))
@@ -496,7 +494,30 @@ public final class DualChannelWriter: @unchecked Sendable {
 
 // Core Media owns a copy so the encoder can retain it past the Swift slice's lifetime.
 enum PCMFrames {
-    static func buffer(_ samples: ArraySlice<Float>, format: AVAudioFormat, startFrame: Int64) -> CMSampleBuffer? {
+    // Keep the status and out parameter separate: a failed operation must never
+    // pass a partially populated buffer to the next stage.
+    struct Operations {
+        var allocate: (Int, inout CMBlockBuffer?) -> OSStatus = { count, block in
+            CMBlockBufferCreateWithMemoryBlock(
+                allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: count,
+                blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0,
+                dataLength: count, flags: 0, blockBufferOut: &block)
+        }
+        var copy: (UnsafeRawBufferPointer, CMBlockBuffer) -> OSStatus = { bytes, block in
+            CMBlockBufferReplaceDataBytes(
+                with: bytes.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: bytes.count)
+        }
+        var makeSample: (CMBlockBuffer, AVAudioFormat, Int, CMTime, inout CMSampleBuffer?) -> OSStatus = {
+            block, format, count, time, result in
+            CMAudioSampleBufferCreateReadyWithPacketDescriptions(
+                allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format.formatDescription,
+                sampleCount: count, presentationTimeStamp: time, packetDescriptions: nil, sampleBufferOut: &result)
+        }
+    }
+
+    static func buffer(
+        _ samples: ArraySlice<Float>, format: AVAudioFormat, startFrame: Int64, operations: Operations = Operations()
+    ) -> CMSampleBuffer? {
         let channels = Int(format.channelCount)
         guard format.commonFormat == .pcmFormatFloat32, channels == 1 || (channels == 2 && format.isInterleaved),
             !samples.isEmpty, samples.count.isMultiple(of: channels),
@@ -505,22 +526,14 @@ enum PCMFrames {
 
         let byteCount = samples.count * MemoryLayout<Float>.size
         var block: CMBlockBuffer?
-        let created = CMBlockBufferCreateWithMemoryBlock(
-            allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: byteCount,
-            blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0,
-            dataLength: byteCount, flags: 0, blockBufferOut: &block)
-        guard created == kCMBlockBufferNoErr, let block else { return nil }
-        let copied = samples.withUnsafeBytes { bytes in
-            CMBlockBufferReplaceDataBytes(
-                with: bytes.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: byteCount)
-        }
+        guard operations.allocate(byteCount, &block) == kCMBlockBufferNoErr, let block else { return nil }
+        let copied = samples.withUnsafeBytes { operations.copy($0, block) }
         guard copied == kCMBlockBufferNoErr else { return nil }
 
         var result: CMSampleBuffer?
-        let status = CMAudioSampleBufferCreateReadyWithPacketDescriptions(
-            allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format.formatDescription,
-            sampleCount: samples.count / channels, presentationTimeStamp: CMTime(value: startFrame, timescale: scale),
-            packetDescriptions: nil, sampleBufferOut: &result)
+        let status = operations.makeSample(
+            block, format, samples.count / channels,
+            CMTime(value: startFrame, timescale: scale), &result)
         return status == noErr ? result : nil
     }
 }

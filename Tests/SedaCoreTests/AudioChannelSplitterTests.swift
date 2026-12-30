@@ -279,6 +279,56 @@ extension AudioChannelSplitterTests {
         #expect(actual == [0.25, -0.25, 0.5, -0.5])
     }
 
+    @Test("Stereo encoding requires a complete pair for each frame")
+    func stereoFramePairs() throws {
+        let pcm = PCMEncoding()
+        let format = try #require(pcm.format(48_000, 2, true))
+        for (left, right): ([Float], [Float]) in [([], []), ([1], []), ([1], [2, 3])] {
+            #expect(pcm.stereoBuffer(left: left, right: right, format: format, startFrame: 0) == nil)
+        }
+        let sample = try #require(pcm.stereoBuffer(left: [1, 0.5], right: [-1, -0.5], format: format, startFrame: 7))
+        #expect(CMSampleBufferGetPresentationTimeStamp(sample) == CMTime(value: 7, timescale: 48_000))
+        let block = try #require(CMSampleBufferGetDataBuffer(sample))
+        #expect(try AudioChannelSplitter.stereoSamples(block) == [1, -1, 0.5, -0.5])
+    }
+
+    enum MediaFailure: CaseIterable, Sendable {
+        case allocation, missingBlock, copy, sample
+    }
+
+    @Test("Core Media errors stop encoding even when an output was populated", arguments: MediaFailure.allCases)
+    func mediaFailure(failure: MediaFailure) throws {
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        let system = PCMFrames.Operations()
+        var ops = system
+        var stages: [String] = []
+        ops.allocate = { count, block in
+            stages.append("allocate")
+            if failure == .missingBlock { return noErr }
+            let status = system.allocate(count, &block)
+            #expect(status == noErr)
+            #expect(block != nil)
+            return failure == .allocation ? -1 : status
+        }
+        ops.copy = { bytes, block in
+            stages.append("copy")
+            return failure == .copy ? -1 : system.copy(bytes, block)
+        }
+        ops.makeSample = { block, format, count, time, sample in
+            stages.append("sample")
+            let status = system.makeSample(block, format, count, time, &sample)
+            #expect(status == noErr)
+            #expect(sample != nil)
+            return -1
+        }
+        #expect(PCMFrames.buffer([0.5, -0.5], format: format, startFrame: 0, operations: ops) == nil)
+        switch failure {
+        case .allocation, .missingBlock: #expect(stages == ["allocate"])
+        case .copy: #expect(stages == ["allocate", "copy"])
+        case .sample: #expect(stages == ["allocate", "copy", "sample"])
+        }
+    }
+
     @Test("PCM encoding rejects empty, incomplete, planar stereo and mismatched sample formats")
     func invalidPCMFrames() throws {
         let stereo = try #require(
