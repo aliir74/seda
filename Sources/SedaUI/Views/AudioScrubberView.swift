@@ -2,6 +2,19 @@
 import SwiftUI
 
 @MainActor
+protocol ReviewAudioPlaying: AnyObject {
+    var duration: TimeInterval { get }
+    var currentTime: TimeInterval { get set }
+    var isPlaying: Bool { get }
+    func prepareToPlay() -> Bool
+    func play() -> Bool
+    func pause()
+    func stop()
+}
+
+extension AVAudioPlayer: ReviewAudioPlaying {}
+
+@MainActor
 @Observable
 final class AudioPlayerController {
     var isPlaying: Bool = false
@@ -9,9 +22,14 @@ final class AudioPlayerController {
     var duration: TimeInterval = 0
     var hasAudioFile: Bool = false
 
-    private var player: AVAudioPlayer?
+    private let open: (URL) throws -> any ReviewAudioPlaying
+    private var player: (any ReviewAudioPlaying)?
     private var timer: Timer?
     private var loadedPath: String?
+
+    init(open: @escaping (URL) throws -> any ReviewAudioPlaying = { try AVAudioPlayer(contentsOf: $0) }) {
+        self.open = open
+    }
 
     func load(audioPath: String?, fallbackDuration: TimeInterval) {
         if player != nil, loadedPath == audioPath {
@@ -27,8 +45,8 @@ final class AudioPlayerController {
             return
         }
         do {
-            let p = try AVAudioPlayer(contentsOf: URL(fileURLWithPath: audioPath))
-            p.prepareToPlay()
+            let p = try open(URL(fileURLWithPath: audioPath))
+            _ = p.prepareToPlay()
             loadedPath = audioPath
             player = p
             duration = p.duration > 0 ? p.duration : fallbackDuration
@@ -44,10 +62,10 @@ final class AudioPlayerController {
             player.pause()
             isPlaying = false
             timer?.invalidate()
+            timer = nil
         } else {
-            player.play()
-            isPlaying = true
-            startTimer()
+            isPlaying = player.play()
+            if isPlaying { startTimer() }
         }
     }
 
@@ -69,13 +87,18 @@ final class AudioPlayerController {
 
     private func startTimer() {
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, let player = self.player else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] tick in
+            // scheduledTimer runs on the main run loop where we created it.
+            MainActor.assumeIsolated {
+                guard let self, let player = self.player else {
+                    tick.invalidate()
+                    return
+                }
                 self.currentTime = player.currentTime
                 if !player.isPlaying {
                     self.isPlaying = false
-                    self.timer?.invalidate()
+                    tick.invalidate()
+                    self.timer = nil
                 }
             }
         }

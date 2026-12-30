@@ -8,9 +8,68 @@ import Testing
 
 @MainActor
 struct AudioPlayerLifecycleTests {
-    private func writeSilence(to file: URL) throws {
+    private final class Playback: ReviewAudioPlaying {
+        var duration: TimeInterval = 0
+        var currentTime: TimeInterval = 0
+        var isPlaying = false
+        var canPlay = false
+        func prepareToPlay() -> Bool { true }
+        func play() -> Bool {
+            isPlaying = canPlay
+            return isPlaying
+        }
+        func pause() { isPlaying = false }
+        func stop() { isPlaying = false }
+    }
+
+    @Test func failedStartAndPlaybackCompletion() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try writeSilence(to: url)
+        let audio = Playback()
+        let player = AudioPlayerController { _ in audio }
+        defer { player.stop() }
+        player.load(audioPath: url.path, fallbackDuration: 0)
+        player.load(audioPath: url.path, fallbackDuration: 10)
+        #expect(player.duration == 10)
+        player.togglePlayPause()
+        #expect(!player.isPlaying)
+        audio.canPlay = true
+        player.togglePlayPause()
+        #expect(player.isPlaying)
+        #expect(audio.isPlaying)
+        let snapshot = url.deletingPathExtension().appendingPathExtension("png")
+        defer { try? FileManager.default.removeItem(at: snapshot) }
+        SedaSnapshotRenderer.renderView(
+            AudioScrubberView(player: player, seed: UUID()),
+            size: NSSize(width: 520, height: 54), to: snapshot)
+        #expect(FileManager.default.fileExists(atPath: snapshot.path))
+        player.togglePlayPause()
+        #expect(!player.isPlaying)
+        #expect(!audio.isPlaying)
+        player.togglePlayPause()
+        #expect(player.isPlaying)
+        #expect(audio.isPlaying)
+        audio.currentTime = 4
+        for _ in 0..<100 {
+            if player.currentTime == 4 { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(player.currentTime == 4)
+        #expect(player.isPlaying)
+        audio.currentTime = 10
+        audio.isPlaying = false
+        for _ in 0..<100 {
+            if !player.isPlaying { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(!player.isPlaying)
+        #expect(player.currentTime == 10)
+    }
+
+    private func writeSilence(to file: URL, frames: AVAudioFrameCount = 2000) throws {
         let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1))
-        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 2000))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
         buffer.frameLength = buffer.frameCapacity
         let samples = try #require(buffer.floatChannelData)
         samples[0].update(repeating: 0, count: Int(buffer.frameLength))
@@ -92,10 +151,22 @@ struct AudioPlayerLifecycleTests {
         meeting.status = .failed
         render()
         #expect(player.currentTime == 0.1)
+        let exported = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
+        defer { try? FileManager.default.removeItem(at: exported) }
+        try writeSilence(to: exported, frames: 4000)
+        meeting.audioPath = exported.path
+        render()
+        #expect(player.hasAudioFile)
+        #expect(abs(player.duration - 0.5) < 0.001)
+        #expect(player.currentTime == 0)
         meeting.audioPath = nil
         render()
         #expect(!player.hasAudioFile)
         #expect(player.currentTime == 0)
+        #expect(player.duration == 7)
+        meeting = MeetingRecord(title: "Another meeting", startedAt: Date(), durationSeconds: 25, status: .failed)
+        render()
+        #expect(player.duration == 25)
         meeting.audioPath = url.path
         render()
         #expect(player.hasAudioFile)
