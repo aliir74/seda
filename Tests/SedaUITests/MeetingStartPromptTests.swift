@@ -1,5 +1,6 @@
 import Foundation
 import SedaCore
+import SwiftUI
 import Testing
 
 @testable import SedaUI
@@ -125,5 +126,53 @@ struct MeetingStartPromptTests {
         await state.handleDetectorAction(.promptAdHocCall(bundleId: "com.google.Chrome"))
         await state.handleDetectorAction(.clearPrompt)
         #expect(state.meetingReminder.panel === expired)
+    }
+}
+
+extension MeetingStartPromptTests {
+    @MainActor
+    @Test("Only the current reminder can start, decline, or close a scheduled meeting")
+    func reminderActions() async throws {
+        try #require(!SedaNotifications.isRunningInsideAppBundle)
+        let state = AppState(isDemoMode: true)
+        defer {
+            state.meetingReminder.dismiss()
+            if state.isRecording { state.stopRecording() }
+        }
+        func reminder() throws -> MeetingReminderView {
+            let panel = try #require(state.meetingReminder.panel)
+            let host = try #require(panel.contentView as? NSHostingView<MeetingReminderView>)
+            #expect(host.acceptsFirstMouse(for: nil))
+            #expect(!panel.isVisible)
+            return host.rootView
+        }
+        await state.handleDetectorAction(.promptScheduledRecording(Self.event))
+        let original = try reminder()
+        #expect(original.title == Self.event.title)
+        await state.handleDetectorAction(.expireScheduledPrompt)
+        let expired = try reminder()
+        #expect(expired.expired)
+        expired.dismiss()
+        #expect(state.meetingReminder.panel == nil)
+
+        await state.handleDetectorAction(.promptScheduledRecording(Self.event))
+        let current = try reminder()
+        let panel = try #require(state.meetingReminder.panel)
+        expired.dismiss()
+        #expect(state.meetingReminder.panel === panel)
+        original.record()
+        original.dismiss()
+        #expect(!state.isRecording)
+        #expect(state.scheduledPromptEvent == Self.event)
+        current.dismiss()
+        #expect(state.scheduledPromptEvent == nil)
+        #expect(state.meetingReminder.panel == nil)
+        try #require(!state.isRecording)
+
+        await state.handleDetectorAction(.promptScheduledRecording(Self.event))
+        try reminder().record()
+        #expect(state.isRecording)
+        #expect(state.activeMeetingRecord?.calendarEvent == Self.event)
+        #expect(state.meetingReminder.panel == nil)
     }
 }

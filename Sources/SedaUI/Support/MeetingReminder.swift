@@ -6,15 +6,23 @@ import SwiftUI
 @MainActor
 final class MeetingReminder {
     private(set) var panel: NSPanel?
+    private var currentID: UUID?
 
     func show(_ event: CalendarEventContext, in state: AppState, expired: Bool = false) {
         dismiss()
+        // A delayed click must not act on a replacement panel, even for the same event.
+        let id = UUID()
+        currentID = id
         let view = MeetingReminderView(
             title: event.title,
             expired: expired,
-            record: { [weak state] in state?.acceptScheduledPrompt(eventId: event.eventId) },
+            record: { [weak state, weak self] in
+                guard self?.currentID == id, !expired else { return }
+                state?.acceptScheduledPrompt(eventId: event.eventId)
+            },
             dismiss: { [weak state, weak self] in
-                if expired { self?.dismiss() } else { state?.declineScheduledPrompt(eventId: event.eventId) }
+                guard let self, currentID == id else { return }
+                if expired { self.dismiss() } else { state?.declineScheduledPrompt(eventId: event.eventId) }
             }
         )
         let host = ReminderHost(rootView: view)
@@ -37,6 +45,7 @@ final class MeetingReminder {
     }
 
     func dismiss() {
+        currentID = nil
         panel?.orderOut(nil)
         panel = nil
     }
