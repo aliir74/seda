@@ -99,6 +99,28 @@ private final class MockAutomationLauncher: MeetingAutomationLaunching, @uncheck
     }
 }
 
+@MainActor
+private final class NoteWorkspaceSpy: MeetingNoteWorkspace {
+    var handler: URL?
+    var lookups: [URL] = []
+    var opened: [URL] = []
+    var selections: [[URL]] = []
+
+    func urlForApplication(toOpen url: URL) -> URL? {
+        lookups.append(url)
+        return handler
+    }
+
+    func open(_ url: URL) -> Bool {
+        opened.append(url)
+        return true
+    }
+
+    func activateFileViewerSelecting(_ urls: [URL]) {
+        selections.append(urls)
+    }
+}
+
 @Suite("AppState unit and interaction tests")
 struct SedaUIAppStateTests {
     @MainActor
@@ -391,11 +413,6 @@ struct SedaUIAppStateTests {
         state.dismissAdHocPrompt()
         #expect(state.adHocPromptBundleId == nil)
 
-        // Obsidian strict percent-encoding (spaces, slashes, Persian)
-        let url = AppState.obsidianOpenURL(for: "/Users/ali/Vault26/Projects/OVOU Meetings/جلسه ۱.md")
-        #expect(url?.absoluteString.hasPrefix("obsidian://open?path=%2FUsers%2Fali%2F") == true)
-        #expect(url?.absoluteString.contains(" ") == false)
-
         // Bootstrap with a simulated interrupted .seda-pcm journal in staging
         let stagingDir = tmp.appendingPathComponent("staging")
         try FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
@@ -659,5 +676,36 @@ extension SedaUIAppStateTests {
         #expect(remaining == [first])
         let fallback = router.resolve(meeting: meeting, config: state.config)
         #expect(fallback.markdownURL.deletingLastPathComponent().path == first.outputFolder)
+    }
+}
+
+extension SedaUIAppStateTests {
+    @MainActor
+    @Test("Open a meeting note as one encoded Obsidian path or reveal the original file in Finder")
+    func openMeetingNote() throws {
+        let state = AppState(isDemoMode: true)
+        let workspace = NoteWorkspaceSpy()
+        var meeting = MeetingRecord(title: "Fixture", startedAt: Date())
+        state.openInObsidian(meeting, workspace: workspace)
+        #expect(workspace.lookups.isEmpty)
+        #expect(workspace.opened.isEmpty)
+        #expect(workspace.selections.isEmpty)
+
+        let path = "/Vault/جلسه ۱/Notes + 50% & #1?.md"
+        meeting.markdownPath = path
+        state.openInObsidian(meeting, workspace: workspace)
+        #expect(workspace.selections == [[URL(fileURLWithPath: path)]])
+        #expect(workspace.opened.isEmpty)
+
+        workspace.handler = URL(fileURLWithPath: "/Applications/Obsidian.app")
+        state.openInObsidian(meeting, workspace: workspace)
+        let url = try #require(workspace.opened.first)
+        #expect(workspace.opened == [url])
+        #expect(workspace.lookups == [url, url])
+        #expect(workspace.selections.count == 1)
+        #expect(url.absoluteString.hasPrefix("obsidian://open?path=%2FVault%2F"))
+        #expect(url.absoluteString.hasSuffix("%2FNotes%20%2B%2050%25%20%26%20%231%3F.md"))
+        let components = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        #expect(components.queryItems == [URLQueryItem(name: "path", value: path)])
     }
 }

@@ -5,6 +5,15 @@ import Observation
 import SedaCore
 
 @MainActor
+protocol MeetingNoteWorkspace {
+    func urlForApplication(toOpen url: URL) -> URL?
+    func open(_ url: URL) -> Bool
+    func activateFileViewerSelecting(_ urls: [URL])
+}
+
+extension NSWorkspace: MeetingNoteWorkspace {}
+
+@MainActor
 @Observable
 public final class AppState {
     public var config: SedaConfig = SedaConfig() {
@@ -368,19 +377,13 @@ public final class AppState {
         }
     }
 
-    func openInObsidian(_ meeting: MeetingRecord) {
-        guard let mdPath = meeting.markdownPath else { return }
-        // Strictly percent-encode `/`, spaces, and Persian characters for `obsidian://open?path=...`
-        var allowed = CharacterSet.alphanumerics
-        allowed.insert(charactersIn: "-._~")
-        if let encoded = mdPath.addingPercentEncoding(withAllowedCharacters: allowed),
-            let url = URL(string: "obsidian://open?path=\(encoded)"),
-            NSWorkspace.shared.urlForApplication(toOpen: url) != nil
-        {
-            NSWorkspace.shared.open(url)
+    func openInObsidian(_ meeting: MeetingRecord, workspace: any MeetingNoteWorkspace = NSWorkspace.shared) {
+        guard let path = meeting.markdownPath else { return }
+        if let url = Self.obsidianOpenURL(for: path), workspace.urlForApplication(toOpen: url) != nil {
+            _ = workspace.open(url)
             return
         }
-        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: mdPath)])
+        workspace.activateFileViewerSelecting([URL(fileURLWithPath: path)])
     }
 
     public func activateAppForWindow() {
