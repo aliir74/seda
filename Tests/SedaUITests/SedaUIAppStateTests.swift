@@ -31,6 +31,7 @@ private actor MockAudioCapture: AudioCapturing {
         isRecording = true
     }
 
+    func loseOutput() { lastOutputURL = nil }
     func setPaused(_ paused: Bool) {}
     func currentLevels() async -> AudioLevelSnapshot {
         AudioLevelSnapshot(micRMS: 0.1, systemRMS: 0.1, durationSeconds: 12)
@@ -137,10 +138,54 @@ struct SedaUIAppStateTests {
         #expect(state.meetings.first?.status == .synced)
         #expect(state.meetings.first?.markdownPath != nil)
 
-        // Trigger wrapper methods too
+        let previous = try #require(state.meetings.first?.id)
+        state.retranscribe(meetingId: UUID())
+        for _ in 0..<150 {
+            if state.statusBannerMessage?.hasPrefix("Re-transcribe failed:") == true { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(state.statusBannerMessage == "Re-transcribe failed: " + STTError.emptyAudio.localizedDescription)
+        #expect(state.meetings.first?.id == previous)
+        state.statusBannerMessage = nil
+
+        // An old notification must not stop the new recording.
         state.adHocPromptBundleId = "com.google.Chrome"
         state.acceptAdHocPrompt()
         #expect(state.adHocPromptBundleId == nil)
+        for _ in 0..<150 {
+            if state.isRecording { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let current = try #require(state.activeMeetingRecord?.id)
+        #expect(current != previous)
+        state.stopRecording(ifRecordingId: previous.uuidString)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(state.activeMeetingRecord?.id == current)
+        #expect(await mockAudio.isRecording)
+        state.stopRecording(ifRecordingId: current.uuidString)
+        for _ in 0..<250 {
+            if state.meetings.contains(where: { $0.id == current && $0.status == .synced }) { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(!state.isRecording)
+        #expect(await !mockAudio.isRecording)
+        #expect(state.meetings.filter { $0.status == .synced }.count == 2)
+
+        // A missing audio file must persist a failed record, never a successful export.
+        state.startManualRecording()
+        for _ in 0..<150 {
+            if state.isRecording { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let interrupted = try #require(state.activeMeetingRecord?.id)
+        await mockAudio.loseOutput()
+        await state.endCaptureAndProcess()
+        let failed = try #require(try await store.load(id: interrupted))
+        #expect(failed.status == .failed)
+        #expect(failed.lastError == AudioCaptureError.notRecording.localizedDescription)
+        #expect(failed.markdownPath == nil)
+        #expect(state.statusBannerMessage == "Recording failed: " + AudioCaptureError.notRecording.localizedDescription)
+        #expect(!state.isRecording)
 
         // invalid_grant marks account needsReauth = true
         let expiredHTTP = StubCalHTTP(invalidGrant: true)
