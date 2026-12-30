@@ -125,6 +125,7 @@ extension SpeakerPartLabelTests {
         let prior = Edit.presentation(source, meeting: meeting, mapping: original)
         #expect(prior.wrappedValue)
         let old = Edit.editor(source, meeting: meeting, mapping: original)
+        let delayed = Edit.saveAction(old, in: state, name: "Old attendee")
         old.name.wrappedValue = "Initial"
         #expect(active.name == "Initial")
         active = Edit(meeting: meeting, mapping: replacement)
@@ -133,10 +134,10 @@ extension SpeakerPartLabelTests {
         #expect(!prior.wrappedValue)
         prior.wrappedValue = false
         old.name.wrappedValue = "Delayed"
-        old.wrappedValue.save(in: state, name: "Old attendee")
+        delayed()
         #expect(active.name == "Current")
         #expect(state.selectedMeeting == meeting)
-        current.wrappedValue.save(in: state)
+        Edit.saveAction(current, in: state)()
         let updated = try #require(state.selectedMeeting)
         #expect(
             updated.speakerMappings.map(\.displayName)
@@ -199,6 +200,12 @@ extension SpeakerPartLabelTests {
         clickAll()
         #expect(!visible && edit.name == "Keep")
         state.meetings = [other]
+        #expect(state.selectedMeetingId == meeting.id)
+        #expect(state.selectedMeeting == nil)
+        clickAll()
+        #expect(opened == ["exported.md"])
+        #expect(started == [meeting.id])
+        #expect(!visible && edit.name == "Keep")
         state.selectedMeetingId = other.id
         actions.select()
         clickAll()
@@ -210,5 +217,57 @@ extension SpeakerPartLabelTests {
         demo.meetings = [meeting]
         demo.selectedMeetingId = meeting.id
         ReviewWindowView.Actions(state: demo, id: meeting.id).retranscribe { _ in Issue.record("Started in demo") }()
+    }
+}
+
+extension SpeakerPartLabelTests {
+    @MainActor @Test
+    func refreshedGroup() {
+        let state = AppState(isDemoMode: true)
+        let original = sample()
+        state.selectedMeetingId = original.id
+        var expanded = original
+        expanded.speakerMappings.append(
+            SpeakerMapping(speakerId: "three", displayName: "lee", confidence: 1, source: .manual))
+        var split = original
+        split.speakerMappings[1].displayName = "Sam"
+        var renamed = original
+        renamed.renameSpeakerGroup(containing: "one", to: "Alex")
+        var removed = original
+        removed.speakerMappings.removeFirst()
+        for record in [expanded, split, renamed, removed] {
+            for part in [nil, "two"] {
+                state.meetings = [record]
+                var edit = ReviewWindowView.SpeakerRename(meeting: original, mapping: original.speakerMappings[0])
+                edit.partId = part
+                edit.save(in: state, name: "Stale")
+                #expect(state.selectedMeeting == record)
+                #expect(edit.name.isEmpty)
+            }
+        }
+        state.meetings = [original]
+        state.meetings[0].speakerMappings.reverse()
+        var edit = ReviewWindowView.SpeakerRename(meeting: original, mapping: original.speakerMappings[0])
+        edit.save(in: state, name: "Alex")
+        #expect(state.meetings[0].speakerMappings.map(\.displayName) == ["Lee", "Alex", "Alex"])
+    }
+
+    @Test
+    func persistedGroupChangedBeforeWrite() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = MeetingStore(baseDirectory: root)
+        var record = sample()
+        let prior = record.speakerGroupNames(containing: "one")
+        record.speakerMappings[1].displayName = "Sam"
+        try await store.save(record)
+        let rejected = try await store.updateSpeaker(
+            meetingId: record.id, speakerId: "two", newName: "Stale", onlyThisId: true, expectedGroup: prior)
+        #expect(rejected == nil)
+        #expect(try await store.load(id: record.id)?.speakerMappings == record.speakerMappings)
+        let saved = try await store.updateSpeaker(
+            meetingId: record.id, speakerId: "two", newName: "Alex",
+            expectedGroup: record.speakerGroupNames(containing: "two"))
+        #expect(saved?.speakerMappings[1].displayName == "Alex")
     }
 }

@@ -368,7 +368,10 @@ public final class AppState {
         }
     }
 
-    public func renameSpeaker(meetingId: UUID, speakerId: String, newName: String, onlyThisId: Bool = false) {
+    public func renameSpeaker(
+        meetingId: UUID, speakerId: String, newName: String, onlyThisId: Bool = false,
+        expectedGroup: [String: String]? = nil
+    ) {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
@@ -383,7 +386,8 @@ public final class AppState {
         Task {
             do {
                 if let updated = try await pipeline.renameSpeaker(
-                    meetingId: meetingId, speakerId: speakerId, newName: trimmed, onlyThisId: onlyThisId, config: cfg
+                    meetingId: meetingId, speakerId: speakerId, newName: trimmed, onlyThisId: onlyThisId,
+                    expectedGroup: expectedGroup, config: cfg
                 ) {
                     replaceMeetingInList(updated)
                 }

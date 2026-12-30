@@ -489,9 +489,7 @@ public struct ReviewWindowView: View {
 
             if let attendees = meeting.calendarEvent?.attendees, !attendees.isEmpty {
                 ForEach(attendees) { attendee in
-                    Button {
-                        editor.wrappedValue.save(in: appState, name: attendee.bestName)
-                    } label: {
+                    Button(action: SpeakerRename.saveAction(editor, in: appState, name: attendee.bestName)) {
                         HStack {
                             Text(attendee.bestName)
                             Spacer()
@@ -510,14 +508,10 @@ public struct ReviewWindowView: View {
             HStack {
                 TextField("Custom name", text: editor.name)
                     .textFieldStyle(.roundedBorder)
-                    .onSubmit {
-                        editor.wrappedValue.save(in: appState)
-                    }
-                Button("Save") {
-                    editor.wrappedValue.save(in: appState)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                    .onSubmit(SpeakerRename.saveAction(editor, in: appState))
+                Button("Save", action: SpeakerRename.saveAction(editor, in: appState))
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
             }
         }
         .padding(12)
@@ -529,6 +523,7 @@ public struct ReviewWindowView: View {
         private let session = UUID()
         private var meetingId: UUID?
         private var speakerId: String?
+        private var originalGroup: [String: String] = [:]
         var name = ""
         var partId: String?
 
@@ -537,6 +532,7 @@ public struct ReviewWindowView: View {
         init(meeting: MeetingRecord, mapping: SpeakerMapping) {
             meetingId = meeting.id
             speakerId = mapping.speakerId
+            originalGroup = meeting.speakerGroupNames(containing: mapping.speakerId)
             name = mapping.displayName
         }
 
@@ -573,15 +569,20 @@ public struct ReviewWindowView: View {
         }
 
         @MainActor
+        static func saveAction(_ editor: Binding<Self>, in state: AppState, name: String? = nil) -> () -> Void {
+            { editor.wrappedValue.save(in: state, name: name) }
+        }
+
+        @MainActor
         mutating func save(in state: AppState, name override: String? = nil) {
             defer { self = SpeakerRename() }
             guard let meetingId, let speakerId, let meeting = state.selectedMeeting, meeting.id == meetingId,
-                meeting.speakerMappings.contains(where: { $0.speakerId == speakerId })
+                originalGroup[partId ?? speakerId] != nil,
+                meeting.speakerGroupNames(containing: speakerId) == originalGroup
             else { return }
-            if let partId, !meeting.speakerIdsInGroup(of: speakerId).contains(partId) { return }
             state.renameSpeaker(
                 meetingId: meetingId, speakerId: partId ?? speakerId,
-                newName: override ?? name, onlyThisId: partId != nil)
+                newName: override ?? name, onlyThisId: partId != nil, expectedGroup: originalGroup)
         }
     }
 

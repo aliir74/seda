@@ -330,6 +330,16 @@ public struct MeetingRecord: Codable, Sendable, Equatable, Identifiable {
         }
     }
 
+    /// Compare the edit target independently of ordering and attribution metadata.
+    public func speakerGroupNames(containing speakerId: String) -> [String: String] {
+        let ids = Set(speakerIdsInGroup(of: speakerId))
+        var names: [String: String] = [:]
+        for mapping in speakerMappings where ids.contains(mapping.speakerId) {
+            names[mapping.speakerId] = mapping.displayName
+        }
+        return names
+    }
+
     /// All speaker IDs that share a display name with `speakerId` (including itself).
     public func speakerIdsInGroup(of speakerId: String) -> [String] {
         guard let mapping = speakerMappings.first(where: { $0.speakerId == speakerId }) else {

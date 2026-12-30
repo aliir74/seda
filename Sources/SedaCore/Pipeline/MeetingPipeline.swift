@@ -179,14 +179,15 @@ public actor MeetingPipeline {
         meetingId: UUID,
         speakerId: String,
         newName: String,
-        onlyThisId: Bool = false,
+        onlyThisId: Bool = false, expectedGroup: [String: String]? = nil,
         config: SedaConfig
     ) async throws -> MeetingRecord? {
         guard inProgress.insert(meetingId).inserted else { throw RecordingUpdateError.busy }
         defer { inProgress.remove(meetingId) }
         guard
             let updated = try await store.updateSpeaker(
-                meetingId: meetingId, speakerId: speakerId, newName: newName, onlyThisId: onlyThisId
+                meetingId: meetingId, speakerId: speakerId, newName: newName, onlyThisId: onlyThisId,
+                expectedGroup: expectedGroup
             )
         else {
             return nil
