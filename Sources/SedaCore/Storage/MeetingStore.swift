@@ -36,11 +36,30 @@ public actor MeetingStore {
         try data.write(to: url, options: .atomic)
     }
 
+    private func decodeRecord(_ data: Data) throws -> MeetingRecord {
+        var record = try decoder.decode(MeetingRecord.self, from: data)
+        // The app may have stopped after unlink but before saving the cleared path.
+        // Do not infer deletion from an offline volume or a permission error.
+        guard record.pendingAudioDeletion != nil, !record.pinAudio,
+            record.status == .synced || record.status == .needsReview,
+            record.markdownPath != nil, let path = record.audioPath
+        else { return record }
+        let audio = URL(fileURLWithPath: path)
+        var info = stat()
+        if lstat(path, &info) != 0, errno == ENOENT,
+            FileManager.default.isReadableFile(atPath: audio.deletingLastPathComponent().path)
+        {
+            record.audioPath = nil
+            record.pendingAudioDeletion = nil
+        }
+        return record
+    }
+
     public func load(id: UUID) throws -> MeetingRecord? {
         let url = fileURL(for: id)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let data = try Data(contentsOf: url)
-        return try decoder.decode(MeetingRecord.self, from: data)
+        return try decodeRecord(data)
     }
 
     public func listAll() throws -> [MeetingRecord] {
@@ -54,7 +73,7 @@ public actor MeetingStore {
         var records: [MeetingRecord] = []
         for file in files {
             if let data = try? Data(contentsOf: file),
-                let record = try? decoder.decode(MeetingRecord.self, from: data)
+                let record = try? decodeRecord(data)
             {
                 records.append(record)
             }
