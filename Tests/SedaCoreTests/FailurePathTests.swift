@@ -270,7 +270,13 @@ struct FailurePathTests {
             #expect(await recover().isEmpty)
             let journal = staging.appendingPathComponent("short.\(DualChannelWriter.journalExtension)")
             try Data(count: 100).write(to: journal)
+            let stale = RecordingRecovery.rebuildURL(for: journal)
+            let other = RecordingRecovery.rebuildURL(for: staging.appendingPathComponent("other.seda-pcm"))
+            try Data([1]).write(to: stale)
+            try Data([2]).write(to: other)
             #expect(await recover().isEmpty)
+            #expect(!FileManager.default.fileExists(atPath: stale.path))
+            #expect(try Data(contentsOf: other) == Data([2]))
             #expect(!FileManager.default.fileExists(atPath: journal.path))
             #expect(FileManager.default.fileExists(atPath: note.path))
         }

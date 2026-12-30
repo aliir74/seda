@@ -19,13 +19,14 @@ public struct RecordingRecovery: Sendable {
     }
 
     // A crash can interrupt the writer before its deferred cleanup runs.
-    private static func removeInterruptedRebuilds(for journal: URL, files: [URL]) {
+    private static func removeJournalAndRebuilds(_ journal: URL, files: [URL]) {
         let prefix = rebuildPrefix(for: journal)
         for file in files where file.pathExtension == "m4a" && file.lastPathComponent.hasPrefix(prefix) {
             let suffix = file.deletingPathExtension().lastPathComponent.dropFirst(prefix.count)
             guard UUID(uuidString: String(suffix)) != nil else { continue }
             try? removeSingleFileIfPresent(file)
         }
+        try? removeSingleFileIfPresent(journal)
     }
 
     public static func recoverInterruptedRecordings(
@@ -85,7 +86,7 @@ public struct RecordingRecovery: Sendable {
                 } else {
                     // Need at least 0.1s of stereo Int16 PCM for journal recovery.
                     guard fileSize >= 19_200 else {
-                        try? removeSingleFileIfPresent(journalURL)
+                        removeJournalAndRebuilds(journalURL, files: files)
                         continue
                     }
                     recoveredM4A = stagingDirectory.appendingPathComponent("\(stem)-recovered.m4a")
@@ -110,8 +111,7 @@ public struct RecordingRecovery: Sendable {
 
                 // Keep both originals until the recovered recording can be found in the store.
                 if recoveredM4A != original { try? removeSingleFileIfPresent(original) }
-                removeInterruptedRebuilds(for: journalURL, files: files)
-                try? removeSingleFileIfPresent(journalURL)
+                removeJournalAndRebuilds(journalURL, files: files)
 
                 recovered.append(
                     RecoveredRecording(
