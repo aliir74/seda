@@ -42,23 +42,48 @@ public enum KeychainError: Error, LocalizedError, Equatable {
 }
 
 public struct KeychainStore: SecretStore {
-    public let service: String
+    struct Operations: Sendable {
+        let read: @Sendable (CFDictionary) -> (OSStatus, CFTypeRef?)
+        let update: @Sendable (CFDictionary, CFDictionary) -> OSStatus
+        let add: @Sendable (CFDictionary) -> OSStatus
+        let delete: @Sendable (CFDictionary) -> OSStatus
 
-    public init(service: String = "com.aliirani.seda") {
-        self.service = service
+        static let system = Operations(
+            read: { query in
+                var item: CFTypeRef?
+                let status = SecItemCopyMatching(query, &item)
+                return (status, item)
+            },
+            update: { SecItemUpdate($0, $1) },
+            add: { SecItemAdd($0, nil) },
+            delete: { SecItemDelete($0) })
     }
 
-    public func get(_ key: SecretKey) throws -> String? {
-        let query: [String: Any] = [
+    public let service: String
+    private let operations: Operations
+
+    public init(service: String = "com.aliirani.seda") {
+        self.init(service: service, operations: .system)
+    }
+
+    init(service: String, operations: Operations) {
+        self.service = service
+        self.operations = operations
+    }
+
+    private func query(for key: SecretKey) -> [String: Any] {
+        [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: key.accountName,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
         ]
+    }
 
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
+    public func get(_ key: SecretKey) throws -> String? {
+        var query = query(for: key)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        let (status, item) = operations.read(query as CFDictionary)
         if status == errSecItemNotFound {
             return nil
         }
@@ -72,25 +97,17 @@ public struct KeychainStore: SecretStore {
     }
 
     public func set(_ value: String, for key: SecretKey) throws {
-        guard let data = value.data(using: .utf8) else {
-            throw KeychainError.invalidData
-        }
-
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: key.accountName,
-        ]
-
+        let data = Data(value.utf8)
+        let query = query(for: key)
         let attributes: [String: Any] = [
             kSecValueData as String: data
         ]
 
-        let updateStatus = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        let updateStatus = operations.update(query as CFDictionary, attributes as CFDictionary)
         if updateStatus == errSecItemNotFound {
             var addQuery = query
             addQuery[kSecValueData as String] = data
-            let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
+            let addStatus = operations.add(addQuery as CFDictionary)
             guard addStatus == errSecSuccess else {
                 throw KeychainError.unexpectedStatus(addStatus)
             }
@@ -100,12 +117,7 @@ public struct KeychainStore: SecretStore {
     }
 
     public func delete(_ key: SecretKey) throws {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: key.accountName,
-        ]
-        let status = SecItemDelete(query as CFDictionary)
+        let status = operations.delete(query(for: key) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw KeychainError.unexpectedStatus(status)
         }

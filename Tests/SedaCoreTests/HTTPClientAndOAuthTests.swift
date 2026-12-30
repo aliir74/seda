@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Security
 import Testing
 
 @testable import SedaCore
@@ -425,6 +426,92 @@ extension HTTPClientAndOAuthTests {
         #expect(query == ["state": "first", "empty": ""])
         await #expect(throws: GoogleOAuthError.cancelledOrTimedOut) {
             _ = try await server.waitForCallback(timeoutSeconds: 1)
+        }
+    }
+}
+
+extension HTTPClientAndOAuthTests {
+    @Test("Keychain reads distinguish missing, denied, malformed and valid data")
+    func keychainReadResults() throws {
+        func read(_ status: OSStatus, _ data: Data?) throws -> String? {
+            let operations = KeychainStore.Operations(
+                read: { query in
+                    let fields = query as NSDictionary
+                    #expect(fields[kSecAttrService] as? String == "fixture")
+                    #expect(fields[kSecAttrAccount] as? String == SecretKey.googleClientSecret.accountName)
+                    #expect(fields[kSecReturnData] as? Bool == true)
+                    #expect(fields[kSecMatchLimit] as? String == kSecMatchLimitOne as String)
+                    return (status, data as NSData?)
+                },
+                update: { _, _ in
+                    Issue.record("Unexpected update")
+                    return errSecParam
+                },
+                add: { _ in
+                    Issue.record("Unexpected add")
+                    return errSecParam
+                },
+                delete: { _ in
+                    Issue.record("Unexpected delete")
+                    return errSecParam
+                })
+            return try KeychainStore(service: "fixture", operations: operations).get(.googleClientSecret)
+        }
+        #expect(try read(errSecItemNotFound, nil) == nil)
+        #expect(try read(errSecSuccess, Data("café".utf8)) == "café")
+        #expect(throws: KeychainError.invalidData) { try read(errSecSuccess, nil) }
+        #expect(throws: KeychainError.invalidData) { try read(errSecSuccess, Data([0xff])) }
+        #expect(throws: KeychainError.unexpectedStatus(errSecInteractionNotAllowed)) {
+            try read(errSecInteractionNotAllowed, Data("ignored".utf8))
+        }
+    }
+
+    @Test("Keychain adds only missing items and propagates write and delete failures")
+    func keychainWriteResults() throws {
+        let key = SecretKey.llmAPIKey(.gemini)
+        let bytes = Data("sample-π".utf8)
+        func store(_ status: OSStatus, add: OSStatus = errSecSuccess) -> KeychainStore {
+            let operations = KeychainStore.Operations(
+                read: { _ in
+                    Issue.record("Unexpected read")
+                    return (errSecParam, nil)
+                },
+                update: { query, attributes in
+                    let fields = query as NSDictionary
+                    #expect(fields[kSecAttrAccount] as? String == key.accountName)
+                    #expect(fields[kSecValueData] == nil)
+                    #expect((attributes as NSDictionary)[kSecValueData] as? Data == bytes)
+                    return status
+                },
+                add: { query in
+                    #expect(status == errSecItemNotFound)
+                    let fields = query as NSDictionary
+                    #expect(fields[kSecAttrService] as? String == "fixture")
+                    #expect(fields[kSecAttrAccount] as? String == key.accountName)
+                    #expect(fields[kSecValueData] as? Data == bytes)
+                    return add
+                },
+                delete: { query in
+                    let fields = query as NSDictionary
+                    #expect(fields[kSecAttrService] as? String == "fixture")
+                    #expect(fields[kSecAttrAccount] as? String == key.accountName)
+                    #expect(fields[kSecClass] as? String == kSecClassGenericPassword as String)
+                    return status
+                })
+            return KeychainStore(service: "fixture", operations: operations)
+        }
+        for status in [errSecSuccess, errSecItemNotFound] {
+            try store(status).set("sample-π", for: key)
+            try store(status).delete(key)
+        }
+        #expect(throws: KeychainError.unexpectedStatus(errSecDuplicateItem)) {
+            try store(errSecItemNotFound, add: errSecDuplicateItem).set("sample-π", for: key)
+        }
+        #expect(throws: KeychainError.unexpectedStatus(errSecAuthFailed)) {
+            try store(errSecAuthFailed).set("sample-π", for: key)
+        }
+        #expect(throws: KeychainError.unexpectedStatus(errSecAuthFailed)) {
+            try store(errSecAuthFailed).delete(key)
         }
     }
 }
