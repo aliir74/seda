@@ -26,29 +26,10 @@ final class SedaAppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        guard args.contains("--demo"), let appState else { return }
-        let window = SedaLaunchMode.demoWindow(appState: appState)
-        self.demoWindow = window
-
-        let host = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
-        print("Seda --demo running on \(host). Window: \"Seda\" (press Ctrl+C to quit)")
-        fflush(stdout)
-
-        appState.activateAppForWindow()
-        window.makeKeyAndOrderFront(nil)
-        window.orderFrontRegardless()
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-            NSApp.setActivationPolicy(.regular)
-            NSApp.activate(ignoringOtherApps: true)
+        demoWindow = SedaLaunchMode.launchDemo(arguments: args, appState: appState) { state, window in
+            state.activateAppForWindow()
             window.makeKeyAndOrderFront(nil)
             window.orderFrontRegardless()
-            if args.contains("--demo-record") {
-                appState.startManualRecording(event: AppState.demoLiveEvent(endingIn: 8))
-            }
-            if args.contains("--demo-prompt") {
-                Task { await appState.showDemoMeetingPrompt() }
-            }
         }
     }
 }

@@ -20,7 +20,37 @@ public enum SedaLaunchMode {
         return URL(fileURLWithPath: path, isDirectory: true)
     }
 
-    @MainActor package static func demoWindow(appState: AppState) -> NSWindow {
+    /// Keep the interactive demo separate from preview rendering and live data.
+    @MainActor package static func launchDemo(
+        arguments: [String], appState: AppState?,
+        schedule: (@escaping @MainActor @Sendable () async -> Void) -> Void = { action in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                Task { await action() }
+            }
+        },
+        present: @escaping @MainActor (AppState, NSWindow) -> Void
+    ) -> NSWindow? {
+        guard arguments.contains("--demo"), !arguments.contains("--render-preview"),
+            let appState, appState.isDemoMode
+        else { return nil }
+        let window = demoWindow(appState: appState)
+        let host = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
+        print("Seda --demo running on \(host). Window: \"Seda\" (press Ctrl+C to quit)")
+        fflush(stdout)
+        present(appState, window)
+        schedule {
+            present(appState, window)
+            if arguments.contains("--demo-record") {
+                appState.startManualRecording(event: AppState.demoLiveEvent(endingIn: 8))
+            }
+            if arguments.contains("--demo-prompt") {
+                await appState.showDemoMeetingPrompt()
+            }
+        }
+        return window
+    }
+
+    @MainActor static func demoWindow(appState: AppState) -> NSWindow {
         let hosting = NSHostingController(rootView: ReviewWindowView(appState: appState))
         let window = NSWindow(contentViewController: hosting)
         window.title = "Seda"

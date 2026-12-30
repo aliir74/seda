@@ -9,6 +9,25 @@ import Testing
 /// `--render-preview` must never touch the real config or meetings (2026-12-10 incident).
 @Suite("Render preview runs only on demo data")
 struct RenderPreviewSafetyTests {
+    @MainActor private func isolatedState(in tmp: URL, store: MeetingStore, demo: Bool) -> AppState {
+        let secrets = InMemorySecretStore()
+        let oauth = GoogleOAuthClient(secrets: secrets)
+        return AppState(
+            isDemoMode: demo,
+            configManager: ConfigManager(configURL: tmp.appendingPathComponent("config.json")),
+            secrets: secrets,
+            store: store,
+            audioEngine: RenderSafetyNoAudio(),
+            oauthClient: oauth,
+            calendarService: GoogleCalendarService(oauth: oauth, secrets: secrets),
+            callMonitor: CallAudioMonitor(),
+            detector: MeetingDetector(),
+            pipeline: MeetingPipeline(store: store, sttProvider: RenderSafetyNoSTT(), llmProviderFactory: { _ in nil }),
+            stagingDirectory: tmp.appendingPathComponent("staging"),
+            autoBootstrap: false
+        )
+    }
+
     @Test("--render-preview and --demo launch in demo mode; a plain launch does not")
     func launchFlags() {
         #expect(SedaLaunchMode.isDemo(arguments: ["SedaApp", "--render-preview", "/tmp/out"]))
@@ -34,22 +53,11 @@ struct RenderPreviewSafetyTests {
             ]
         )
         try await store.save(meeting)
-        let secrets = InMemorySecretStore()
-        let oauth = GoogleOAuthClient(secrets: secrets)
-        let state = AppState(
-            isDemoMode: false,
-            configManager: ConfigManager(configURL: tmp.appendingPathComponent("config.json")),
-            secrets: secrets,
-            store: store,
-            audioEngine: AudioCaptureEngine(),
-            oauthClient: oauth,
-            calendarService: GoogleCalendarService(oauth: oauth, secrets: secrets),
-            callMonitor: CallAudioMonitor(),
-            detector: MeetingDetector(),
-            pipeline: MeetingPipeline(store: store, sttProvider: RenderSafetyNoSTT(), llmProviderFactory: { _ in nil }),
-            stagingDirectory: tmp.appendingPathComponent("staging"),
-            autoBootstrap: false
-        )
+        let state = isolatedState(in: tmp, store: store, demo: false)
+        let window = SedaLaunchMode.launchDemo(arguments: ["--demo", "--demo-record"], appState: state) { _, _ in
+            Issue.record("Presented a real account as a demo")
+        }
+        #expect(window == nil)
         state.meetings = [meeting]
         let out = tmp.appendingPathComponent("out")
 
@@ -58,6 +66,17 @@ struct RenderPreviewSafetyTests {
         #expect(state.meetings.first?.speakerMappings.first?.displayName == "Speaker 3")
         #expect(state.isRecording == false)
     }
+}
+
+private struct RenderSafetyNoAudio: AudioCapturing {
+    let isRecording = false
+    func startRecording(to outputURL: URL) async throws {
+        Issue.record("Demo attempted to start audio capture")
+        throw AudioCaptureError.notRecording
+    }
+    func setPaused(_ paused: Bool) async { Issue.record("Demo attempted to pause audio capture") }
+    func currentLevels() async -> AudioLevelSnapshot { AudioLevelSnapshot() }
+    func stopRecording() async throws -> URL { throw AudioCaptureError.notRecording }
 }
 
 private struct RenderSafetyNoSTT: STTProvider {
@@ -126,5 +145,70 @@ extension RenderPreviewSafetyTests {
         #expect(!window.isReleasedWhenClosed)
         let view = try #require(window.contentViewController?.view)
         #expect(view.frame.size == NSSize(width: 960, height: 640))
+    }
+}
+
+extension RenderPreviewSafetyTests {
+    @MainActor @Test("Only interactive demo launches present a window")
+    func noInteractiveDemo() {
+        let demo = AppState(isDemoMode: true)
+        for args in [[], ["--demo-record"], ["--demo-prompt"], ["--render-preview", "out", "--demo"]] {
+            let window = SedaLaunchMode.launchDemo(arguments: args, appState: demo) { _, _ in
+                Issue.record("Unexpected presentation")
+            }
+            #expect(window == nil)
+        }
+        let missing = SedaLaunchMode.launchDemo(arguments: ["--demo"], appState: nil) { _, _ in
+            Issue.record("Presented without app state")
+        }
+        #expect(missing == nil)
+    }
+
+    @MainActor
+    @Test(
+        "Demo launch presents the same window twice before starting the requested simulation",
+        arguments: ["", "--demo-record", "--demo-prompt"])
+    func interactiveDemo(option: String) async throws {
+        _ = NSApplication.shared
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let state = isolatedState(
+            in: tmp, store: MeetingStore(baseDirectory: tmp.appendingPathComponent("store")), demo: true)
+        let before = state.meetings
+        var presentations: [NSWindow] = []
+        var delayed: (@MainActor @Sendable () async -> Void)?
+        let args = option.isEmpty ? ["--demo"] : ["--demo", option]
+        let launched = SedaLaunchMode.launchDemo(
+            arguments: args, appState: state, schedule: { delayed = $0 },
+            present: { current, window in
+                #expect(current === state)
+                #expect(!current.isRecording)
+                #expect(current.scheduledPromptEvent == nil)
+                #expect(!window.isVisible)
+                presentations.append(window)
+            })
+        let window = try #require(launched)
+        defer {
+            state.stopRecording()
+            state.scheduledPromptEvent = nil
+            window.contentViewController = nil
+        }
+        #expect(presentations.count == 1)
+        let finish = try #require(delayed)
+        await finish()
+        #expect(presentations.count == 2)
+        #expect(presentations.allSatisfy { $0 === window })
+        #expect(!window.isVisible)
+        #expect(state.isRecording == (option == "--demo-record"))
+        #expect((state.scheduledPromptEvent != nil) == (option == "--demo-prompt"))
+        if option == "--demo-record" {
+            let recording = try #require(state.activeMeetingRecord)
+            #expect(recording.calendarEvent?.eventId == "demo-live")
+            #expect(state.meetings.first?.id == recording.id)
+            #expect(Array(state.meetings.dropFirst()) == before)
+        } else {
+            #expect(state.meetings == before)
+        }
+        #expect(!FileManager.default.fileExists(atPath: tmp.path))
     }
 }
