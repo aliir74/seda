@@ -77,6 +77,12 @@ struct AACEncoder: Sendable {
     var finish: @Sendable (AVAssetWriter) async -> Void = { await $0.finishWriting() }
 }
 
+struct JournalIO: Sendable {
+    var write: @Sendable (FileHandle, Data) throws -> Void = { try $0.write(contentsOf: $1) }
+    var sync: @Sendable (FileHandle) throws -> Void = { try $0.synchronize() }
+    var close: @Sendable (FileHandle) throws -> Void = { try $0.close() }
+}
+
 /// Real-time-safe stereo `.m4a` (48kHz AAC) writer that interleaves Left (local mic) and Right (system audio)
 /// mono 48kHz Float32 sample streams with lock-guarded ring buffers, serial drain queue, AND a crash-safe
 /// raw Int16 stereo PCM journal (`.seda-pcm`) synced periodically so `kill -9` or power loss never loses audio.
@@ -116,6 +122,7 @@ public final class DualChannelWriter: @unchecked Sendable {
     private let audioInput: AVAssetWriterInput
     private let pcmFormat: AVAudioFormat
     private let journalHandle: FileHandle?
+    private let journalIO: JournalIO
     private var encodingFailed = false
     private var journalFailed = false
     private var sessionStarted = false
@@ -136,12 +143,13 @@ public final class DualChannelWriter: @unchecked Sendable {
 
     init(
         outputURL: URL, bitRate: Int = 128_000, enableCrashJournal: Bool = true, backpressure: EncoderBackpressure,
-        encoder: AACEncoder = AACEncoder()
+        encoder: AACEncoder = AACEncoder(), journalIO: JournalIO = JournalIO()
     )
         throws
     {
         self.backpressure = backpressure
         self.encoder = encoder
+        self.journalIO = journalIO
         self.outputURL = outputURL
         self.journalURL = Self.journalURL(for: outputURL)
         let dir = outputURL.deletingLastPathComponent()
@@ -291,7 +299,7 @@ public final class DualChannelWriter: @unchecked Sendable {
                 self.drainLocked(flushAll: true)
                 self.syncJournal()
                 do {
-                    try self.journalHandle?.close()
+                    if let handle = self.journalHandle { try self.journalIO.close(handle) }
                 } catch {
                     self.journalFailed = true
                 }
@@ -430,7 +438,7 @@ public final class DualChannelWriter: @unchecked Sendable {
 
     private func syncJournal() {
         do {
-            try journalHandle?.synchronize()
+            if let journalHandle { try journalIO.sync(journalHandle) }
         } catch {
             journalFailed = true
         }
@@ -448,7 +456,7 @@ public final class DualChannelWriter: @unchecked Sendable {
         }
         do {
             try pcm16.withUnsafeBytes { raw in
-                try journalHandle.write(contentsOf: Data(raw))
+                try journalIO.write(journalHandle, Data(raw))
             }
         } catch {
             journalFailed = true

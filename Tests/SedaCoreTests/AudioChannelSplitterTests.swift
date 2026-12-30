@@ -465,3 +465,49 @@ extension AudioChannelSplitterTests {
         #expect(try Data(contentsOf: source) == original)
     }
 }
+
+extension AudioChannelSplitterTests {
+    enum JournalFailure: CaseIterable, Sendable {
+        case write, sync, close
+    }
+
+    @Test("A full-sized journal with an I/O error is retained, never promoted", arguments: JournalFailure.allCases)
+    func unreliableJournal(failure: JournalFailure) async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("capture.m4a")
+        var encoder = AACEncoder()
+        encoder.append = { _, _ in false }
+        // Fail after the bytes reach disk so a size check alone cannot pass this test.
+        var io = JournalIO()
+        switch failure {
+        case .write:
+            io.write = { handle, data in
+                try handle.write(contentsOf: data)
+                throw CocoaError(.fileWriteUnknown)
+            }
+        case .sync:
+            io.sync = { _ in throw CocoaError(.fileWriteUnknown) }
+        case .close:
+            io.close = { handle in
+                try handle.close()
+                throw CocoaError(.fileWriteUnknown)
+            }
+        }
+        let writer = try DualChannelWriter(
+            outputURL: url, backpressure: EncoderBackpressure(), encoder: encoder, journalIO: io)
+        let tone = (0..<24000).map { Float(sin(Double($0) * 0.05) * 0.3) }
+        writer.appendLeft(tone)
+        writer.appendRight(tone)
+        do {
+            _ = try await writer.finish()
+            Issue.record("An unreliable journal was accepted")
+        } catch AudioCaptureError.assetWriterFailed(let message) {
+            #expect(message == "Incomplete audio journal retained for recovery")
+        }
+        let retained = try Data(contentsOf: writer.journalURL)
+        #expect(retained.count == tone.count * 4)
+        let files = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        #expect(Set(files).isSubset(of: [url.lastPathComponent, writer.journalURL.lastPathComponent]))
+    }
+}
