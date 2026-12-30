@@ -11,11 +11,29 @@ public final class CoreAudioTapCapture: @unchecked Sendable {
     private let callbackQueue = DispatchQueue(label: "com.aliirani.seda.coreaudio-tap", qos: .userInteractive)
     private var converter: TapSampleConverter?
 
-    public init() {}
+    // Keep all HAL calls together so lifecycle tests never need a real device.
+    struct Hardware {
+        var getProperty = AudioObjectGetPropertyData
+        var createTap = AudioHardwareCreateProcessTap
+        var createDevice = AudioHardwareCreateAggregateDevice
+        var createProc = AudioDeviceCreateIOProcIDWithBlock
+        var startDevice = AudioDeviceStart
+        var stopDevice = AudioDeviceStop
+        var destroyProc = AudioDeviceDestroyIOProcID
+        var destroyDevice = AudioHardwareDestroyAggregateDevice
+        var destroyTap = AudioHardwareDestroyProcessTap
+    }
+
+    private let hardware: Hardware
+
+    public convenience init() { self.init(hardware: Hardware()) }
+
+    init(hardware: Hardware) { self.hardware = hardware }
 
     public func start(onMonoSamples: @escaping @Sendable ([Float]) -> Void) throws {
+        guard tapID == kAudioObjectUnknown else { throw AudioCaptureError.engineAlreadyRunning }
         var excludedObjects: [AudioObjectID] = []
-        if let selfObj = Self.translatePIDToProcessObject(pid: ProcessInfo.processInfo.processIdentifier),
+        if let selfObj = translatePIDToProcessObject(pid: ProcessInfo.processInfo.processIdentifier),
             selfObj != kAudioObjectUnknown
         {
             excludedObjects.append(selfObj)
@@ -27,7 +45,7 @@ public final class CoreAudioTapCapture: @unchecked Sendable {
         tapDescription.isPrivate = true
 
         var createdTapID: AudioObjectID = kAudioObjectUnknown
-        let tapStatus = AudioHardwareCreateProcessTap(tapDescription, &createdTapID)
+        let tapStatus = hardware.createTap(tapDescription, &createdTapID)
         guard tapStatus == noErr, createdTapID != kAudioObjectUnknown else {
             throw AudioCaptureError.tapCreationFailed(tapStatus)
         }
@@ -49,7 +67,7 @@ public final class CoreAudioTapCapture: @unchecked Sendable {
         ]
 
         var createdAggID: AudioObjectID = kAudioObjectUnknown
-        let aggStatus = AudioHardwareCreateAggregateDevice(aggregateDesc as CFDictionary, &createdAggID)
+        let aggStatus = hardware.createDevice(aggregateDesc as CFDictionary, &createdAggID)
         guard aggStatus == noErr, createdAggID != kAudioObjectUnknown else {
             stop()
             throw AudioCaptureError.aggregateDeviceFailed(aggStatus)
@@ -57,14 +75,14 @@ public final class CoreAudioTapCapture: @unchecked Sendable {
         self.aggregateDeviceID = createdAggID
 
         do {
-            converter = try TapSampleConverter(source: Self.readTapFormat(tapID: createdTapID))
+            converter = try TapSampleConverter(source: readTapFormat(tapID: createdTapID))
         } catch {
             stop()
             throw error
         }
 
         var createdIOProcID: AudioDeviceIOProcID?
-        let ioStatus = AudioDeviceCreateIOProcIDWithBlock(
+        let ioStatus = hardware.createProc(
             &createdIOProcID,
             createdAggID,
             callbackQueue
@@ -81,7 +99,7 @@ public final class CoreAudioTapCapture: @unchecked Sendable {
         }
         self.ioProcID = createdIOProcID
 
-        let startStatus = AudioDeviceStart(createdAggID, createdIOProcID)
+        let startStatus = hardware.startDevice(createdAggID, createdIOProcID)
         guard startStatus == noErr else {
             stop()
             throw AudioCaptureError.ioProcFailed(startStatus)
@@ -90,16 +108,16 @@ public final class CoreAudioTapCapture: @unchecked Sendable {
 
     public func stop() {
         if aggregateDeviceID != kAudioObjectUnknown, let ioProcID {
-            AudioDeviceStop(aggregateDeviceID, ioProcID)
-            AudioDeviceDestroyIOProcID(aggregateDeviceID, ioProcID)
+            _ = hardware.stopDevice(aggregateDeviceID, ioProcID)
+            _ = hardware.destroyProc(aggregateDeviceID, ioProcID)
             self.ioProcID = nil
         }
         if aggregateDeviceID != kAudioObjectUnknown {
-            AudioHardwareDestroyAggregateDevice(aggregateDeviceID)
+            _ = hardware.destroyDevice(aggregateDeviceID)
             aggregateDeviceID = kAudioObjectUnknown
         }
         if tapID != kAudioObjectUnknown {
-            AudioHardwareDestroyProcessTap(tapID)
+            _ = hardware.destroyTap(tapID)
             tapID = kAudioObjectUnknown
         }
         converter = nil
@@ -109,7 +127,7 @@ public final class CoreAudioTapCapture: @unchecked Sendable {
         stop()
     }
 
-    private static func translatePIDToProcessObject(pid: pid_t) -> AudioObjectID? {
+    private func translatePIDToProcessObject(pid: pid_t) -> AudioObjectID? {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyTranslatePIDToProcessObject,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -118,7 +136,7 @@ public final class CoreAudioTapCapture: @unchecked Sendable {
         var pidCopy = pid
         var processObj: AudioObjectID = kAudioObjectUnknown
         var size = UInt32(MemoryLayout<AudioObjectID>.size)
-        let status = AudioObjectGetPropertyData(
+        let status = hardware.getProperty(
             AudioObjectID(kAudioObjectSystemObject),
             &address,
             UInt32(MemoryLayout<pid_t>.size),
@@ -130,7 +148,7 @@ public final class CoreAudioTapCapture: @unchecked Sendable {
         return processObj
     }
 
-    private static func readTapFormat(tapID: AudioObjectID) -> AVAudioFormat? {
+    private func readTapFormat(tapID: AudioObjectID) -> AVAudioFormat? {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioTapPropertyFormat,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -138,7 +156,7 @@ public final class CoreAudioTapCapture: @unchecked Sendable {
         )
         var asbd = AudioStreamBasicDescription()
         var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
-        let status = AudioObjectGetPropertyData(tapID, &address, 0, nil, &size, &asbd)
+        let status = hardware.getProperty(tapID, &address, 0, nil, &size, &asbd)
         guard status == noErr else { return nil }
         return AVAudioFormat(streamDescription: &asbd)
     }
