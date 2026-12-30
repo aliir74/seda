@@ -285,6 +285,40 @@ struct MeetingPipelineTests {
 }
 
 extension MeetingPipelineTests {
+    @Test("A remote recording cannot replace the local retry path or create a journal")
+    func remoteRecordingRetry() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingStore(baseDirectory: dir.appendingPathComponent("store"))
+        let local = dir.appendingPathComponent("original.m4a")
+        let meeting = MeetingRecord(title: "Retry", startedAt: Date(), status: .failed, audioPath: local.path)
+        try await store.save(meeting)
+        try Data([42]).write(to: local)
+        let config = SedaConfig(defaultOutputFolder: dir.path)
+        let pipeline = MeetingPipeline(
+            store: store,
+            sttProvider: MockSTT(result: TranscriptResult(engineName: "test", utterances: [], durationSeconds: 1)),
+            llmProviderFactory: { _ in nil })
+        var parts = try #require(
+            URLComponents(url: dir.appendingPathComponent("unused/other.m4a"), resolvingAgainstBaseURL: true))
+        parts.host = "example.invalid"
+        let remote = try #require(parts.url)
+        await #expect(throws: CocoaError(.fileWriteInvalidFileName)) {
+            try await pipeline.processCompletedRecording(meeting: meeting, recordedAudioURL: remote, config: config)
+        }
+        let saved = try #require(try await store.load(id: meeting.id))
+        #expect(saved.audioPath == local.path)
+        #expect(saved.status == .failed)
+        #expect(saved.transcript == nil)
+        #expect(throws: CocoaError(.fileWriteInvalidFileName)) {
+            try DualChannelWriter(outputURL: remote)
+        }
+        #expect(!FileManager.default.fileExists(atPath: remote.deletingLastPathComponent().path))
+        let retried = try await pipeline.retranscribe(meetingId: meeting.id, config: config)
+        let path = try #require(retried.audioPath)
+        #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == Data([42]))
+    }
+
     @Test("Recording cleanup never treats a remote URL as its local path")
     func cleanupRequiresLocalFileURL() throws {
         let fm = FileManager.default

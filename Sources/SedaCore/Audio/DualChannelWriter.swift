@@ -77,6 +77,15 @@ struct AACEncoder: Sendable {
     var finish: @Sendable (AVAssetWriter) async -> Void = { await $0.finishWriting() }
 }
 
+struct PCMEncoding: Sendable {
+    var format: @Sendable (Double, AVAudioChannelCount, Bool) -> AVAudioFormat? = {
+        AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: $0, channels: $1, interleaved: $2)
+    }
+    var buffer: @Sendable (ArraySlice<Float>, AVAudioFormat, Int64) -> CMSampleBuffer? = {
+        PCMFrames.buffer($0, format: $1, startFrame: $2)
+    }
+}
+
 struct JournalIO: Sendable {
     var write: @Sendable (FileHandle, Data) throws -> Void = { try $0.write(contentsOf: $1) }
     var sync: @Sendable (FileHandle) throws -> Void = { try $0.synchronize() }
@@ -120,6 +129,7 @@ public final class DualChannelWriter: @unchecked Sendable {
     private let writerQueue = DispatchQueue(label: "com.aliirani.seda.dual-channel-writer", qos: .userInitiated)
     private let assetWriter: AVAssetWriter
     private let audioInput: AVAssetWriterInput
+    private let pcm: PCMEncoding
     private let pcmFormat: AVAudioFormat
     private let journalHandle: FileHandle?
     private let journalIO: JournalIO
@@ -143,10 +153,16 @@ public final class DualChannelWriter: @unchecked Sendable {
 
     init(
         outputURL: URL, bitRate: Int = 128_000, enableCrashJournal: Bool = true, backpressure: EncoderBackpressure,
-        encoder: AACEncoder = AACEncoder(), journalIO: JournalIO = JournalIO()
+        encoder: AACEncoder = AACEncoder(), journalIO: JournalIO = JournalIO(), pcm: PCMEncoding = PCMEncoding()
     )
         throws
     {
+        try validateRecordingURL(outputURL)
+        guard let fmt = pcm.format(Self.sampleRate, 2, true) else {
+            throw AudioCaptureError.writerInitializationFailed("Failed to build 48kHz stereo Float32 format")
+        }
+
+        self.pcm = pcm
         self.backpressure = backpressure
         self.encoder = encoder
         self.journalIO = journalIO
@@ -184,17 +200,6 @@ public final class DualChannelWriter: @unchecked Sendable {
             throw AudioCaptureError.writerInitializationFailed("Cannot add AAC audio input to AVAssetWriter")
         }
         writer.add(input)
-
-        guard
-            let fmt = AVAudioFormat(
-                commonFormat: .pcmFormatFloat32,
-                sampleRate: Self.sampleRate,
-                channels: 2,
-                interleaved: true
-            )
-        else {
-            throw AudioCaptureError.writerInitializationFailed("Failed to build 48kHz stereo Float32 format")
-        }
 
         self.assetWriter = writer
         self.audioInput = input
@@ -478,7 +483,7 @@ public final class DualChannelWriter: @unchecked Sendable {
             interleaved[i * 2 + 1] = right[i]
         }
 
-        return PCMFrames.buffer(interleaved[...], format: pcmFormat, startFrame: startFrame)
+        return pcm.buffer(interleaved[...], pcmFormat, startFrame)
     }
 
     private static func computeRMS(_ samples: [Float]) -> Float {

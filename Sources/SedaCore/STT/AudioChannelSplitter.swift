@@ -25,16 +25,7 @@ public struct AudioChannelSplitter: AudioSplitting {
     private let backpressure: EncoderBackpressure
     private let temporaryRoot: URL
     private let encoder: AACEncoder
-    private let pcm: MonoPCM
-
-    struct MonoPCM: Sendable {
-        var format: @Sendable (Double) -> AVAudioFormat? = {
-            AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: $0, channels: 1, interleaved: false)
-        }
-        var buffer: @Sendable (ArraySlice<Float>, AVAudioFormat, Int64) -> CMSampleBuffer? = {
-            PCMFrames.buffer($0, format: $1, startFrame: $2)
-        }
-    }
+    private let pcm: PCMEncoding
 
     public init() {
         self.init(backpressure: EncoderBackpressure(), temporaryRoot: FileManager.default.temporaryDirectory)
@@ -42,7 +33,7 @@ public struct AudioChannelSplitter: AudioSplitting {
 
     init(
         backpressure: EncoderBackpressure, temporaryRoot: URL, encoder: AACEncoder = AACEncoder(),
-        pcm: MonoPCM = MonoPCM()
+        pcm: PCMEncoding = PCMEncoding()
     ) {
         self.backpressure = backpressure
         self.temporaryRoot = temporaryRoot
@@ -173,7 +164,7 @@ public struct AudioChannelSplitter: AudioSplitting {
         defer { if writer.status == .writing { writer.cancelWriting() } }
         writer.startSession(atSourceTime: .zero)
 
-        guard let format = pcm.format(sampleRate)
+        guard let format = pcm.format(sampleRate, 1, false)
         else { throw STTError.emptyAudio }
 
         let chunkSize = 4096

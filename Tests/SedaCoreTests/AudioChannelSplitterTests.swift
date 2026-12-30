@@ -362,18 +362,54 @@ extension AudioChannelSplitterTests {
         }
     }
 
-    @Test("A rejected live append recovers playable audio from the journal")
-    func rejectedCaptureAppend() async throws {
+    @Test("A missing stereo format prevents capture from starting")
+    func rejectedStereoFormat() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let output = dir.appendingPathComponent("capture.m4a")
+        let journal = DualChannelWriter.journalURL(for: output)
+        try Data([1, 2]).write(to: output)
+        try Data([3, 4]).write(to: journal)
+        var pcm = PCMEncoding()
+        pcm.format = { rate, channels, interleaved in
+            #expect(rate == 48_000)
+            #expect(channels == 2)
+            #expect(interleaved)
+            return nil
+        }
+        do {
+            _ = try DualChannelWriter(
+                outputURL: output, backpressure: EncoderBackpressure(), pcm: pcm)
+            Issue.record("Capture started without a stereo format")
+        } catch AudioCaptureError.writerInitializationFailed(let message) {
+            #expect(message == "Failed to build 48kHz stereo Float32 format")
+        }
+        #expect(try Data(contentsOf: journal) == Data([3, 4]))
+        #expect(try Data(contentsOf: output) == Data([1, 2]))
+    }
+
+    @Test("A rejected buffer or live append recovers playable audio from the journal", arguments: [true, false])
+    func rejectedCaptureAppend(bufferFailure: Bool) async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let url = dir.appendingPathComponent("capture.m4a")
         let rejected = OSAllocatedUnfairLock(initialState: false)
         var encoder = AACEncoder()
-        encoder.append = { _, _ in
-            rejected.withLock { $0 = true }
-            return false
+        var pcm = PCMEncoding()
+        if bufferFailure {
+            pcm.buffer = { _, _, _ in
+                rejected.withLock { $0 = true }
+                return nil
+            }
+        } else {
+            encoder.append = { _, _ in
+                rejected.withLock { $0 = true }
+                return false
+            }
         }
-        let writer = try DualChannelWriter(outputURL: url, backpressure: EncoderBackpressure(), encoder: encoder)
+        let writer = try DualChannelWriter(
+            outputURL: url, backpressure: EncoderBackpressure(), encoder: encoder, pcm: pcm)
         let tone = (0..<24000).map { Float(sin(Double($0) * 0.05) * 0.3) }
         writer.appendLeft(tone)
         writer.appendRight(tone)
@@ -455,8 +491,8 @@ extension AudioChannelSplitterTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let source = dir.appendingPathComponent("source.m4a")
         let original = try await stereoFixture(at: source)
-        var pcm = AudioChannelSplitter.MonoPCM()
-        if formatFailure { pcm.format = { _ in nil } } else { pcm.buffer = { _, _, _ in nil } }
+        var pcm = PCMEncoding()
+        if formatFailure { pcm.format = { _, _, _ in nil } } else { pcm.buffer = { _, _, _ in nil } }
         let splitter = AudioChannelSplitter(backpressure: EncoderBackpressure(), temporaryRoot: dir, pcm: pcm)
         await #expect(throws: STTError.emptyAudio) {
             try await splitter.splitStereoToMonoTracks(audioURL: source)

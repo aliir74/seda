@@ -59,6 +59,7 @@ public actor MeetingPipeline {
     private func process(meeting: MeetingRecord, recordedAudioURL: URL, config: SedaConfig) async throws
         -> MeetingRecord
     {
+        try validateRecordingURL(recordedAudioURL)
         var record = meeting
         let firstExport = record.markdownPath == nil
         let deleteAfterSave =

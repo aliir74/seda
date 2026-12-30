@@ -139,6 +139,11 @@ func withLocalFilePath<Result>(_ url: URL, _ operation: (UnsafePointer<CChar>) t
     }
 }
 
+// Validate before a caller drops the URL authority or touches the output directory.
+func validateRecordingURL(_ url: URL) throws {
+    try withLocalFilePath(url) { _ in }
+}
+
 // Unlike FileManager.removeItem, unlink cannot recursively delete a directory.
 func removeSingleFileIfPresent(_ url: URL) throws {
     try withLocalFilePath(url) { path in
