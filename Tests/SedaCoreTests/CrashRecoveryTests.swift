@@ -416,3 +416,42 @@ extension CrashRecoveryTests {
         #expect(try fm.contentsOfDirectory(atPath: root.path).sorted() == ["blocked.m4a", "blocked.seda-pcm"])
     }
 }
+
+extension CrashRecoveryTests {
+    @Test(
+        "Relaunch keeps the longer playable recording when journaling stopped early", arguments: [0, 24_000, 144_000])
+    func longerRecording(journalFrames: Int) async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let store = MeetingStore(baseDirectory: root.appendingPathComponent("store"))
+        let id = UUID()
+        let original = root.appendingPathComponent(id.uuidString + ".m4a")
+        let writer = try DualChannelWriter(outputURL: original, enableCrashJournal: false)
+        writer.appendLeft([Float](repeating: 0.2, count: 96_000))
+        _ = try await writer.finish()
+        let originalData = try Data(contentsOf: original)
+        let journal = writer.journalURL
+        try Data(repeating: 1, count: journalFrames * 4).write(to: journal)
+        let stale = RecordingRecovery.rebuildURL(for: journal)
+        let unrelated = root.appendingPathComponent("." + journal.lastPathComponent + ".rebuild-notes.m4a")
+        try Data([1]).write(to: stale)
+        try Data([2]).write(to: unrelated)
+        let result = await RecordingRecovery.recoverInterruptedRecordings(stagingDirectory: root, store: store)
+        let item = try #require(result.first)
+        #expect(!fm.fileExists(atPath: stale.path))
+        #expect(try Data(contentsOf: unrelated) == Data([2]))
+        let saved = try #require(try await store.load(id: id))
+        #expect(saved.audioPath == item.recoveredAudioURL.path)
+        #expect(saved.durationSeconds == item.durationSeconds)
+        #expect(!fm.fileExists(atPath: journal.path))
+        if journalFrames < 96_000 {
+            #expect(item.recoveredAudioURL == original)
+            #expect(abs(item.durationSeconds - 2) < 0.05)
+            #expect(try Data(contentsOf: original) == originalData)
+        } else {
+            #expect(abs(item.durationSeconds - 3) < 0.05)
+            #expect(await DualChannelWriter.verifyPlayableAudio(at: item.recoveredAudioURL))
+        }
+    }
+}

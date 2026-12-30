@@ -9,6 +9,25 @@ public struct RecoveredRecording: Sendable, Equatable {
 /// Recovers interrupted meeting recordings from crash-safe `.seda-pcm` journals after a crash,
 /// `kill -9`, or power loss, converting them into verified stereo `.m4a` files without losing audio.
 public struct RecordingRecovery: Sendable {
+    private static func rebuildPrefix(for journal: URL) -> String {
+        ".\(journal.lastPathComponent).rebuild-"
+    }
+
+    static func rebuildURL(for journal: URL) -> URL {
+        journal.deletingLastPathComponent()
+            .appendingPathComponent(rebuildPrefix(for: journal) + UUID().uuidString + ".m4a")
+    }
+
+    // A crash can interrupt the writer before its deferred cleanup runs.
+    private static func removeInterruptedRebuilds(for journal: URL, files: [URL]) {
+        let prefix = rebuildPrefix(for: journal)
+        for file in files where file.pathExtension == "m4a" && file.lastPathComponent.hasPrefix(prefix) {
+            let suffix = file.deletingPathExtension().lastPathComponent.dropFirst(prefix.count)
+            guard UUID(uuidString: String(suffix)) != nil else { continue }
+            try? removeSingleFileIfPresent(file)
+        }
+    }
+
     public static func recoverInterruptedRecordings(
         stagingDirectory: URL,
         store: MeetingStore
@@ -25,13 +44,15 @@ public struct RecordingRecovery: Sendable {
             let files = try? fm.contentsOfDirectory(
                 at: stagingDirectory,
                 includingPropertiesForKeys: [.fileSizeKey, .creationDateKey, .isRegularFileKey, .isSymbolicLinkKey],
-                options: [.skipsHiddenFiles]
+                options: []
             )
         else {
             return []
         }
 
-        let journals = files.filter { $0.pathExtension == DualChannelWriter.journalExtension }
+        let journals = files.filter {
+            !$0.lastPathComponent.hasPrefix(".") && $0.pathExtension == DualChannelWriter.journalExtension
+        }
         guard !journals.isEmpty else { return [] }
 
         var recovered: [RecoveredRecording] = []
@@ -43,19 +64,34 @@ public struct RecordingRecovery: Sendable {
                 ]),
                 info.isRegularFile == true, info.isSymbolicLink == false, let fileSize = info.fileSize
             else { continue }
-            // Need at least ~0.1s of stereo Int16 PCM (48000 * 4 bytes/sec * 0.1 = 19200 bytes)
-            guard fileSize >= 19_200 else {
-                try? removeSingleFileIfPresent(journalURL)
-                continue
+            let stem = journalURL.deletingPathExtension().lastPathComponent
+            let original = stagingDirectory.appendingPathComponent("\(stem).m4a")
+            let originalInfo = try? original.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            let originalDuration: Double?
+            if originalInfo?.isRegularFile == true, originalInfo?.isSymbolicLink == false {
+                originalDuration = await DualChannelWriter.playableDuration(at: original)
+            } else {
+                originalDuration = nil
             }
 
-            let stem = journalURL.deletingPathExtension().lastPathComponent
-            let recoveredM4A = stagingDirectory.appendingPathComponent("\(stem)-recovered.m4a")
-
             do {
-                // Persist exactly the duration that passed verification, even if a later read would fail.
-                let duration = try await convertJournalToM4A(
-                    journalURL: journalURL, outputM4AURL: recoveredM4A, readDuration: readDuration)
+                let recoveredM4A: URL
+                let duration: Double
+                // A disk error can stop the journal before the AAC encoder stops.
+                let journalDuration = Double(fileSize / 4) / DualChannelWriter.sampleRate
+                if let originalDuration, originalDuration >= journalDuration || fileSize < 19_200 {
+                    recoveredM4A = original
+                    duration = originalDuration
+                } else {
+                    // Need at least 0.1s of stereo Int16 PCM for journal recovery.
+                    guard fileSize >= 19_200 else {
+                        try? removeSingleFileIfPresent(journalURL)
+                        continue
+                    }
+                    recoveredM4A = stagingDirectory.appendingPathComponent("\(stem)-recovered.m4a")
+                    duration = try await convertJournalToM4A(
+                        journalURL: journalURL, outputM4AURL: recoveredM4A, readDuration: readDuration)
+                }
 
                 var record: MeetingRecord
                 let meetingID = UUID(uuidString: stem)
@@ -73,8 +109,8 @@ public struct RecordingRecovery: Sendable {
                 try await store.save(record)
 
                 // Keep both originals until the recovered recording can be found in the store.
-                let corruptM4A = stagingDirectory.appendingPathComponent("\(stem).m4a")
-                try? removeSingleFileIfPresent(corruptM4A)
+                if recoveredM4A != original { try? removeSingleFileIfPresent(original) }
+                removeInterruptedRebuilds(for: journalURL, files: files)
                 try? removeSingleFileIfPresent(journalURL)
 
                 recovered.append(

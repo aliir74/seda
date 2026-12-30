@@ -274,8 +274,7 @@ public final class DualChannelWriter: @unchecked Sendable {
                 throw AudioCaptureError.assetWriterFailed("Incomplete audio journal retained for recovery")
             }
             // Keep any partial recording until the replacement passes verification.
-            let replacement = outputURL.deletingLastPathComponent()
-                .appendingPathComponent(".\(UUID().uuidString).m4a")
+            let replacement = RecordingRecovery.rebuildURL(for: journalURL)
             defer { try? removeSingleFileIfPresent(replacement) }
             try await RecordingRecovery.convertJournalToM4A(journalURL: journalURL, outputM4AURL: replacement)
             guard rename(replacement.path, outputURL.path) == 0 else {
