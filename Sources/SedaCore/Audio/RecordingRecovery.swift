@@ -97,6 +97,8 @@ public struct RecordingRecovery: Sendable {
         let reader = try FileHandle(forReadingFrom: journalURL)
         defer { try? reader.close() }
 
+        let expectedFrames = try reader.seekToEnd() / 4
+        try reader.seek(toOffset: 0)
         let writer = try DualChannelWriter(outputURL: outputM4AURL, enableCrashJournal: false)
         let framesPerRead = 4096
         let bytesPerFrame = MemoryLayout<Int16>.size * 2  // stereo Int16
@@ -120,8 +122,20 @@ public struct RecordingRecovery: Sendable {
             }
             writer.appendLeft(left)
             writer.appendRight(right)
+            // Offline input can outrun the live capture buffer. Drain each stereo pair before reading more.
+            writer.flushJournalSync()
         }
 
         _ = try await writer.finish()
+        let duration = try await AVURLAsset(url: outputM4AURL).load(.duration).seconds
+        guard Self.matchesJournal(duration: duration, frames: expectedFrames) else {
+            throw AudioCaptureError.assetWriterFailed("Recovered duration does not match the journal")
+        }
+    }
+
+    static func matchesJournal(duration: Double, frames: UInt64) -> Bool {
+        let expected = Double(frames) / DualChannelWriter.sampleRate
+        // Allow a single AAC packet of rounding at the end of the stream.
+        return duration.isFinite && abs(duration - expected) <= 1024 / DualChannelWriter.sampleRate
     }
 }

@@ -168,3 +168,45 @@ extension CrashRecoveryTests {
         #expect(try Data(contentsOf: other) == sentinel)
     }
 }
+
+extension CrashRecoveryTests {
+    @Test("A playable but truncated recording cannot replace a full journal")
+    func rejectsShortRecovery() {
+        let frames: UInt64 = 24 * 48_000
+        #expect(RecordingRecovery.matchesJournal(duration: 24.01, frames: frames))
+        #expect(!RecordingRecovery.matchesJournal(duration: 17, frames: frames))
+        #expect(!RecordingRecovery.matchesJournal(duration: .nan, frames: frames))
+    }
+
+    @Test("Long recovery preserves both ends and keeps the channels aligned")
+    func recoversLongJournal() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let input = root.appendingPathComponent("long.seda-pcm")
+        let output = root.appendingPathComponent("long.m4a")
+        let rate = 48_000
+        let seconds = 24
+        var samples = [Int16](repeating: 0, count: rate * seconds * 2)
+        for i in 0..<rate {
+            let tone = Int16(16000 * sin(2 * Double.pi * 440 * Double(i) / Double(rate)))
+            samples[2 * i] = tone
+            samples[2 * (rate * (seconds - 1) + i) + 1] = tone
+        }
+        try samples.withUnsafeBytes { try Data($0).write(to: input) }
+        try await RecordingRecovery.convertJournalToM4A(journalURL: input, outputM4AURL: output)
+        let file = try AVAudioFile(forReading: output)
+        #expect(abs(Double(file.length) / file.processingFormat.sampleRate - Double(seconds)) < 0.1)
+        try #require(file.processingFormat.channelCount == 2)
+        for (offset, active) in [(rate / 2, 0), (rate * seconds - rate / 2, 1)] {
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 4096))
+            file.framePosition = AVAudioFramePosition(offset)
+            try file.read(into: buffer)
+            try #require(buffer.frameLength == 4096)
+            let channels = try #require(buffer.floatChannelData)
+            #expect((0..<4096).contains { abs(channels[active][$0]) > 0.25 })
+            #expect((0..<4096).allSatisfy { abs(channels[1 - active][$0]) < 0.02 })
+        }
+    }
+}

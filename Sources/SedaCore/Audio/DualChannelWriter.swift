@@ -78,6 +78,7 @@ public final class DualChannelWriter: @unchecked Sendable {
     private let audioInput: AVAssetWriterInput
     private let pcmFormat: AVAudioFormat
     private let journalHandle: FileHandle?
+    private var encodingFailed = false
     private var sessionStarted = false
     private var chunksSinceSync = 0
 
@@ -228,6 +229,11 @@ public final class DualChannelWriter: @unchecked Sendable {
                 self.drainLocked(flushAll: true)
                 try? self.journalHandle?.synchronize()
                 try? self.journalHandle?.close()
+                guard self.assetWriter.status == .writing, !self.encodingFailed else {
+                    if self.assetWriter.status == .writing { self.assetWriter.cancelWriting() }
+                    continuation.resume(returning: false)
+                    return
+                }
                 self.audioInput.markAsFinished()
                 self.assetWriter.finishWriting {
                     continuation.resume(returning: self.assetWriter.status == .completed)
@@ -310,7 +316,8 @@ public final class DualChannelWriter: @unchecked Sendable {
             // 1. Append to crash-safe Int16 stereo PCM journal FIRST so even `kill -9` preserves every frame.
             writeToJournal(left: chunk.left, right: chunk.right)
 
-            // 2. Append to live AVAssetWriter AAC stream.
+            // Keep journaling even after the encoder fails so finish() can rebuild the stream.
+            guard !encodingFailed else { continue }
             if !sessionStarted {
                 assetWriter.startSession(atSourceTime: .zero)
                 sessionStarted = true
@@ -320,13 +327,16 @@ public final class DualChannelWriter: @unchecked Sendable {
                 let sampleBuffer = makeStereoSampleBuffer(
                     left: chunk.left, right: chunk.right, startFrame: chunk.startFrame)
             else {
+                encodingFailed = true
                 continue
             }
 
-            while !audioInput.isReadyForMoreMediaData {
+            while assetWriter.status == .writing && !audioInput.isReadyForMoreMediaData {
                 Thread.sleep(forTimeInterval: 0.002)
             }
-            audioInput.append(sampleBuffer)
+            if assetWriter.status != .writing || !audioInput.append(sampleBuffer) {
+                encodingFailed = true
+            }
         }
     }
 
