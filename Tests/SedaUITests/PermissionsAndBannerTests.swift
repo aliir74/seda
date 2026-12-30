@@ -7,6 +7,37 @@ import os
 
 @testable import SedaUI
 
+private final class TestBannerCenter: BannerCenter, @unchecked Sendable {
+    // Configuration runs on the main actor before any delivery tasks start.
+    weak var delegate: (any UNUserNotificationCenterDelegate)?
+    private(set) var registered = Set<String>()
+    let status: AccessStatus
+    let allow: Bool
+    let prompts = OSAllocatedUnfairLock(initialState: [UNAuthorizationOptions]())
+    let deliveries = OSAllocatedUnfairLock(initialState: [String]())
+
+    init(status: AccessStatus, allow: Bool = false) {
+        self.status = status
+        self.allow = allow
+    }
+
+    func setNotificationCategories(_ categories: Set<UNNotificationCategory>) {
+        registered = Set(categories.map(\.identifier))
+    }
+
+    func authorizationStatus() async -> AccessStatus { status }
+
+    func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool {
+        prompts.withLock { $0.append(options) }
+        return allow
+    }
+
+    func add(_ request: UNNotificationRequest) async throws {
+        let body = request.content.body
+        deliveries.withLock { $0.append(body) }
+    }
+}
+
 struct PermissionsAndBannerTests {
     @Test @MainActor func automationBannerOnlyOpensOnClick() async throws {
         let link = "http://127.0.0.1:3773/\(UUID())/\(UUID())"
@@ -170,6 +201,33 @@ extension PermissionsAndBannerTests {
         }
         let failed = await SedaNotifications.authorize(status: { .unrequested }, prompt: { throw CancellationError() })
         #expect(!failed)
+
+        // Use this same test for the delivery path because it shares the in-flight permission request.
+        let center = TestBannerCenter(status: .unrequested, allow: true)
+        SedaNotifications.configure(center)
+        #expect(center.delegate != nil)
+        #expect(
+            center.registered == [
+                SedaNotifications.meetingOverCategory, SedaNotifications.meetingStartCategory,
+                SedaNotifications.adHocCallCategory,
+            ])
+        let build = SedaNotifications.requestBuilder(identifier: "meeting", title: "Meeting", body: "Review")
+        #expect(SedaNotifications.post(build, using: nil) == nil)
+        await SedaNotifications.post(build, using: center)?.value
+        #expect(center.prompts.withLock { $0 } == [[.alert, .sound]])
+        #expect(center.deliveries.withLock { $0 } == ["Review"])
+
+        for state in [AccessStatus.unrequested, .denied, .allowed, .quiet] {
+            let other = TestBannerCenter(status: state)
+            await SedaNotifications.post(build, using: other)?.value
+            let expected = state == .allowed || state == .quiet
+            #expect(other.deliveries.withLock { $0 } == (expected ? ["Review"] : []))
+            #expect(other.prompts.withLock { $0.count } == (state == .unrequested ? 1 : 0))
+            let expired = SedaNotifications.requestBuilder(
+                identifier: "expired", title: "Meeting", body: "Stale", stillRelevant: { false })
+            await SedaNotifications.post(expired, using: other)?.value
+            #expect(other.deliveries.withLock { $0.count } == (expected ? 1 : 0))
+        }
     }
 
     @Test func notificationRoutes() {

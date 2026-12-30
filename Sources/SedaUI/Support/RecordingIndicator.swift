@@ -290,10 +290,37 @@ struct AutomationBanner {
     }
 }
 
+protocol BannerCenter: AnyObject, Sendable {
+    var delegate: (any UNUserNotificationCenterDelegate)? { get set }
+    func setNotificationCategories(_ categories: Set<UNNotificationCategory>)
+    func authorizationStatus() async -> AccessStatus
+    func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool
+    func add(_ request: UNNotificationRequest) async throws
+}
+
+extension UNUserNotificationCenter: BannerCenter {
+    // Reduce settings to a Sendable value inside the callback on older SDKs.
+    func authorizationStatus() async -> AccessStatus {
+        await withCheckedContinuation { continuation in
+            getNotificationSettings { settings in
+                continuation.resume(
+                    returning: .notifications(
+                        settings.authorizationStatus,
+                        showsAlerts: settings.alertSetting != .disabled && settings.alertStyle != .none))
+            }
+        }
+    }
+}
+
 /// Local notification helpers. `UNUserNotificationCenter` crashes outside an `.app` bundle, so every call is gated.
 public enum SedaNotifications {
     public static var isRunningInsideAppBundle: Bool {
         Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
+    }
+
+    static var center: (any BannerCenter)? {
+        guard isRunningInsideAppBundle else { return nil }
+        return UNUserNotificationCenter.current()
     }
 
     /// Lets banners show while Seda itself is frontmost (Inspector or popover open).
@@ -349,8 +376,11 @@ public enum SedaNotifications {
 
     @MainActor
     public static func configure() {
-        guard isRunningInsideAppBundle else { return }
-        let center = UNUserNotificationCenter.current()
+        if let center { configure(center) }
+    }
+
+    @MainActor
+    static func configure(_ center: any BannerCenter) {
         center.delegate = foregroundDelegate
         // This call replaces the whole set, so include every category.
         center.setNotificationCategories(categories())
@@ -373,12 +403,15 @@ public enum SedaNotifications {
     @MainActor
     @discardableResult
     public static func requestAuthorization() async -> Bool {
-        guard isRunningInsideAppBundle else { return false }
-        return await authorize(
-            status: { await AccessStatus.currentNotifications() },
-            prompt: {
-                try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
-            })
+        guard let center else { return false }
+        return await requestAuthorization(using: center)
+    }
+
+    @MainActor
+    static func requestAuthorization(using center: any BannerCenter) async -> Bool {
+        await authorize(
+            status: { await center.authorizationStatus() },
+            prompt: { try await center.requestAuthorization(options: [.alert, .sound]) })
     }
 
     @MainActor
@@ -431,14 +464,15 @@ public enum SedaNotifications {
 
     typealias RequestBuilder = @Sendable (Bool) async -> UNNotificationRequest?
 
-    static func post(_ build: @escaping RequestBuilder) {
-        guard isRunningInsideAppBundle else { return }
-        Task.detached {
+    @discardableResult
+    static func post(_ build: @escaping RequestBuilder, using center: (any BannerCenter)? = center) -> Task<
+        Void, Never
+    >? {
+        guard let center else { return nil }
+        return Task.detached {
             await deliver(
-                build, authorize: { await requestAuthorization() },
-                add: { request in
-                    try await UNUserNotificationCenter.current().add(request)
-                })
+                build, authorize: { await requestAuthorization(using: center) },
+                add: { request in try await center.add(request) })
         }
     }
 
