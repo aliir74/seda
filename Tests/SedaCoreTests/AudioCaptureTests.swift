@@ -177,3 +177,29 @@ extension AudioCaptureTests {
         #expect(output.isEmpty)
     }
 }
+
+extension AudioCaptureTests {
+    @Test("A delayed pause or resume cannot reach the next audio session even at the same path")
+    func pauseIdentityAtEngine() async throws {
+        let output = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let engine: any AudioCapturing = AudioCaptureEngine { Session(output: output) }
+        let first = UUID()
+        let next = UUID()
+        try await engine.startRecording(to: output, recordingID: first)
+        await #expect(throws: AudioCaptureError.self) {
+            try await engine.startRecording(to: output, recordingID: next)
+        }
+        await engine.setPaused(true, recordingID: first)
+        #expect(await engine.currentLevels().micRMS == 0)
+        _ = try await engine.stopRecording()
+        try await engine.startRecording(to: output, recordingID: next)
+        await engine.setPaused(true, recordingID: first)
+        #expect(await engine.currentLevels().micRMS == 0.5)
+        await engine.setPaused(true, recordingID: next)
+        await engine.setPaused(false, recordingID: first)
+        #expect(await engine.currentLevels().micRMS == 0)
+        await engine.setPaused(false, recordingID: next)
+        #expect(await engine.currentLevels().micRMS == 0.5)
+        _ = try await engine.stopRecording()
+    }
+}

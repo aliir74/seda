@@ -34,7 +34,7 @@ public final class AppState {
     public func togglePause() async {
         guard isRecording, let id = activeMeetingRecord?.id else { return }
         let pause = !isPaused
-        if !isDemoMode { await audioEngine.setPaused(pause) }
+        if !isDemoMode { await audioEngine.setPaused(pause, recordingID: id) }
         guard isRecording, activeMeetingRecord?.id == id else { return }
         if pause {
             pausedAt = Date()
@@ -465,7 +465,7 @@ public final class AppState {
         do {
             // Persist the .recording metadata to disk immediately so crash recovery knows its title & calendar
             try await store.save(record)
-            try await audioEngine.startRecording(to: tempAudioURL)
+            try await audioEngine.startRecording(to: tempAudioURL, recordingID: record.id)
             Self.log.notice("Audio capture started")
             isRecording = true
             activeMeetingTitle = title
