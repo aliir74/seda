@@ -100,7 +100,7 @@ public struct ElevenLabsScribeClient: STTProvider {
             diarize: diarize,
             hints: hints
         )
-        defer { try? FileManager.default.removeItem(at: multipartFile) }
+        defer { try? removeSingleFileIfPresent(multipartFile) }
 
         var attempt = 0
         while true {

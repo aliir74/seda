@@ -242,3 +242,39 @@ extension CrashRecoveryTests {
         }
     }
 }
+
+extension CrashRecoveryTests {
+    @Test("Recovery ignores directories and symbolic links with journal names")
+    func skipsNonFileJournals() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let staging = root.appendingPathComponent("staging")
+        let folder = staging.appendingPathComponent("folder.seda-pcm", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let marker = folder.appendingPathComponent("marker")
+        let data = Data("keep".utf8)
+        try data.write(to: marker)
+        let link = staging.appendingPathComponent("link.seda-pcm")
+        try fm.createSymbolicLink(at: link, withDestinationURL: marker)
+        let store = MeetingStore(baseDirectory: root.appendingPathComponent("store"))
+        let result = await RecordingRecovery.recoverInterruptedRecordings(stagingDirectory: staging, store: store)
+        #expect(result.isEmpty)
+        #expect(fm.fileExists(atPath: marker.path))
+        #expect(fm.fileExists(atPath: link.path))
+    }
+
+    @Test("Writer never replaces a directory with an audio file or crash journal", arguments: [true, false])
+    func refusesDirectoryCollision(journal: Bool) throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let audio = root.appendingPathComponent("fixture.m4a")
+        let folder = journal ? DualChannelWriter.journalURL(for: audio) : audio
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let marker = folder.appendingPathComponent("marker")
+        try Data("keep".utf8).write(to: marker)
+        #expect(throws: (any Error).self) { _ = try DualChannelWriter(outputURL: audio) }
+        #expect(fm.fileExists(atPath: marker.path))
+    }
+}

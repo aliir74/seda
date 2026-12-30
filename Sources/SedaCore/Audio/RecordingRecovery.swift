@@ -18,7 +18,7 @@ public struct RecordingRecovery: Sendable {
         guard fm.fileExists(atPath: stagingDirectory.path),
             let files = try? fm.contentsOfDirectory(
                 at: stagingDirectory,
-                includingPropertiesForKeys: [.fileSizeKey, .creationDateKey],
+                includingPropertiesForKeys: [.fileSizeKey, .creationDateKey, .isRegularFileKey, .isSymbolicLinkKey],
                 options: [.skipsHiddenFiles]
             )
         else {
@@ -31,10 +31,15 @@ public struct RecordingRecovery: Sendable {
         var recovered: [RecoveredRecording] = []
 
         for journalURL in journals {
-            let fileSize = (try? journalURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            guard
+                let info = try? journalURL.resourceValues(forKeys: [
+                    .fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey,
+                ]),
+                info.isRegularFile == true, info.isSymbolicLink == false, let fileSize = info.fileSize
+            else { continue }
             // Need at least ~0.1s of stereo Int16 PCM (48000 * 4 bytes/sec * 0.1 = 19200 bytes)
             guard fileSize >= 19_200 else {
-                try? fm.removeItem(at: journalURL)
+                try? removeSingleFileIfPresent(journalURL)
                 continue
             }
 
@@ -72,10 +77,8 @@ public struct RecordingRecovery: Sendable {
 
                 // Keep both originals until the recovered recording can be found in the store.
                 let corruptM4A = stagingDirectory.appendingPathComponent("\(stem).m4a")
-                if fm.fileExists(atPath: corruptM4A.path) {
-                    try? fm.removeItem(at: corruptM4A)
-                }
-                try? fm.removeItem(at: journalURL)
+                try? removeSingleFileIfPresent(corruptM4A)
+                try? removeSingleFileIfPresent(journalURL)
 
                 recovered.append(
                     RecoveredRecording(

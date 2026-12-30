@@ -215,7 +215,7 @@ public actor MeetingPipeline {
             if pinAudio {
                 return sourceAudioURL
             }
-            try? fm.removeItem(at: sourceAudioURL)
+            try removeSingleFileIfPresent(sourceAudioURL)
             return nil
         }
     }

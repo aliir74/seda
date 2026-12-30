@@ -100,6 +100,23 @@ struct CoreEdgeBranchesTests {
         #expect(m1.audioPath == nil)
         #expect(!FileManager.default.fileExists(atPath: audio1.path))
 
+        let id = UUID()
+        let metadata = tmp.appendingPathComponent("store/\(id.uuidString).json")
+        let directory = tmp.appendingPathComponent("directory.m4a")
+        for folder in [directory, metadata] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("keep".utf8).write(to: folder.appendingPathComponent("marker"))
+        }
+        await #expect(throws: POSIXError.self) { try await store.delete(id: id) }
+        await #expect(throws: POSIXError.self) {
+            _ = try await p1.processCompletedRecording(
+                meeting: MeetingRecord(title: "Directory", startedAt: Date()),
+                recordedAudioURL: directory, config: cfgDelete)
+        }
+        for folder in [directory, metadata] {
+            #expect(try Data(contentsOf: folder.appendingPathComponent("marker")) == Data("keep".utf8))
+        }
+
         // 2. deleteAfterTranscription preserves pinned audio
         let audio2 = tmp.appendingPathComponent("a2.m4a")
         try Data("audio2".utf8).write(to: audio2)

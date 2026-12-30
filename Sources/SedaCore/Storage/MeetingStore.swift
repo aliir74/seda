@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public actor MeetingStore {
@@ -86,13 +87,21 @@ public actor MeetingStore {
     }
 
     public func delete(id: UUID) throws {
-        let url = fileURL(for: id)
-        if FileManager.default.fileExists(atPath: url.path) {
-            try FileManager.default.removeItem(at: url)
-        }
+        try removeSingleFileIfPresent(fileURL(for: id))
     }
 
     private func fileURL(for id: UUID) -> URL {
         baseDirectory.appendingPathComponent("\(id.uuidString).json")
+    }
+}
+
+// Unlike FileManager.removeItem, unlink cannot recursively delete a directory.
+func removeSingleFileIfPresent(_ url: URL) throws {
+    try url.withUnsafeFileSystemRepresentation { path in
+        guard let path else { throw CocoaError(.fileWriteInvalidFileName) }
+        if unlink(path) != 0 {
+            let code = errno
+            if code != ENOENT { throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO) }
+        }
     }
 }
