@@ -282,3 +282,16 @@ extension MeetingAutomationTests {
         #expect(target.markdownURL == FileManager.default.temporaryDirectory.appendingPathComponent("1-1 Reza.md"))
     }
 }
+
+extension MeetingAutomationTests {
+    @Test("A half-space or combining accent after a placeholder remains literal", arguments: ["\u{200C}", "\u{0301}"])
+    func adjacentUnicode(suffix: String) {
+        let meeting = sampleMeeting()
+        let template = "{{title}}" + suffix + "notes"
+        let expected = meeting.title + suffix + "notes"
+        let prompt = MeetingAutomationBuilder.prompt(template: template, meeting: meeting, timeZone: utc)
+        #expect(prompt.unicodeScalars.elementsEqual(expected.unicodeScalars))
+        let filename = VaultRouter().renderFilename(template: template, meeting: meeting, timeZone: utc)
+        #expect(filename.unicodeScalars.elementsEqual((expected + ".md").unicodeScalars))
+    }
+}

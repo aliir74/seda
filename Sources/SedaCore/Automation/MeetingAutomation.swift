@@ -108,7 +108,8 @@ public protocol MeetingAutomationLaunching: Sendable {
 extension String {
     /// Scan the original template once. Values can themselves contain literal braces.
     func fillingPlaceholders(_ values: [String: String]) -> String {
-        replacing(/\{\{[a-z_]+\}\}/) { match in
+        // A following half-space can share a grapheme with the closing brace.
+        replacing(/\{\{[a-z_]+\}\}/.matchingSemantics(.unicodeScalar)) { match in
             let key = String(match.output)
             return values[key] ?? key
         }
@@ -126,7 +127,7 @@ public enum MeetingAutomationBuilder {
     ) -> String {
         let values = values(for: meeting, timeZone: timeZone)
         let text = template.trimmingCharacters(in: .whitespacesAndNewlines)
-        if values.keys.contains(where: { text.contains($0) }) {
+        if values.keys.contains(where: { text.unicodeScalars.contains($0.unicodeScalars) }) {
             return text.fillingPlaceholders(values)
         }
         let block = """
