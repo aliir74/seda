@@ -308,7 +308,10 @@ final class LoopbackOAuthServer: @unchecked Sendable {
     private var continuation: CheckedContinuation<[String: String], Error>?
     private var bufferedQuery: [String: String]?
 
-    init() throws {
+    private let connectionTimeout: TimeInterval
+
+    init(connectionTimeout: TimeInterval = 10) throws {
+        self.connectionTimeout = connectionTimeout
         let params = NWParameters.tcp
         if let ipOptions = params.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options {
             ipOptions.version = .v4
@@ -366,7 +369,7 @@ final class LoopbackOAuthServer: @unchecked Sendable {
 
     private func handle(_ connection: NWConnection) {
         connection.start(queue: queue)
-        queue.asyncAfter(deadline: .now() + 10) { [weak connection] in connection?.cancel() }
+        queue.asyncAfter(deadline: .now() + connectionTimeout) { [weak connection] in connection?.cancel() }
         readRequest(connection, buffer: Data())
     }
 

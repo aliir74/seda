@@ -328,25 +328,47 @@ extension HTTPClientAndOAuthTests {
         }
     }
 
+    private func connect(port: UInt16) -> NWConnection {
+        let client = NWConnection(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+        client.start(queue: .global())
+        return client
+    }
+
     @Test(.timeLimit(.minutes(1)))
-    func loopbackIgnoresDisconnectAndAcceptsFragmentedCallback() async throws {
+    func loopbackClosesStalledRequestWithoutEndingSignIn() async throws {
+        let server = try LoopbackOAuthServer(connectionTimeout: 0.5)
+        let port = try await server.start()
+        defer { server.stop() }
+        let stalled = connect(port: port)
+        defer { stalled.cancel() }
+        // A broken server deadline must fail the read instead of hanging this test.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 5) { [weak stalled] in stalled?.cancel() }
+        try await sendPart("GET /oauth2callback?state=partial", to: stalled)
+        let empty = try await readReply(stalled)
+        #expect(empty.isEmpty)
+
+        let client = connect(port: port)
+        defer { client.cancel() }
+        try await sendPart("GET /oauth2callback?state=next&code=ok HTTP/1.1\r\n\r\n", to: client)
+        let reply = try await readReply(client)
+        #expect(String(decoding: reply, as: UTF8.self).hasPrefix("HTTP/1.1 200 OK"))
+        let query = try await server.waitForCallback(timeoutSeconds: 2)
+        #expect(query == ["state": "next", "code": "ok"])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func loopbackIgnoresHalfCloseAndAcceptsSplitWrites() async throws {
         let server = try LoopbackOAuthServer()
         let port = try await server.start()
         defer { server.stop() }
         async let result = server.waitForCallback(timeoutSeconds: 8)
-        func connect() -> NWConnection {
-            let client = NWConnection(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
-            client.start(queue: .global())
-            return client
-        }
-
-        let abandoned = connect()
+        let abandoned = connect(port: port)
         defer { abandoned.cancel() }
         try await sendPart("GET /oauth2callback?state=unfinished", to: abandoned, final: true)
         let empty = try await readReply(abandoned)
         #expect(empty.isEmpty)
 
-        let client = connect()
+        let client = connect(port: port)
         defer { client.cancel() }
         try await sendPart("GET /oauth2callback?state=ok&code=a%", to: client)
         try await Task.sleep(for: .milliseconds(50))
