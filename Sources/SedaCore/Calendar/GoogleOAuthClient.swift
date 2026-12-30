@@ -201,7 +201,7 @@ public actor GoogleOAuthClient {
         var req = URLRequest(url: URL(string: Self.tokenEndpoint)!)
         req.httpMethod = "POST"
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        req.httpBody = formEncoded([
+        req.httpBody = try formEncoded([
             "grant_type": "authorization_code",
             "code": code,
             "client_id": clientId,
@@ -227,7 +227,7 @@ public actor GoogleOAuthClient {
         var req = URLRequest(url: URL(string: Self.tokenEndpoint)!)
         req.httpMethod = "POST"
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        req.httpBody = formEncoded([
+        req.httpBody = try formEncoded([
             "grant_type": "refresh_token",
             "refresh_token": refreshToken,
             "client_id": clientId,
@@ -256,10 +256,13 @@ public actor GoogleOAuthClient {
         return try JSONDecoder().decode(UserInfo.self, from: data).email
     }
 
-    private func formEncoded(_ params: [String: String]) -> Data {
-        let encoded = params.map { key, value in
-            let k = key.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? key
-            let v = value.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? value
+    private func formEncoded(_ params: [String: String]) throws -> Data {
+        // Form parsers treat a literal + as a space and & as a field separator.
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        let encoded = try params.map { key, value in
+            guard let k = key.addingPercentEncoding(withAllowedCharacters: allowed),
+                let v = value.addingPercentEncoding(withAllowedCharacters: allowed)
+            else { throw GoogleOAuthError.tokenExchangeFailed("Cannot encode token request") }
             return "\(k)=\(v)"
         }.joined(separator: "&")
         return Data(encoded.utf8)

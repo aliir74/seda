@@ -192,3 +192,67 @@ struct HTTPClientAndOAuthTests {
         try store.delete(.elevenLabsAPIKey)  // idempotent delete
     }
 }
+
+extension HTTPClientAndOAuthTests {
+    @Test func tokenFormsPreserveReservedCharacters() async throws {
+        let mock = OAuthMockHTTP { request in
+            let fields = String(decoding: request.httpBody ?? Data(), as: UTF8.self).components(separatedBy: "&")
+            #expect(fields.contains("client_secret=a%2Bb%26c%3Dd%25%20%C3%A9"))
+            if fields.contains("grant_type=authorization_code") {
+                #expect(fields.count == 6)
+                #expect(fields.contains("code=x%2By%26z"))
+                return (Data([0xff]), 400)
+            }
+            #expect(fields.count == 4)
+            #expect(fields.contains("refresh_token=x%2By%26z"))
+            return (Data([0xff]), 503)
+        }
+        let client = GoogleOAuthClient(http: mock, secrets: InMemorySecretStore())
+        await #expect(throws: GoogleOAuthError.tokenExchangeFailed("HTTP 400: ")) {
+            _ = try await client.exchangeAuthorizationCode(
+                code: "x+y&z", clientId: "id", clientSecret: "a+b&c=d% é",
+                redirectURI: "http://127.0.0.1/callback", codeVerifier: "test")
+        }
+        await #expect(throws: GoogleOAuthError.tokenExchangeFailed("HTTP 503: ")) {
+            _ = try await client.refreshAccessToken(
+                refreshToken: "x+y&z", clientId: "id", clientSecret: "a+b&c=d% é", accountEmail: "demo@example.org")
+        }
+    }
+
+    private struct ReadOnlySecrets: SecretStore {
+        func get(_ key: SecretKey) -> String? { nil }
+        func set(_ value: String, for key: SecretKey) { Issue.record("Unexpected token write") }
+        func delete(_ key: SecretKey) { Issue.record("Unexpected token deletion") }
+    }
+
+    @Test func rejectedSignInCallbacksDoNotSaveTokens() async throws {
+        for failure in [
+            GoogleOAuthError.invalidState, .missingAuthorizationCode, .tokenExchangeFailed("userinfo HTTP 403"),
+        ] {
+            let secrets = ReadOnlySecrets()
+            let mock = OAuthMockHTTP { request in
+                #expect(failure == .tokenExchangeFailed("userinfo HTTP 403"))
+                if request.url?.path == "/token" {
+                    return (Data(#"{"access_token":"demo","expires_in":3600,"refresh_token":"example"}"#.utf8), 200)
+                }
+                #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer demo")
+                return (Data(), 403)
+            }
+            let client = GoogleOAuthClient(http: mock, secrets: secrets) { url in
+                let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+                guard let redirect = items?.first(where: { $0.name == "redirect_uri" })?.value,
+                    let state = items?.first(where: { $0.name == "state" })?.value,
+                    var callback = URLComponents(string: redirect), callback.host == "127.0.0.1"
+                else { return }
+                callback.queryItems = [
+                    URLQueryItem(name: "state", value: failure == .invalidState ? "wrong" : state),
+                    URLQueryItem(name: "code", value: failure == .missingAuthorizationCode ? "" : "demo"),
+                ]
+                if let target = callback.url { _ = try? await URLSession.shared.data(from: target) }
+            }
+            await #expect(throws: failure) {
+                _ = try await client.signInInteractively(clientId: "demo", clientSecret: "example")
+            }
+        }
+    }
+}
