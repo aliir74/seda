@@ -184,13 +184,8 @@ public struct SettingsView: View {
                         .controlSize(.small)
                         .disabled(appState.config.defaultOutputFolder.isEmpty)
 
-                        Button("Choose…") {
-                            if let path = pickFolder() {
-                                appState.config.defaultOutputFolder = path
-                                appState.saveConfig()
-                            }
-                        }
-                        .controlSize(.small)
+                        Button("Choose…", action: folderAction(\.defaultOutputFolder))
+                            .controlSize(.small)
                     }
 
                     TextField("Output folder path", text: $appState.config.defaultOutputFolder, axis: .vertical)
@@ -262,7 +257,7 @@ public struct SettingsView: View {
                                     .labelsHidden()
                                     .textFieldStyle(.roundedBorder)
                                 Button("Choose…") {
-                                    if let path = pickFolder() {
+                                    if let path = Self.pickFolder() {
                                         draft.folder = path
                                     }
                                 }
@@ -347,13 +342,8 @@ public struct SettingsView: View {
                         prompt: Text("Folder of the exported note")
                     )
                     .onChange(of: appState.config.automation.workingDirectory) { _, _ in appState.saveConfig() }
-                    Button("Choose…") {
-                        if let path = pickFolder() {
-                            appState.config.automation.workingDirectory = path
-                            appState.saveConfig()
-                        }
-                    }
-                    .controlSize(.small)
+                    Button("Choose…", action: folderAction(\.automation.workingDirectory))
+                        .controlSize(.small)
                 }
             }
 
@@ -432,11 +422,24 @@ public struct SettingsView: View {
         return path
     }
 
-    private func pickFolder() -> String? {
+    func folderAction(
+        _ key: WritableKeyPath<SedaConfig, String>,
+        choose: @escaping @MainActor () -> String? = { SettingsView.pickFolder() }
+    ) -> @MainActor () -> Void {
+        { [appState] in
+            guard let path = choose() else { return }
+            appState.config[keyPath: key] = path
+            appState.saveConfig()
+        }
+    }
+
+    static func pickFolder(
+        present: (NSOpenPanel) -> URL? = { panel in panel.runModal() == .OK ? panel.url : nil }
+    ) -> String? {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
-        return panel.runModal() == .OK ? panel.url?.path : nil
+        return present(panel)?.path
     }
 }

@@ -511,6 +511,49 @@ struct SedaUIAppStateTests {
 }
 
 extension SedaUIAppStateTests {
+    @MainActor private func expectSavedConfig(
+        _ expected: SedaConfig, at file: URL, sourceLocation: SourceLocation = #_sourceLocation
+    ) async throws {
+        for _ in 0..<100 {
+            if let data = try? Data(contentsOf: file),
+                try JSONDecoder().decode(SedaConfig.self, from: data) == expected
+            {
+                return
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        Issue.record("Settings edit was not saved", sourceLocation: sourceLocation)
+    }
+
+    @MainActor @Test
+    func folderSelectionSavesOnlyTheChosenSetting() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let (state, _, _, _, _, _) = recordingFixture(in: tmp)
+        let view = SettingsView(appState: state)
+        let file = tmp.appendingPathComponent("config.json")
+        var expected = state.config
+        for (key, name) in [
+            (\SedaConfig.defaultOutputFolder, "Meeting notes"), (\SedaConfig.automation.workingDirectory, "Tools"),
+        ] {
+            view.folderAction(key, choose: { SettingsView.pickFolder { _ in nil } })()
+            #expect(state.config == expected)
+            let folder = tmp.appendingPathComponent(name)
+            let select = view.folderAction(key) {
+                SettingsView.pickFolder { panel in
+                    #expect(panel.canChooseDirectories)
+                    #expect(!panel.canChooseFiles)
+                    #expect(!panel.allowsMultipleSelection)
+                    return folder
+                }
+            }
+            select()
+            expected[keyPath: key] = folder.path
+            #expect(state.config == expected)
+            try await expectSavedConfig(expected, at: file)
+        }
+    }
+
     @MainActor @Test
     func clearingCommandOverridesRestoresDefaults() {
         let state = AppState(isDemoMode: true)
@@ -580,15 +623,7 @@ extension SedaUIAppStateTests {
             #expect(previous != state.config, sourceLocation: sourceLocation)
             window.contentView?.layoutSubtreeIfNeeded()
             window.displayIfNeeded()
-            for _ in 0..<100 {
-                if let data = try? Data(contentsOf: file),
-                    try JSONDecoder().decode(SedaConfig.self, from: data) == state.config
-                {
-                    return
-                }
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            Issue.record("Settings edit was not saved", sourceLocation: sourceLocation)
+            try await expectSavedConfig(state.config, at: file, sourceLocation: sourceLocation)
         }
         show(0)
         try await checkEdit { $0.appearance = .dark }
@@ -597,6 +632,8 @@ extension SedaUIAppStateTests {
         try await checkEdit { $0.promptAdHocCalls.toggle() }
         show(1)
         try await checkEdit { $0.googleClientId = "fixture-id" }
+        state.config.googleAccounts = []
+        show(1)
         show(2)
         try await checkEdit { $0.defaultOutputFolder = tmp.appendingPathComponent("notes").path }
         show(3)
