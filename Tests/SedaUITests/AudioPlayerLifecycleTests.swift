@@ -1,5 +1,7 @@
 import AVFoundation
 import Foundation
+import SedaCore
+import SwiftUI
 import Testing
 
 @testable import SedaUI
@@ -59,5 +61,44 @@ struct AudioPlayerLifecycleTests {
         player.load(audioPath: nil, fallbackDuration: 0)
         #expect(!player.hasAudioFile)
         #expect(player.duration == 0)
+    }
+
+    @Test func reviewReloadsFinalizedAndMovedAudio() throws {
+        _ = NSApplication.shared
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let player = AudioPlayerController()
+        defer { player.stop() }
+        var meeting = MeetingRecord(title: "Demo", startedAt: Date(), durationSeconds: 7, audioPath: url.path)
+        let host = NSHostingView(rootView: ReviewWindowView.scrubber(for: meeting, player: player))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 540, height: 70),
+            styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+        func render() {
+            host.rootView = ReviewWindowView.scrubber(for: meeting, player: player)
+            host.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+        }
+        render()
+        try #require(player.duration == 7)
+        #expect(!player.hasAudioFile)
+        try writeSilence(to: url)
+        meeting.status = .transcribing
+        render()
+        #expect(player.hasAudioFile)
+        player.seek(to: 0.1)
+        meeting.status = .failed
+        render()
+        #expect(player.currentTime == 0.1)
+        meeting.audioPath = nil
+        render()
+        #expect(!player.hasAudioFile)
+        #expect(player.currentTime == 0)
+        meeting.audioPath = url.path
+        render()
+        #expect(player.hasAudioFile)
+        #expect(!window.isVisible)
     }
 }

@@ -193,6 +193,21 @@ public struct ReviewWindowView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private struct PlaybackSource: Equatable {
+        let id: UUID
+        let path: String?
+        let status: RecordingStatus
+    }
+
+    static func scrubber(for meeting: MeetingRecord, player: AudioPlayerController) -> some View {
+        // The recording can finish at its staging path before the exporter moves it.
+        let source = PlaybackSource(id: meeting.id, path: meeting.audioPath, status: meeting.status)
+        return AudioScrubberView(player: player, seed: meeting.id)
+            .onChange(of: source, initial: true) { _, current in
+                player.load(audioPath: current.path, fallbackDuration: meeting.durationSeconds)
+            }
+    }
+
     private func detailPane(_ meeting: MeetingRecord) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             // Header
@@ -260,16 +275,7 @@ public struct ReviewWindowView: View {
             .padding(.top, 10)
 
             // Waveform Scrubber
-            AudioScrubberView(player: audioPlayer, seed: meeting.id)
-                .onAppear {
-                    audioPlayer.load(audioPath: meeting.audioPath, fallbackDuration: meeting.durationSeconds)
-                }
-                .onChange(of: meeting.id) { _, _ in
-                    audioPlayer.load(audioPath: meeting.audioPath, fallbackDuration: meeting.durationSeconds)
-                }
-                .onChange(of: meeting.audioPath) { _, _ in
-                    audioPlayer.load(audioPath: meeting.audioPath, fallbackDuration: meeting.durationSeconds)
-                }
+            Self.scrubber(for: meeting, player: audioPlayer)
 
             // Non-fatal processing problems (silent mic, failed speaker naming)
             if let notices = meeting.notices, !notices.isEmpty {
