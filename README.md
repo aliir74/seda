@@ -49,7 +49,7 @@ open -n .build/Seda.app --args --demo
 
 ## GitHub Branch Protection Ruleset
 
-[ci.yml](.github/workflows/ci.yml) enforces both `Type Coverage (>= 99%)` and `Unit + UI Test Coverage` on every PR and push to `main`. Once pushed to GitHub, apply the matching branch ruleset on `main`:
+[ci.yml](.github/workflows/ci.yml) runs `Type Coverage (>= 99%)`, `Unit + UI Test Coverage` and `quality` on every PR and push to `main`. Once pushed to GitHub, apply the matching branch ruleset on `main`:
 
 ```bash
 ./scripts/setup-github-rules.sh <owner/repo>

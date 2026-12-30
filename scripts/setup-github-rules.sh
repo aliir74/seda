@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Applies a GitHub repository ruleset on `main` requiring Seda CI checks
-# (Type Coverage >= 99% and Unit + UI Test Coverage) before any merge,
+# (Type Coverage >= 99%, Unit + UI Test Coverage and quality) before any merge,
 # and blocking force pushes and branch deletion.
 #
 # Usage:
@@ -48,7 +48,8 @@ gh api --method POST "repos/${REPO}/rulesets" \
         "strict_required_status_checks_policy": true,
         "required_status_checks": [
           { "context": "Type Coverage (>= 99%)" },
-          { "context": "Unit + UI Test Coverage" }
+          { "context": "Unit + UI Test Coverage" },
+          { "context": "quality" }
         ]
       }
     }

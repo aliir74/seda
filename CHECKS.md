@@ -8,4 +8,4 @@ Run `bash .github/check.sh` on macOS with Xcode and Python 3. Use `bash .github/
 
 CI builds once. The `quality` job reads the report from `Unit + UI Test Coverage`. The 85% and 90% floors in `scripts/check-coverage.sh` stay in place.
 
-Swift emits no branch counters. The gate prints regions, the closest measure, and does not enforce them. The type check counts escape hatches with a pattern. It is not a compiler measure of type coverage. Shell and Python scripts have no coverage.
+Swift emits no branch counters. LLVM regions must reach 100% for every source file. The type check counts escape hatches with a pattern. It is not a compiler measure of type coverage. Shell and Python scripts have no coverage.
