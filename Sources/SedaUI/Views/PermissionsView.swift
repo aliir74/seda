@@ -5,7 +5,14 @@ import SwiftUI
 
 struct PermissionsView: View {
     let appState: AppState
-    @State private var checks = PermissionChecks()
+    @State private var checks: PermissionChecks
+    private let center: NotificationCenter
+
+    init(appState: AppState, checks: PermissionChecks = PermissionChecks(), center: NotificationCenter = .default) {
+        self.appState = appState
+        _checks = State(initialValue: checks)
+        self.center = center
+    }
 
     private var isLive: Bool { !appState.isDemoMode && SedaNotifications.isRunningInsideAppBundle }
 
@@ -61,7 +68,7 @@ struct PermissionsView: View {
         .foregroundStyle(SedaTheme.textPrimary)
         .padding(.horizontal)
         .task { await refresh() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+        .onReceive(center.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { await refresh() }
         }
         .task(id: checks.testingAudio && !appState.isRecording) {

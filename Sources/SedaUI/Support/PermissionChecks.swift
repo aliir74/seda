@@ -133,6 +133,8 @@ final class PermissionChecks {
     // A refresh supersedes older reads. Leaving live mode also invalidates outstanding actions.
     @ObservationIgnored private var liveSession: UUID?
     @ObservationIgnored private var refreshID = UUID()
+    @ObservationIgnored private var requestingMicrophone = false
+    @ObservationIgnored private var requestingNotifications = false
     private let microphoneStatus: () -> AVAuthorizationStatus
     private let notificationStatus: () async -> AccessStatus
 
@@ -149,6 +151,8 @@ final class PermissionChecks {
         refreshID = id
         if demo || !live {
             liveSession = nil
+            requestingMicrophone = false
+            requestingNotifications = false
             audioTestID = nil
             audio = .unknown
             folders = [:]
@@ -165,25 +169,31 @@ final class PermissionChecks {
             notifications = .unavailable
             return
         }
-        microphone = .microphone(microphoneStatus())
+        // Returning to the app can refresh permissions before the system prompt finishes.
+        if !requestingMicrophone { microphone = .microphone(microphoneStatus()) }
+        guard !requestingNotifications else { return }
         let result = await notificationStatus()
-        guard refreshID == id else { return }
+        guard refreshID == id, !requestingNotifications else { return }
         notifications = result
     }
 
     func requestMicrophone(prompt: () async -> Void = { _ = await AVCaptureDevice.requestAccess(for: .audio) }) async {
         guard let session = liveSession, microphone == .unrequested else { return }
+        requestingMicrophone = true
         microphone = .checking
         if microphoneStatus() == .notDetermined { await prompt() }
         guard liveSession == session else { return }
+        requestingMicrophone = false
         await refresh(demo: false, live: true)
     }
 
     func requestNotifications(prompt: () async -> Void = { await SedaNotifications.requestAuthorization() }) async {
         guard let session = liveSession, notifications == .unrequested else { return }
+        requestingNotifications = true
         notifications = .checking
         await prompt()
         guard liveSession == session else { return }
+        requestingNotifications = false
         await refresh(demo: false, live: true)
     }
 

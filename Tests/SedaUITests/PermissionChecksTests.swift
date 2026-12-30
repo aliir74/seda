@@ -1,5 +1,7 @@
 import AVFoundation
+import AppKit
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import SedaUI
@@ -220,5 +222,78 @@ extension PermissionChecksTests {
         #expect(!checks.testingAudio)
         #expect(checks.folders.isEmpty)
         #expect(checks.notifications == .unavailable)
+    }
+}
+
+extension PermissionChecksTests {
+    @Test("Refreshing during a permission prompt cannot reopen it", arguments: [true, false])
+    func refreshDuringPrompt(microphone: Bool) async {
+        var mic = AVAuthorizationStatus.notDetermined
+        var alerts = AccessStatus.unrequested
+        let checks = PermissionChecks(microphoneStatus: { mic }, notificationStatus: { alerts })
+        await checks.refresh(demo: false, live: true)
+        var prompts = 0
+        if microphone {
+            await checks.requestMicrophone {
+                prompts += 1
+                await checks.refresh(demo: false, live: true)
+                #expect(checks.microphone == .checking)
+                await checks.requestMicrophone { prompts += 1 }
+                mic = .authorized
+            }
+            #expect(checks.microphone == .allowed)
+        } else {
+            await checks.requestNotifications {
+                prompts += 1
+                await checks.refresh(demo: false, live: true)
+                #expect(checks.notifications == .checking)
+                await checks.requestNotifications { prompts += 1 }
+                alerts = .quiet
+            }
+            #expect(checks.notifications == .quiet)
+        }
+        #expect(prompts == 1)
+    }
+}
+
+extension PermissionChecksTests {
+    @Test("Permissions refreshes on activation without reading live settings in demo mode")
+    func activationRefreshesDemo() async throws {
+        _ = NSApplication.shared
+        let state = AppState(isDemoMode: true)
+        state.config.defaultOutputFolder = ""
+        state.config.routingRules = []
+        state.config.automation.enabled = false
+        let center = NotificationCenter()
+        let checks = PermissionChecks(
+            microphoneStatus: {
+                Issue.record("Read live microphone status")
+                return .denied
+            },
+            notificationStatus: {
+                Issue.record("Read live notification status")
+                return .denied
+            })
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 740, height: 500),
+            styleMask: .borderless, backing: .buffered, defer: false)
+        defer { window.contentView = nil }
+        window.contentView = NSHostingView(rootView: PermissionsView(appState: state, checks: checks, center: center))
+        window.contentView?.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        func expectDemo() async throws {
+            let deadline = ContinuousClock.now + .seconds(10)
+            while checks.microphone != .allowed && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(checks.microphone == .allowed)
+            #expect(checks.notifications == .unrequested)
+            #expect(!window.isVisible)
+        }
+        try await expectDemo()
+        await checks.refresh(demo: false, live: false)
+        #expect(checks.microphone == .unavailable)
+        center.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        try await expectDemo()
     }
 }
