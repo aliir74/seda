@@ -32,7 +32,9 @@ public actor MeetingStore {
             encoded: try encoder.encode(updated),
             existingFileAt: url,
             knownKeys: MeetingRecord.knownKeys
-        )
+        ) { existing in
+            _ = try decoder.decode(MeetingRecord.self, from: existing)
+        }
         try data.write(to: url, options: .atomic)
     }
 

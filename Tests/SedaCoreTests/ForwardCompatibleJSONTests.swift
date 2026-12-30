@@ -97,7 +97,8 @@ struct ForwardCompatibleJSONTests {
         let url = dir.appendingPathComponent(meeting.id.uuidString + ".json")
         let bytes = Data(original.utf8)
         try bytes.write(to: url)
-        await #expect(throws: (any Error).self) { try await store.save(meeting) }
+        let error = await #expect(throws: CocoaError.self) { try await store.save(meeting) }
+        #expect(error?.filePath == url.path)
         #expect(try Data(contentsOf: url) == bytes)
     }
 
@@ -115,5 +116,54 @@ struct ForwardCompatibleJSONTests {
         #expect(
             try ForwardCompatibleJSON.preservingUnknownKeys(encoded: encoded, existingFileAt: missing, knownKeys: ["a"])
                 == encoded)
+    }
+}
+
+extension ForwardCompatibleJSONTests {
+    @Test("A read error other than a missing file must stop the save")
+    func refusesUnreadablePath() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(throws: (any Error).self) {
+            _ = try ForwardCompatibleJSON.preservingUnknownKeys(
+                encoded: Data("{}".utf8), existingFileAt: dir, knownKeys: [])
+        }
+    }
+
+    @Test("Unknown provider settings survive saves even after a failed load", arguments: [true, false])
+    func refusesUnknownProvider(loadFirst: Bool) async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("config.json")
+        let manager = ConfigManager(configURL: url)
+        let known = SedaConfig(userDisplayName: "Existing")
+        if !loadFirst { try await manager.save(known) }
+        var newer = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(known)) as? [String: Any])
+        var stt = try #require(newer["stt"] as? [String: Any])
+        stt["provider"] = "future-provider"
+        newer["stt"] = stt
+        let bytes = try JSONSerialization.data(withJSONObject: newer)
+        try bytes.write(to: url)
+        if loadFirst { await #expect(throws: DecodingError.self) { try await manager.load() } }
+        await #expect(throws: (any Error).self) { try await manager.save(SedaConfig()) }
+        #expect(try Data(contentsOf: url) == bytes)
+        if !loadFirst { #expect(try await manager.load() == known) }
+    }
+
+    @Test("A newer meeting status survives a stale save")
+    func refusesUnknownMeetingStatus() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingStore(baseDirectory: dir)
+        let meeting = MeetingRecord(title: "Existing", startedAt: Date())
+        try await store.save(meeting)
+        let url = dir.appendingPathComponent(meeting.id.uuidString + ".json")
+        var newer = try object(at: url)
+        newer["status"] = "future-status"
+        let bytes = try JSONSerialization.data(withJSONObject: newer)
+        try bytes.write(to: url)
+        let error = await #expect(throws: CocoaError.self) { try await store.save(meeting) }
+        #expect(error?.filePath == url.path)
+        #expect(try Data(contentsOf: url) == bytes)
     }
 }

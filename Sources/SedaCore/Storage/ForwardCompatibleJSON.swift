@@ -13,7 +13,8 @@ public enum ForwardCompatibleJSON {
     public static func preservingUnknownKeys(
         encoded: Data,
         existingFileAt url: URL,
-        knownKeys: Set<String>
+        knownKeys: Set<String>,
+        validateExisting: (Data) throws -> Void = { _ in }
     ) throws -> Data {
         // Only a missing file is a first save. Never overwrite data we could not read or parse.
         let existingData: Data
@@ -22,7 +23,19 @@ public enum ForwardCompatibleJSON {
         } catch CocoaError.fileReadNoSuchFile {
             return encoded
         }
-        let existing = try object(existingData)
+        // A known key may have a value only a newer build understands.
+        // Validate the same bytes we merge, even when the caller has a cached record.
+        let existing: [String: Any]
+        do {
+            existing = try object(existingData)
+            try validateExisting(existingData)
+        } catch {
+            throw CocoaError(
+                .fileReadCorruptFile,
+                userInfo: [
+                    NSFilePathErrorKey: url.path, NSUnderlyingErrorKey: error,
+                ])
+        }
         let unknown = existing.filter { !knownKeys.contains($0.key) }
         guard !unknown.isEmpty else { return encoded }
         var merged = try object(encoded)
