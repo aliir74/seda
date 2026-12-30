@@ -102,48 +102,51 @@ public struct ElevenLabsScribeClient: STTProvider {
         )
         defer { try? removeSingleFileIfPresent(multipartFile) }
 
-        var attempt = 0
-        while true {
-            var req = URLRequest(url: Self.endpoint)
-            req.httpMethod = "POST"
-            req.setValue(apiKey, forHTTPHeaderField: "xi-api-key")
-            req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        var req = URLRequest(url: Self.endpoint)
+        req.httpMethod = "POST"
+        req.setValue(apiKey, forHTTPHeaderField: "xi-api-key")
+        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
 
-            let (data, response) = try await http.upload(for: req, fromFile: multipartFile)
-            switch response.statusCode {
-            case 200..<300:
-                do {
-                    return try JSONDecoder().decode(ScribeAPIResponse.self, from: data)
-                } catch {
-                    throw STTError.decodingFailed(error.localizedDescription)
-                }
-            case 401:
-                throw STTError.unauthorized
-            case 429:
-                let retryAfter = response.value(forHTTPHeaderField: "Retry-After").flatMap(Int.init)
-                if attempt < maxRetries {
-                    attempt += 1
-                    let waitSec = min(retryAfter ?? (attempt * 2), 15)
-                    try await Task.sleep(nanoseconds: UInt64(waitSec) * 1_000_000_000)
-                    continue
-                }
+        var attempt = 0
+        var (data, response) = try await http.upload(for: req, fromFile: multipartFile)
+        while response.statusCode == 429 {
+            let retryAfter = response.value(forHTTPHeaderField: "Retry-After").flatMap(Int.init)
+                .flatMap { $0 >= 0 ? $0 : nil }
+            guard attempt < maxRetries else {
                 throw STTError.rateLimited(retryAfterSeconds: retryAfter)
-            default:
-                let body = String(data: data, encoding: .utf8) ?? ""
-                throw STTError.apiError(response.statusCode, body)
             }
+            attempt += 1
+            let waitSec = min(retryAfter ?? (attempt * 2), 15)
+            try await Task.sleep(for: .seconds(waitSec))
+            (data, response) = try await http.upload(for: req, fromFile: multipartFile)
+        }
+        switch response.statusCode {
+        case 200..<300:
+            do {
+                return try JSONDecoder().decode(ScribeAPIResponse.self, from: data)
+            } catch {
+                throw STTError.decodingFailed(error.localizedDescription)
+            }
+        case 401:
+            throw STTError.unauthorized
+        default:
+            let body = String(data: data, encoding: .utf8) ?? ""
+            throw STTError.apiError(response.statusCode, body)
         }
     }
 
-    private func buildMultipartFile(
+    func buildMultipartFile(
         fileURL: URL,
         boundary: String,
         diarize: Bool,
-        hints: TranscriptionHints
+        hints: TranscriptionHints,
+        directory: URL = FileManager.default.temporaryDirectory
     ) throws -> URL {
-        let tempFile = FileManager.default.temporaryDirectory
-            .appendingPathComponent("seda-multipart-\(UUID().uuidString).tmp")
-        FileManager.default.createFile(atPath: tempFile.path, contents: nil)
+        let tempFile = directory.appendingPathComponent("seda-multipart-\(UUID().uuidString).tmp")
+        try Data().write(to: tempFile, options: .withoutOverwriting)
+        // The caller takes over cleanup only after the entire upload body has been written.
+        var complete = false
+        defer { if !complete { try? removeSingleFileIfPresent(tempFile) } }
         let handle = try FileHandle(forWritingTo: tempFile)
         defer { try? handle.close() }
 
@@ -177,6 +180,7 @@ public struct ElevenLabsScribeClient: STTProvider {
 
         let footer = "\r\n--\(boundary)--\r\n"
         try handle.write(contentsOf: Data(footer.utf8))
+        complete = true
         return tempFile
     }
 

@@ -318,3 +318,58 @@ struct FailurePathTests {
         }
     }
 }
+
+extension FailurePathTests {
+    @Test(
+        "Malformed retry headers never produce negative wait times",
+        arguments: ["-5", "later", "9999999999999999999999999999"])
+    func invalidRetryHeader(_ header: String) async throws {
+        try await withTemporaryFolder { folder in
+            let audio = folder.appendingPathComponent("fixture.m4a")
+            try Data("audio".utf8).write(to: audio)
+            let http = ScriptedHTTP(429, "", headers: ["Retry-After": header])
+            await #expect(throws: STTError.rateLimited(retryAfterSeconds: nil)) {
+                try await scribe(http, left: audio, retries: 0).transcribe(audioURL: audio, hints: .init())
+            }
+            #expect(http.bodies.count == 1)
+        }
+    }
+}
+
+extension FailurePathTests {
+    @Test("A negative server delay falls back to normal retry and preserves untimed microphone words")
+    func malformedRetryRecovers() async throws {
+        try await withTemporaryFolder { folder in
+            let audio = folder.appendingPathComponent("fixture.m4a")
+            try Data("audio".utf8).write(to: audio)
+            let words = Data(#"{"words":[{"text":"hello"},{"text":"again","start":1.5}]}"#.utf8)
+            let http = ScriptedHTTP([
+                (429, Data(), ["Retry-After": "-5"]), (200, words, [:]), (200, Data("{}".utf8), [:]),
+            ])
+            let result = try await scribe(http, left: audio, right: audio).transcribe(audioURL: audio, hints: .init())
+            #expect(http.bodies.count == 3)
+            #expect(http.bodies.first == http.bodies.dropFirst().first)
+            #expect(result.utterances.map(\.text) == ["hello again"])
+            #expect(result.utterances.first?.startTime == 0)
+            #expect(result.utterances.first?.endTime == 1.5)
+            #expect(result.utterances.first?.speakerId == "ch0_local")
+            #expect(
+                STTError.rateLimited(retryAfterSeconds: nil).errorDescription == "ElevenLabs rate limit hit (HTTP 429)."
+            )
+        }
+    }
+
+    @Test("An unreadable track leaves no partial multipart file behind")
+    func incompleteUploadCleanup() async throws {
+        try await withTemporaryFolder { folder in
+            let missing = folder.appendingPathComponent("missing.m4a")
+            let client = scribe(ScriptedHTTP([]), left: missing)
+            #expect(throws: CocoaError.self) {
+                try client.buildMultipartFile(
+                    fileURL: missing, boundary: "fixture", diarize: false, hints: .init(), directory: folder)
+            }
+            let entries = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            #expect(entries.isEmpty)
+        }
+    }
+}
