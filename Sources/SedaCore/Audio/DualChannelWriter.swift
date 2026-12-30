@@ -73,6 +73,7 @@ struct AACEncoder: Sendable {
     var canAdd: @Sendable (AVAssetWriter, AVAssetWriterInput) -> Bool = { $0.canAdd($1) }
     var start: @Sendable (AVAssetWriter) -> Bool = { $0.startWriting() }
     var append: @Sendable (AVAssetWriterInput, CMSampleBuffer) -> Bool = { $0.append($1) }
+    // Only mono export finishes asynchronously here. Capture uses its own completion handler.
     var finish: @Sendable (AVAssetWriter) async -> Void = { await $0.finishWriting() }
 }
 

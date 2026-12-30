@@ -5,7 +5,7 @@ import os
 
 @testable import SedaCore
 
-// Concurrent AVAssetReader decodes can stall waiting for the same system codec resources.
+// Nine concurrent AVAssetReader calls stalled in this suite. The cause is unconfirmed.
 @Suite("AudioChannelSplitter real stereo .m4a splitting", .serialized)
 struct AudioChannelSplitterTests {
     @Test("Splits stereo .m4a with audible L and R into two valid mono tracks and cleans up")
@@ -376,6 +376,7 @@ extension AudioChannelSplitterTests {
         let output = try await writer.finish()
         #expect(rejected.withLock { $0 })
         let duration = try #require(await DualChannelWriter.playableDuration(at: output))
+        #expect(!FileManager.default.fileExists(atPath: writer.journalURL.path))
         #expect(abs(duration - 0.5) < 0.05)
     }
 }
