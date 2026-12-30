@@ -7,7 +7,7 @@ cd "${ROOT_DIR}"
 MIN_TESTABLE_LINE_COVER="${MIN_TESTABLE_LINE_COVER:-90.0}"
 MIN_OVERALL_LINE_COVER="${MIN_OVERALL_LINE_COVER:-85.0}"
 
-swift test --disable-xctest --enable-swift-testing --enable-code-coverage
+swift test --disable-xctest --enable-swift-testing --enable-code-coverage -Xswiftc -warnings-as-errors
 
 CODECOV_JSON="$(swift test --disable-xctest --enable-swift-testing --show-codecov-path)"
 PRODUCTS_DIR="$(dirname "$(dirname "${CODECOV_JSON}")")"

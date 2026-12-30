@@ -9,3 +9,5 @@ DerivedData/
 *.m4a
 *.wav
 .env
+coverage-summary.json
+__pycache__/
