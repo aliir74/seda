@@ -88,13 +88,22 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
         panel?.contentView?.acceptsFirstMouse(for: nil) ?? false
     }
 
+    static func recordingIsCurrent(_ appState: AppState) -> @MainActor @Sendable () -> Bool {
+        // Permission can arrive after another meeting has already started.
+        let id = appState.activeMeetingRecord?.id
+        return { [weak appState] in
+            guard let id, let appState, appState.isRecording else { return false }
+            return appState.activeMeetingRecord?.id == id
+        }
+    }
+
     public func recordingDidStart(appState: AppState, title: String) {
         if postsNotifications {
             SedaNotifications.post(
                 identifier: "seda-recording-started",
                 title: "Recording started",
                 body: title,
-                stillRelevant: { [weak appState] in appState?.isRecording == true }
+                stillRelevant: Self.recordingIsCurrent(appState)
             )
         }
         showPanel(appState: appState)
@@ -111,7 +120,7 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
                 body: Self.meetingOverBody(title: title, endedAt: endedAt),
                 categoryIdentifier: SedaNotifications.meetingOverCategory,
                 recordingId: appState.activeMeetingRecord?.id.uuidString,
-                stillRelevant: { [weak appState] in appState?.isRecording == true }
+                stillRelevant: Self.recordingIsCurrent(appState)
             )
         }
         refitPanel()

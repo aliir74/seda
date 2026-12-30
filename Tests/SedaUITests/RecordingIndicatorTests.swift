@@ -39,6 +39,7 @@ private actor ToggleAudioCapture: AudioCapturing {
 
     func stopRecording() async throws -> URL {
         guard let url else { throw AudioCaptureError.notRecording }
+        self.url = nil
         return url
     }
 }
@@ -82,6 +83,43 @@ struct RecordingIndicatorTests {
             autoBootstrap: false,
             recordingIndicator: spy
         )
+    }
+
+    @MainActor
+    @Test("Delayed notification permission cannot release a previous meeting's banner")
+    func delayedBannerBelongsToOneRecording() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let state = makeState(tmp: tmp, failStart: false, spy: SpyIndicator())
+        let idle = RecordingIndicatorController.recordingIsCurrent(state)
+        await state.beginCapture(title: "Standup", event: nil)
+        let firstID = try #require(state.activeMeetingRecord?.id)
+        let first = RecordingIndicatorController.recordingIsCurrent(state)
+        await state.togglePause()
+        #expect(state.isPaused)
+        #expect(first())
+        await state.togglePause()
+        #expect(!state.isPaused)
+        await state.endCaptureAndProcess()
+        #expect(!first())
+
+        // Same title, different recording. Only its own pending banner is relevant.
+        await state.beginCapture(title: "Standup", event: nil)
+        let secondID = try #require(state.activeMeetingRecord?.id)
+        #expect(firstID != secondID)
+        #expect(!idle())
+        #expect(!first())
+        let stale = await SedaNotifications.makeRequest(
+            identifier: "seda-meeting-over", title: "Meeting is over", body: "Standup",
+            recordingId: firstID.uuidString, authorized: true, stillRelevant: first)
+        #expect(stale == nil)
+        let second = RecordingIndicatorController.recordingIsCurrent(state)
+        let current = await SedaNotifications.makeRequest(
+            identifier: "seda-recording-started", title: "Recording started", body: "Standup",
+            authorized: true, stillRelevant: second)
+        #expect(current?.content.body == "Standup")
+        await state.endCaptureAndProcess()
+        #expect(!second())
     }
 
     @MainActor
@@ -153,6 +191,9 @@ struct RecordingIndicatorTests {
     @MainActor
     @Test("Stop action on the meeting-over banner stops recording exactly once")
     func stopActionRoutesToHandler() throws {
+        try #require(!SedaNotifications.isRunningInsideAppBundle)
+        let previous = SedaNotifications.onStopRecordingRequested
+        defer { SedaNotifications.onStopRecordingRequested = previous }
         var received: [String] = []
         SedaNotifications.onStopRecordingRequested = { received.append($0) }
         SedaNotifications.handleResponse(
@@ -166,9 +207,15 @@ struct RecordingIndicatorTests {
         // A stale banner for recording A must not stop recording B.
         let demo = AppState(isDemoMode: true)
         demo.startManualRecording(event: nil)
-        demo.stopRecording(ifRecordingId: UUID().uuidString)
+        defer { if demo.isRecording { demo.stopRecording() } }
+        // Outside an app bundle the real handler is installed, but posting is disabled.
+        let controller = RecordingIndicatorController(postsNotifications: true)
+        controller.meetingDidReachScheduledEnd(appState: demo, title: "Demo", endedAt: Date())
+        SedaNotifications.handleResponse(
+            actionIdentifier: SedaNotifications.stopRecordingAction, recordingId: UUID().uuidString)
         #expect(demo.isRecording)
-        demo.stopRecording(ifRecordingId: try #require(demo.activeMeetingRecord?.id.uuidString))
+        let current = try #require(demo.activeMeetingRecord?.id.uuidString)
+        SedaNotifications.handleResponse(actionIdentifier: SedaNotifications.stopRecordingAction, recordingId: current)
         #expect(!demo.isRecording)
         #expect(
             RecordingIndicatorController.meetingOverBody(title: "1-1 Reza", endedAt: Date()).hasPrefix(
