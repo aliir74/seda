@@ -413,6 +413,18 @@ struct SpeakerIdentificationFixTests {
         #expect(allChannelZero)
     }
 
+    @Test("Confidence and reason come from the first weakest mapping, even on a tie")
+    func weakestSpeakerEvidence() {
+        let first = SpeakerMapping(speakerId: "a", displayName: "Sam", confidence: 0.6, source: .llm, reason: "First")
+        let second = SpeakerMapping(speakerId: "b", displayName: "Sam", confidence: 0.6, source: .llm, reason: "Second")
+        let single = SpeakerGroup(mappings: [first])
+        #expect(single.confidence == 0.6)
+        #expect(single.reason == "First")
+        let tied = SpeakerGroup(mappings: [first, second])
+        #expect(tied.confidence == 0.6)
+        #expect(tied.reason == "First")
+    }
+
     // MARK: Gemini review fixes
 
     @Test("G2: one person prints one spelling everywhere, and a merge adopts the existing spelling")
@@ -427,6 +439,8 @@ struct SpeakerIdentificationFixTests {
             ]
         )
         #expect(record.resolvedSpeakerName(for: "ch1_speaker_2") == "zahra")
+        #expect(record.resolvedSpeakerName(for: "ch1_speaker_3") == "Speaker 3")
+        #expect(record.resolvedSpeakerName(for: "missing") == "missing")
         record.renameSpeakerGroup(containing: "ch1_speaker_3", to: "ZAHRA")
         #expect(record.speakerMappings[2].displayName == "zahra")
         #expect(record.speakerGroups.count == 1)

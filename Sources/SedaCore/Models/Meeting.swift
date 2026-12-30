@@ -113,11 +113,16 @@ public struct SpeakerGroup: Sendable, Equatable, Identifiable {
     public var isLocal: Bool { speakerIds.contains("ch0_local") }
     /// Unconfirmed while any ID in the group is still a guess, so a shaky merge stays visible.
     public var needsConfirmation: Bool { mappings.contains(where: \.needsConfirmation) }
-    public var confidence: Double { mappings.map(\.confidence).min() ?? 0 }
+    private var weakest: SpeakerMapping {
+        mappings.dropFirst().reduce(primary) { current, next in
+            next.confidence < current.confidence ? next : current
+        }
+    }
+    public var confidence: Double { weakest.confidence }
     /// The hint of the shakiest member only, so it explains why the group is flagged
     /// (nil when that member gave no reason, rather than borrowing a confident member's evidence).
     public var reason: String? {
-        mappings.min { $0.confidence < $1.confidence }?.reason
+        weakest.reason
     }
 
     /// The mapping that represents the group (first appearance).
@@ -267,11 +272,11 @@ public struct MeetingRecord: Codable, Sendable, Equatable, Identifiable {
 
     /// The group's name, so every ID of one person prints the same spelling everywhere.
     public func resolvedSpeakerName(for speakerId: String) -> String {
-        if let mapping = speakerMappings.first(where: { $0.speakerId == speakerId }) {
-            let key = SpeakerGroup.key(for: mapping)
-            return speakerMappings.first { SpeakerGroup.key(for: $0) == key }?.displayName ?? mapping.displayName
-        }
-        return speakerId
+        guard let index = speakerMappings.firstIndex(where: { $0.speakerId == speakerId }) else { return speakerId }
+        let mapping = speakerMappings[index]
+        let key = SpeakerGroup.key(for: mapping)
+        let earlier = speakerMappings[..<index].first { SpeakerGroup.key(for: $0) == key }
+        return earlier?.displayName ?? mapping.displayName
     }
 
     /// Unconfirmed people (not raw speaker IDs), so one person split across two IDs counts once.

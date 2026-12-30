@@ -224,9 +224,9 @@ public struct SpeakerAttributor: Sendable {
         let speakerIds = transcript.uniqueSpeakerIds
         let perSpeakerBudget = (transcriptCharacterBudget / 2) / max(speakerIds.count, 1)
         var excerpts: [String] = ["", "Additional excerpts per speaker:"]
-        for spkId in speakerIds {
+        for utterances in speakerIds.compactMap({ bySpeaker[$0] }) {
             var used = 0
-            for u in bySpeaker[spkId, default: []].prefix(excerptsPerSpeaker) {
+            for u in utterances.prefix(excerptsPerSpeaker) {
                 var entry = line(u)
                 if entry.count > excerptCharacterLimit { entry = String(entry.prefix(excerptCharacterLimit)) + "…" }
                 if used + entry.count + 1 > perSpeakerBudget, used > 0 { break }
