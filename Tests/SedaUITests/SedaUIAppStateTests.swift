@@ -1,5 +1,6 @@
 import Foundation
 import SedaCore
+import SwiftUI
 import Testing
 
 @testable import SedaUI
@@ -489,5 +490,107 @@ struct SedaUIAppStateTests {
         await failState.beginCapture(title: "Sync", event: nil)
         await failState.endCaptureAndProcess()
         #expect(failState.statusBannerMessage?.contains("Codex (Terminal) launch failed") == true)
+    }
+}
+
+extension SedaUIAppStateTests {
+    @MainActor @Test
+    func clearingCommandOverridesRestoresDefaults() {
+        let state = AppState(isDemoMode: true)
+        let view = SettingsView(appState: state)
+        let hook = view.commandBinding(\.postExportHookCommand)
+        let launch = view.commandBinding(\.automation.launchCommand)
+        hook.wrappedValue = "example-hook"
+        launch.wrappedValue = "example-launch"
+        #expect(state.config.postExportHookCommand == "example-hook")
+        #expect(launch.wrappedValue == "example-launch")
+        hook.wrappedValue = ""
+        #expect(state.config.postExportHookCommand == nil)
+        #expect(hook.wrappedValue == "")
+        #expect(state.config.automation.launchCommand == "example-launch")
+        launch.wrappedValue = ""
+        #expect(state.config.automation.launchCommand == nil)
+    }
+
+    @MainActor @Test
+    func retentionRequiresExplicitDeleteSelection() {
+        let state = AppState(isDemoMode: true)
+        let binding = SettingsView(appState: state).audioRetentionBinding
+        state.config.audioRetentionMode = .appSupport(retentionDays: 90)
+        #expect(binding.wrappedValue == 1)
+        binding.wrappedValue = -1
+        #expect(state.config.audioRetentionMode == .appSupport(retentionDays: 90))
+        binding.wrappedValue = 0
+        #expect(state.config.audioRetentionMode == .nextToTranscript)
+        binding.wrappedValue = 1
+        #expect(state.config.audioRetentionMode == .appSupport(retentionDays: 30))
+        binding.wrappedValue = 2
+        #expect(state.config.audioRetentionMode == .deleteAfterTranscription)
+        #expect(binding.wrappedValue == 2)
+    }
+
+    @MainActor @Test
+    func settingsEditsPersist() async throws {
+        _ = NSApplication.shared
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let (state, _, _, secrets, _, _) = recordingFixture(in: tmp)
+        let file = tmp.appendingPathComponent("config.json")
+        try secrets.set("fixture", for: .llmAPIKey(.gemini))
+        state.config.googleAccounts = [GoogleAccountConfig(email: "demo@example.org", needsReauth: true)]
+        state.config.routingRules = [
+            RoutingRule(
+                name: "Home", accountEmail: "demo@example.org", titleRegex: nil, outputFolder: NSHomeDirectory()),
+            RoutingRule(name: "Other", accountEmail: nil, titleRegex: nil, outputFolder: tmp.path),
+        ]
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 740, height: 500),
+            styleMask: .borderless, backing: .buffered, defer: false)
+        defer { window.contentView = nil }
+        func show(_ tab: Int) {
+            window.contentView = NSHostingView(rootView: SettingsView(appState: state, initialTab: tab))
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+        }
+        func checkEdit(_ edit: (inout SedaConfig) -> Void, sourceLocation: SourceLocation = #_sourceLocation)
+            async throws
+        {
+            let previous = state.config
+            edit(&state.config)
+            #expect(previous != state.config, sourceLocation: sourceLocation)
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            for _ in 0..<100 {
+                if let data = try? Data(contentsOf: file),
+                    try JSONDecoder().decode(SedaConfig.self, from: data) == state.config
+                {
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            Issue.record("Settings edit was not saved", sourceLocation: sourceLocation)
+        }
+        show(0)
+        try await checkEdit { $0.appearance = .dark }
+        try await checkEdit { $0.userDisplayName = "Demo" }
+        try await checkEdit { $0.scheduledMeetingStart = .autoStart }
+        try await checkEdit { $0.promptAdHocCalls.toggle() }
+        show(1)
+        try await checkEdit { $0.googleClientId = "fixture-id" }
+        show(2)
+        try await checkEdit { $0.defaultOutputFolder = tmp.appendingPathComponent("notes").path }
+        show(3)
+        try await checkEdit { $0.stt.modelId = "fixture-model" }
+        try await checkEdit { $0.llm.provider = .gemini }
+        try await checkEdit { $0.llm.model = "demo" }
+        try await checkEdit { $0.llm.enableSummaryByDefault.toggle() }
+        show(4)
+        try await checkEdit { $0.automation.enabled.toggle() }
+        try await checkEdit { $0.automation.target = .codex }
+        try await checkEdit { $0.automation.workingDirectory = tmp.path }
+        try await checkEdit { $0.automation.prompt = "Example" }
+        #expect(try secrets.get(.llmAPIKey(.gemini)) == "fixture")
+        #expect(!window.isVisible)
+        #expect(state.statusBannerMessage == nil)
     }
 }

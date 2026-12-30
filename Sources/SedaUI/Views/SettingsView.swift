@@ -188,13 +188,7 @@ public struct SettingsView: View {
 
                 TextField(
                     "Post-export shell hook (optional)",
-                    text: Binding(
-                        get: { appState.config.postExportHookCommand ?? "" },
-                        set: {
-                            appState.config.postExportHookCommand = $0.isEmpty ? nil : $0
-                            appState.saveConfig()
-                        }
-                    )
+                    text: commandBinding(\.postExportHookCommand)
                 )
                 .help("Receives SEDA_MARKDOWN_PATH, SEDA_AUDIO_PATH, SEDA_MEETING_ID, SEDA_CALENDAR, SEDA_TITLE.")
             }
@@ -371,13 +365,8 @@ public struct SettingsView: View {
             Section("Launch command (advanced)") {
                 TextField(
                     "Launch command",
-                    text: Binding(
-                        get: { appState.config.automation.launchCommand ?? "" },
-                        set: {
-                            appState.config.automation.launchCommand = $0.isEmpty ? nil : $0
-                            appState.saveConfig()
-                        }
-                    ), prompt: Text(appState.config.automation.target.defaultLaunchCommand)
+                    text: commandBinding(\.automation.launchCommand),
+                    prompt: Text(appState.config.automation.target.defaultLaunchCommand)
                 )
                 .font(.system(size: 12, design: .monospaced))
                 Text(
@@ -393,7 +382,16 @@ public struct SettingsView: View {
         .padding()
     }
 
-    private var audioRetentionBinding: Binding<Int> {
+    func commandBinding(_ key: WritableKeyPath<SedaConfig, String?>) -> Binding<String> {
+        Binding(
+            get: { appState.config[keyPath: key] ?? "" },
+            set: { value in
+                appState.config[keyPath: key] = value.isEmpty ? nil : value
+                appState.saveConfig()
+            })
+    }
+
+    var audioRetentionBinding: Binding<Int> {
         Binding(
             get: {
                 switch appState.config.audioRetentionMode {
@@ -406,7 +404,8 @@ public struct SettingsView: View {
                 switch idx {
                 case 0: appState.config.audioRetentionMode = .nextToTranscript
                 case 1: appState.config.audioRetentionMode = .appSupport(retentionDays: 30)
-                default: appState.config.audioRetentionMode = .deleteAfterTranscription
+                case 2: appState.config.audioRetentionMode = .deleteAfterTranscription
+                default: return
                 }
                 appState.saveConfig()
             }
