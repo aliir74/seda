@@ -10,9 +10,11 @@ Regions are the closest measure LLVM offers. They must be complete wherever LLVM
 """
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parent.parent
 SETTINGS = json.loads((ROOT / ".github/coverage.json").read_text())
@@ -36,6 +38,35 @@ def missed(segments: list) -> str:
     return ", ".join(f"{a}-{b}" if a != b else str(a) for a, b in ranges)
 
 
+PREVIEWS = (
+    "popover", "popover-light", "popover-meeting-prompt",
+    "recording-panel", "recording-panel-light", "recording-panel-meeting-over",
+    "meeting-reminder", "meeting-reminder-light",
+    "review-before", "review-after", "review-light",
+    "settings", "settings-light", "settings-vault-after", "settings-permissions",
+)
+
+
+def preview_profile(app: Path, home: Path, tests: Path) -> Path:
+    """Exercise the app entry point offscreen with demo meetings in an empty home."""
+    raw = home / "preview.profraw"
+    output = home / "screens"
+    env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), LLVM_PROFILE_FILE=str(raw))
+    subprocess.run(
+        [str(app), "--render-preview", str(output), "--demo"],
+        cwd=home, env=env, check=True, timeout=90,
+    )
+    for name in PREVIEWS:
+        image = (output / f"{name}.png").read_bytes()
+        if not (image.startswith(b"\x89PNG\r\n\x1a\n") and image.endswith(b"IEND\xaeB`\x82")):
+            sys.exit(f"Invalid preview: {name}")
+    if not raw.is_file() or not raw.stat().st_size:
+        sys.exit("No coverage profile from the demo app")
+    merged = home / "combined.profdata"
+    run("xcrun", "llvm-profdata", "merge", "-sparse", str(tests), str(raw), "-o", str(merged))
+    return merged
+
+
 def export(output: Path) -> None:
     codecov = Path(run("swift", "test", "--show-codecov-path").strip())
     products = codecov.parent.parent
@@ -47,10 +78,11 @@ def export(output: Path) -> None:
     if not bundles or absent:
         sys.exit(f"Missing instrumented binaries under {products}: {absent}")
     objects = [f"-object={b}" for b in binaries[1:]]
-    profile = f"-instr-profile={codecov.parent / 'default.profdata'}"
-    report = json.loads(
-        run("xcrun", "llvm-cov", "export", str(binaries[0]), *objects, profile)
-    )
+    with TemporaryDirectory() as folder:
+        profile = preview_profile(binaries[-1], Path(folder), codecov.parent / "default.profdata")
+        report = json.loads(
+            run("xcrun", "llvm-cov", "export", str(binaries[0]), *objects, f"-instr-profile={profile}")
+        )
     files = {}
     for block in report["data"]:
         for item in block["files"]:

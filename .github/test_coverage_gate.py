@@ -17,7 +17,33 @@ def summary(lines, functions=(1, 1), branches=(0, 0), regions=(1, 1)):
 
 
 class GateTests(unittest.TestCase):
-    def test_export_and_check_require_every_tracked_file(self):
+    def test_preview_requires_demo_screens_and_instrumentation(self):
+        with TemporaryDirectory() as folder, patch.object(gate.subprocess, "run") as launch:
+            home = Path(folder)
+            app, tests = home / "SedaApp", home / "tests.profdata"
+            screens = home / "screens"
+            screens.mkdir()
+            with self.assertRaises(FileNotFoundError):
+                gate.preview_profile(app, home, tests)
+            self.assertEqual(launch.call_args.args[0], [str(app), "--render-preview", str(screens), "--demo"])
+            env = launch.call_args.kwargs["env"]
+            for key in ("HOME", "CFFIXED_USER_HOME"):
+                self.assertEqual(env[key], str(home))
+            for name in gate.PREVIEWS:
+                (screens / f"{name}.png").write_bytes(b"\x89PNG\r\n\x1a\nIEND\xaeB`\x82")
+            with self.assertRaisesRegex(SystemExit, "No coverage profile"):
+                gate.preview_profile(app, home, tests)
+            raw = Path(env["LLVM_PROFILE_FILE"])
+            raw.write_bytes(b"profile")
+            with patch.object(gate, "run") as merge:
+                result = gate.preview_profile(app, home, tests)
+                self.assertEqual(merge.call_args.args[-4:], (str(tests), str(raw), "-o", str(result)))
+            (screens / "settings.png").write_bytes(b"truncated")
+            with self.assertRaisesRegex(SystemExit, "Invalid preview: settings"):
+                gate.preview_profile(app, home, tests)
+
+    @patch.object(gate, "preview_profile", return_value=Path("combined.profdata"))
+    def test_export_and_check_require_every_tracked_file(self, preview):
         with TemporaryDirectory() as folder:
             products = Path(folder)
             output = products / "summary.json"
@@ -34,6 +60,8 @@ class GateTests(unittest.TestCase):
             with patch.object(gate, "run", side_effect=[str(codecov), llvm]) as run:
                 with patch("sys.argv", ["gate", "export", str(output)]):
                     gate.main()
+                preview.assert_called_once()
+                self.assertIn("-instr-profile=combined.profdata", run.call_args.args)
                 self.assertIn(f"-object={products / gate.SETTINGS['app']}", run.call_args.args)
             with patch("sys.argv", ["gate", "check", str(output)]), redirect_stdout(io.StringIO()) as log:
                 with patch.object(gate, "run", return_value="A.swift\0"):
