@@ -5,11 +5,7 @@ import SwiftUI
 
 struct PermissionsView: View {
     let appState: AppState
-    @State private var microphone: AccessStatus = .checking
-    @State private var notifications: AccessStatus = .checking
-    @State private var audio: AccessStatus = .unknown
-    @State private var folders: [String: AccessStatus] = [:]
-    @State private var testingAudio = false
+    @State private var checks = PermissionChecks()
 
     private var isLive: Bool { !appState.isDemoMode && SedaNotifications.isRunningInsideAppBundle }
 
@@ -17,36 +13,25 @@ struct PermissionsView: View {
         Form {
             Section("Recording and alerts") {
                 row(
-                    "Microphone", "Your side of the call", icon: "mic", status: microphone,
+                    "Microphone", "Your side of the call", icon: "mic", status: checks.microphone,
                     pane: "com.apple.preference.security?Privacy_Microphone",
-                    action: microphone == .unrequested ? "Request" : nil
+                    action: checks.microphone == .unrequested ? "Request" : nil
                 ) {
-                    microphone = .checking
-                    Task {
-                        if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
-                            _ = await AVCaptureDevice.requestAccess(for: .audio)
-                        }
-                        await refresh()
-                    }
+                    Task { await checks.requestMicrophone() }
                 }
                 row(
-                    "System audio", audioHint,
-                    icon: "waveform", status: audio, pane: "com.apple.preference.security?Privacy_ScreenCapture",
+                    "System audio", checks.audioHint(recording: appState.isRecording),
+                    icon: "waveform", status: checks.audio, pane: "com.apple.preference.security?Privacy_ScreenCapture",
                     action: "Test", disabled: appState.isRecording
                 ) {
-                    audio = .checking
-                    testingAudio = true
+                    checks.beginAudioTest()
                 }
                 row(
-                    "Notifications", "Call reminders and meeting updates", icon: "bell", status: notifications,
+                    "Notifications", "Call reminders and meeting updates", icon: "bell", status: checks.notifications,
                     pane: "com.apple.Notifications-Settings.extension?id=" + (Bundle.main.bundleIdentifier ?? ""),
-                    action: notifications == .unrequested ? "Request" : nil
+                    action: checks.notifications == .unrequested ? "Request" : nil
                 ) {
-                    notifications = .checking
-                    Task {
-                        await SedaNotifications.requestAuthorization()
-                        await refresh()
-                    }
+                    Task { await checks.requestNotifications() }
                 }
             }
 
@@ -59,14 +44,10 @@ struct PermissionsView: View {
                 ForEach(targets) { folder in
                     row(
                         folder.name, (folder.id as NSString).abbreviatingWithTildeInPath,
-                        icon: "folder", status: folders[folder.id] ?? .unknown,
+                        icon: "folder", status: checks.folders[folder.id] ?? .unknown,
                         pane: "com.apple.preference.security?Privacy_FilesAndFolders", action: "Check"
                     ) {
-                        folders[folder.id] = .checking
-                        Task {
-                            let result = await Task.detached { folder.check() }.value
-                            folders[folder.id] = result
-                        }
+                        Task { await checks.check(folder) }
                     }
                 }
                 if !targets.isEmpty {
@@ -83,34 +64,13 @@ struct PermissionsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { await refresh() }
         }
-        .task(id: testingAudio && !appState.isRecording) {
-            guard testingAudio else { return }
-            defer { testingAudio = false }
-            audio = appState.isRecording ? .unknown : await SystemAudioCheck.run()
+        .task(id: checks.testingAudio && !appState.isRecording) {
+            await checks.runAudioTest(recording: appState.isRecording)
         }
-    }
-
-    private var audioHint: String {
-        if appState.isRecording { return "Finish the recording before testing." }
-        if audio == .silent || audio == .failed {
-            return "Check System Audio Recording in System Settings, then test while sound is playing."
-        }
-        return "Play audio in another app, then run the 3-second test. Nothing is saved."
     }
 
     private func refresh() async {
-        if appState.isDemoMode {
-            microphone = .allowed
-            notifications = .unrequested
-            return
-        }
-        guard isLive else {
-            microphone = .unavailable
-            notifications = .unavailable
-            return
-        }
-        microphone = .microphone(AVCaptureDevice.authorizationStatus(for: .audio))
-        notifications = await AccessStatus.currentNotifications()
+        await checks.refresh(demo: appState.isDemoMode, live: isLive)
     }
 
     private func row(
@@ -155,7 +115,7 @@ struct PermissionsView: View {
 }
 
 extension AccessStatus {
-    fileprivate var color: Color {
+    var color: Color {
         switch self {
         case .allowed, .detected: SedaTheme.mintText
         case .denied, .inaccessible, .restricted, .failed: SedaTheme.dangerText

@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import Observation
 import SedaCore
 import UserNotifications
 import os
@@ -116,5 +117,83 @@ enum SystemAudioCheck {
 
     static func hasSignal(_ samples: [Float]) -> Bool {
         samples.contains { abs($0) > 0.00001 }
+    }
+}
+
+@MainActor
+@Observable
+final class PermissionChecks {
+    private(set) var microphone: AccessStatus = .checking
+    private(set) var notifications: AccessStatus = .checking
+    private(set) var audio: AccessStatus = .unknown
+    private(set) var folders: [String: AccessStatus] = [:]
+    private(set) var testingAudio = false
+
+    private var liveChecksEnabled = false
+    private let microphoneStatus: () -> AVAuthorizationStatus
+    private let notificationStatus: () async -> AccessStatus
+
+    init(
+        microphoneStatus: @escaping () -> AVAuthorizationStatus = { AVCaptureDevice.authorizationStatus(for: .audio) },
+        notificationStatus: @escaping () async -> AccessStatus = { await AccessStatus.currentNotifications() }
+    ) {
+        self.microphoneStatus = microphoneStatus
+        self.notificationStatus = notificationStatus
+    }
+
+    func refresh(demo: Bool, live: Bool) async {
+        liveChecksEnabled = live && !demo
+        if demo {
+            microphone = .allowed
+            notifications = .unrequested
+            return
+        }
+        guard live else {
+            microphone = .unavailable
+            notifications = .unavailable
+            return
+        }
+        microphone = .microphone(microphoneStatus())
+        notifications = await notificationStatus()
+    }
+
+    func requestMicrophone(prompt: () async -> Void = { _ = await AVCaptureDevice.requestAccess(for: .audio) }) async {
+        guard liveChecksEnabled, microphone == .unrequested else { return }
+        microphone = .checking
+        if microphoneStatus() == .notDetermined { await prompt() }
+        await refresh(demo: false, live: true)
+    }
+
+    func requestNotifications(prompt: () async -> Void = { await SedaNotifications.requestAuthorization() }) async {
+        guard liveChecksEnabled, notifications == .unrequested else { return }
+        notifications = .checking
+        await prompt()
+        await refresh(demo: false, live: true)
+    }
+
+    func check(_ folder: PermissionFolder) async {
+        guard liveChecksEnabled else { return }
+        folders[folder.id] = .checking
+        folders[folder.id] = await Task.detached { folder.check() }.value
+    }
+
+    func beginAudioTest() {
+        guard liveChecksEnabled else { return }
+        audio = .checking
+        testingAudio = true
+    }
+
+    func runAudioTest(recording: Bool, probe: () async -> AccessStatus = { await SystemAudioCheck.run() }) async {
+        guard testingAudio else { return }
+        defer { testingAudio = false }
+        audio = recording ? .unknown : await probe()
+    }
+
+    func audioHint(recording: Bool) -> String {
+        if recording { return "Finish the recording before testing." }
+        if audio == .silent || audio == .failed {
+            return "Check System Audio Recording in System Settings, then test while sound is playing."
+        }
+        return "Play audio in another app, then run the 3-second test. Nothing is saved."
     }
 }
