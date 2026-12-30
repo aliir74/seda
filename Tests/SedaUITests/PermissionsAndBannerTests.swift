@@ -122,6 +122,39 @@ extension PermissionsAndBannerTests {
 
 extension PermissionsAndBannerTests {
     @Test @MainActor func notificationPermissionDecisions() async {
+        // Keep the shared static request in this single test so other permission cases cannot race it.
+        let (prompts, opened) = AsyncStream<CheckedContinuation<Bool, Never>>.makeStream()
+        let first = Task { @MainActor in
+            defer { opened.finish() }
+            return await SedaNotifications.authorize(
+                status: { .unrequested },
+                prompt: {
+                    await withCheckedContinuation { reply in
+                        opened.yield(reply)
+                    }
+                })
+        }
+        var count = 0
+        for await reply in prompts {
+            count += 1
+            // The queued reply cannot run until this main-actor call suspends on the pending request.
+            Task { @MainActor in reply.resume(returning: true) }
+            let joined = await SedaNotifications.authorize(
+                status: {
+                    Issue.record("A simultaneous request checked permission again")
+                    return .unrequested
+                },
+                prompt: {
+                    Issue.record("A simultaneous request opened a second prompt")
+                    return false
+                })
+            #expect(joined)
+        }
+        #expect(count == 1)
+        #expect(await first.value)
+        let fresh = await SedaNotifications.authorize(status: { .denied }, prompt: { true })
+        #expect(!fresh)
+
         for state in [AccessStatus.allowed, .quiet, .denied, .unavailable] {
             let granted = await SedaNotifications.authorize(
                 status: { state },
