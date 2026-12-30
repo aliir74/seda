@@ -24,7 +24,9 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
     /// Where the user last dropped the pill: its top-right corner, in screen coordinates.
     static let savedAnchorKey = "RecordingPanelTopRight"
 
-    public init(postsNotifications: Bool = SedaNotifications.isRunningInsideAppBundle, defaults: UserDefaults = .standard) {
+    public init(
+        postsNotifications: Bool = SedaNotifications.isRunningInsideAppBundle, defaults: UserDefaults = .standard
+    ) {
         self.postsNotifications = postsNotifications
         self.defaults = defaults
         self.mover = PanelDragMover()
@@ -130,12 +132,14 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
         guard let panel, let content = panel.contentView else { return }
         content.layoutSubtreeIfNeeded()
         let size = content.fittingSize
-        panel.setFrame(Self.refitFrame(old: panel.frame, newSize: size, visible: panel.screen?.visibleFrame), display: true)
+        panel.setFrame(
+            Self.refitFrame(old: panel.frame, newSize: size, visible: panel.screen?.visibleFrame), display: true)
     }
 
     /// Keeps the top-right corner fixed, then pulls the frame back inside the visible screen.
     static func refitFrame(old: NSRect, newSize: NSSize, visible: NSRect?) -> NSRect {
-        var frame = NSRect(x: old.maxX - newSize.width, y: old.maxY - newSize.height, width: newSize.width, height: newSize.height)
+        var frame = NSRect(
+            x: old.maxX - newSize.width, y: old.maxY - newSize.height, width: newSize.width, height: newSize.height)
         if let visible {
             frame.origin.x = min(max(frame.minX, visible.minX), visible.maxX - frame.width)
             frame.origin.y = min(max(frame.minY, visible.minY), visible.maxY - frame.height)
@@ -149,7 +153,7 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
 
     public func recordingDidStop() {
         panel?.orderOut(nil)
-        panel?.contentView = nil // release the hosting view, which holds AppState
+        panel?.contentView = nil  // release the hosting view, which holds AppState
     }
 
     private func showPanel(appState: AppState) {
@@ -163,8 +167,9 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
         mover.panel = panel
         installControls(in: panel, state: appState, compact: false, anchor: panel.frame)
         let size = panel.frame.size
-        panel.setFrameOrigin(Self.restoredOrigin(for: size, savedTopRight: savedAnchor, screens: NSScreen.screens.map(\.visibleFrame))
-            ?? Self.defaultOrigin(for: size, on: NSScreen.main))
+        panel.setFrameOrigin(
+            Self.restoredOrigin(for: size, savedTopRight: savedAnchor, screens: NSScreen.screens.map(\.visibleFrame))
+                ?? Self.defaultOrigin(for: size, on: NSScreen.main))
         panel.orderFrontRegardless()
     }
 
@@ -206,8 +211,8 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.hidesOnDeactivate = false
-        panel.canHide = false // Cmd-H on the Inspector must not hide the pill mid-recording
-        panel.worksWhenModal = true // Stop stays clickable while a folder picker is open
+        panel.canHide = false  // Cmd-H on the Inspector must not hide the pill mid-recording
+        panel.worksWhenModal = true  // Stop stays clickable while a folder picker is open
         // No `isMovableByWindowBackground`: the SwiftUI hosting view never lets it drag. `PanelDragMover` moves it.
         panel.becomesKeyOnlyIfNeeded = true
         panel.isOpaque = false
@@ -234,7 +239,8 @@ final class PanelDragMover {
         guard let panel else { return }
         if start == nil { start = (mouse, panel.frame.origin) }
         guard let start else { return }
-        panel.setFrameOrigin(NSPoint(x: start.origin.x + mouse.x - start.mouse.x, y: start.origin.y + mouse.y - start.mouse.y))
+        panel.setFrameOrigin(
+            NSPoint(x: start.origin.x + mouse.x - start.mouse.x, y: start.origin.y + mouse.y - start.mouse.y))
     }
 
     func endDrag() {
@@ -267,8 +273,9 @@ struct AutomationBanner {
     static func destination(_ output: String) -> URL? {
         let line = output.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: line, encodingInvalidCharacters: false),
-              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
-              url.scheme == "https" || (url.scheme == "http" && ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host))
+            let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
+            url.scheme == "https"
+                || (url.scheme == "http" && ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host))
         else { return nil }
         return url
     }
@@ -311,7 +318,8 @@ public enum SedaNotifications {
         open: (URL) -> Void = { NSWorkspace.shared.open($0) }
     ) {
         if actionIdentifier == UNNotificationDefaultActionIdentifier,
-           let threadURL, let url = AutomationBanner.destination(threadURL) {
+            let threadURL, let url = AutomationBanner.destination(threadURL)
+        {
             open(url)
             return
         }
@@ -319,7 +327,9 @@ public enum SedaNotifications {
             onStopRecordingRequested?(recordingId)
             return
         }
-        if let answer = RecordingPromptAnswer(actionIdentifier: actionIdentifier, categoryIdentifier: categoryIdentifier, eventId: eventId) {
+        if let answer = RecordingPromptAnswer(
+            actionIdentifier: actionIdentifier, categoryIdentifier: categoryIdentifier, eventId: eventId)
+        {
             onRecordingPromptAnswered?(answer)
         }
     }
@@ -336,7 +346,7 @@ public enum SedaNotifications {
         center.setNotificationCategories([
             UNNotificationCategory(identifier: meetingOverCategory, actions: [stop], intentIdentifiers: []),
             UNNotificationCategory(identifier: meetingStartCategory, actions: [start, skip], intentIdentifiers: []),
-            UNNotificationCategory(identifier: adHocCallCategory, actions: [start, skip], intentIdentifiers: [])
+            UNNotificationCategory(identifier: adHocCallCategory, actions: [start, skip], intentIdentifiers: []),
         ])
     }
 
@@ -392,7 +402,8 @@ public enum SedaNotifications {
             if let eventId { userInfo[SedaNotifications.eventIdKey] = eventId }
             if let threadURL { userInfo[threadURLKey] = threadURL.absoluteString }
             if !userInfo.isEmpty { content.userInfo = userInfo }
-            let request = UNNotificationRequest(identifier: "\(identifier)-\(UUID().uuidString)", content: content, trigger: nil)
+            let request = UNNotificationRequest(
+                identifier: "\(identifier)-\(UUID().uuidString)", content: content, trigger: nil)
             try? await center.add(request)
         }
     }

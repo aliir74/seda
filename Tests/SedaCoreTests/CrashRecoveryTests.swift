@@ -1,11 +1,14 @@
 @preconcurrency import AVFoundation
 import Foundation
 import Testing
+
 @testable import SedaCore
 
 @Suite("Crash-safe PCM journal and RecordingRecovery")
 struct CrashRecoveryTests {
-    @Test("Hard crash (writer never finished, unplayable .m4a) recovers full stereo 440Hz/880Hz audio from .seda-pcm journal")
+    @Test(
+        "Hard crash (writer never finished, unplayable .m4a) recovers full stereo 440Hz/880Hz audio from .seda-pcm journal"
+    )
     func recoversFromSimulatedHardCrash() async throws {
         let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: tmpDir) }

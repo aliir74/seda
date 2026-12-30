@@ -103,7 +103,7 @@ public actor GoogleOAuthClient {
             URLQueryItem(name: "prompt", value: "consent select_account"),
             URLQueryItem(name: "state", value: state),
             URLQueryItem(name: "code_challenge", value: pkce.challenge),
-            URLQueryItem(name: "code_challenge_method", value: "S256")
+            URLQueryItem(name: "code_challenge_method", value: "S256"),
         ]
         return components.url!
     }
@@ -165,7 +165,8 @@ public actor GoogleOAuthClient {
         guard !clientId.isEmpty, !clientSecret.isEmpty else {
             throw GoogleOAuthError.missingClientCredentials
         }
-        guard let refreshToken = try secrets.get(.googleRefreshToken(accountEmail: accountEmail)), !refreshToken.isEmpty else {
+        guard let refreshToken = try secrets.get(.googleRefreshToken(accountEmail: accountEmail)), !refreshToken.isEmpty
+        else {
             throw GoogleOAuthError.invalidGrant(accountEmail: accountEmail)
         }
 
@@ -200,7 +201,7 @@ public actor GoogleOAuthClient {
             "client_id": clientId,
             "client_secret": clientSecret,
             "redirect_uri": redirectURI,
-            "code_verifier": codeVerifier
+            "code_verifier": codeVerifier,
         ])
 
         let (data, response) = try await http.data(for: req)
@@ -224,7 +225,7 @@ public actor GoogleOAuthClient {
             "grant_type": "refresh_token",
             "refresh_token": refreshToken,
             "client_id": clientId,
-            "client_secret": clientSecret
+            "client_secret": clientSecret,
         ])
 
         let (data, response) = try await http.data(for: req)
@@ -326,7 +327,9 @@ private final class LoopbackOAuthServer: @unchecked Sendable {
         connection.start(queue: queue)
         connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] data, _, _, _ in
             defer { connection.cancel() }
-            guard let self, let data, let requestLine = String(data: data, encoding: .utf8)?.components(separatedBy: "\r\n").first else {
+            guard let self, let data,
+                let requestLine = String(data: data, encoding: .utf8)?.components(separatedBy: "\r\n").first
+            else {
                 return
             }
             let parts = requestLine.components(separatedBy: " ")
@@ -337,8 +340,10 @@ private final class LoopbackOAuthServer: @unchecked Sendable {
             for item in components.queryItems ?? [] {
                 queryMap[item.name] = item.value ?? ""
             }
-            let html = "<html><body style='font-family:-apple-system;padding:32px'><h2>Seda connected</h2><p>You can close this tab and return to Seda.</p></body></html>"
-            let response = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(html.utf8.count)\r\nConnection: close\r\n\r\n\(html)"
+            let html =
+                "<html><body style='font-family:-apple-system;padding:32px'><h2>Seda connected</h2><p>You can close this tab and return to Seda.</p></body></html>"
+            let response =
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(html.utf8.count)\r\nConnection: close\r\n\r\n\(html)"
             connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in })
 
             if let pending = self.continuation {
@@ -351,8 +356,8 @@ private final class LoopbackOAuthServer: @unchecked Sendable {
     }
 }
 
-private extension Data {
-    func base64URLEncodedString() -> String {
+extension Data {
+    fileprivate func base64URLEncodedString() -> String {
         base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")

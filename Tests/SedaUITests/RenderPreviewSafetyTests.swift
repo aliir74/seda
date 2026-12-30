@@ -1,7 +1,8 @@
 import Foundation
 import SedaCore
-@testable import SedaUI
 import Testing
+
+@testable import SedaUI
 
 /// `--render-preview` must never touch the real config or meetings (2026-12-10 incident).
 @Suite("Render preview runs only on demo data")
@@ -25,7 +26,10 @@ struct RenderPreviewSafetyTests {
             title: "Eng Daily",
             startedAt: Date(),
             status: .needsReview,
-            speakerMappings: [SpeakerMapping(speakerId: "ch1_speaker_2", displayName: "Speaker 3", confidence: 0, source: .deterministic)]
+            speakerMappings: [
+                SpeakerMapping(
+                    speakerId: "ch1_speaker_2", displayName: "Speaker 3", confidence: 0, source: .deterministic)
+            ]
         )
         try await store.save(meeting)
         let secrets = InMemorySecretStore()

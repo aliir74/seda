@@ -86,7 +86,8 @@ public struct AnthropicLLMProvider: LLMProvider {
         }
 
         let decoded = try JSONDecoder().decode(ResponseBody.self, from: data)
-        let text = decoded.content.compactMap(\.text).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = decoded.content.compactMap(\.text).joined(separator: "\n").trimmingCharacters(
+            in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw LLMError.emptyResponse }
         return text
     }
@@ -137,7 +138,7 @@ public struct OpenAICompatibleLLMProvider: LLMProvider {
             model: model,
             messages: [
                 .init(role: "system", content: systemPrompt),
-                .init(role: "user", content: userPrompt)
+                .init(role: "user", content: userPrompt),
             ]
         )
         req.httpBody = try JSONEncoder().encode(payload)
@@ -206,7 +207,8 @@ public struct GeminiLLMProvider: LLMProvider {
         }
 
         let decoded = try JSONDecoder().decode(ResponseBody.self, from: data)
-        let text = decoded.candidates?.first?.content.parts.compactMap(\.text).joined(separator: "\n")
+        let text =
+            decoded.candidates?.first?.content.parts.compactMap(\.text).joined(separator: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !text.isEmpty else { throw LLMError.emptyResponse }
         return text
@@ -226,7 +228,8 @@ public struct LLMProviderFactory: Sendable {
         case .anthropic:
             return AnthropicLLMProvider(http: http, apiKey: apiKey, model: settings.model, baseURL: settings.baseURL)
         case .openAI:
-            return OpenAICompatibleLLMProvider(http: http, apiKey: apiKey, model: settings.model, baseURL: settings.baseURL)
+            return OpenAICompatibleLLMProvider(
+                http: http, apiKey: apiKey, model: settings.model, baseURL: settings.baseURL)
         case .gemini:
             return GeminiLLMProvider(http: http, apiKey: apiKey, model: settings.model)
         }

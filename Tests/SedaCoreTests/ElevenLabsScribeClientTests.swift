@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import SedaCore
 
 private struct FakeSplitter: AudioSplitting {
@@ -40,7 +41,9 @@ private final class CapturingUploadHTTP: HTTPClient, @unchecked Sendable {
 
 @Suite("ElevenLabs Scribe v2 dual-track client")
 struct ElevenLabsScribeClientTests {
-    @Test("Splits Ch0 (diarize=false) and Ch1 (diarize=true), omits language_code, and merges Persian + English chronologically")
+    @Test(
+        "Splits Ch0 (diarize=false) and Ch1 (diarize=true), omits language_code, and merges Persian + English chronologically"
+    )
     func dualTrackMergeAndMultipart() async throws {
         let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: tmpDir) }
@@ -52,28 +55,28 @@ struct ElevenLabsScribeClientTests {
         try Data("right-audio".utf8).write(to: right)
 
         let ch0Resp = """
-        {
-          "language_code": "fas",
-          "words": [
-            {"text": "برای", "start": 1.0, "end": 1.4, "type": "word"},
-            {"text": "k8s-deployment", "start": 1.5, "end": 2.2, "type": "word"}
-          ]
-        }
-        """
+            {
+              "language_code": "fas",
+              "words": [
+                {"text": "برای", "start": 1.0, "end": 1.4, "type": "word"},
+                {"text": "k8s-deployment", "start": 1.5, "end": 2.2, "type": "word"}
+              ]
+            }
+            """
         let ch1Resp = """
-        {
-          "language_code": "fas",
-          "words": [
-            {"text": "آره", "start": 3.0, "end": 3.3, "type": "word", "speaker_id": "speaker_0"},
-            {"text": "موافقم", "start": 3.4, "end": 3.9, "type": "word", "speaker_id": "speaker_0"},
-            {"text": "staging", "start": 5.0, "end": 5.6, "type": "word", "speaker_id": "speaker_1"}
-          ]
-        }
-        """
+            {
+              "language_code": "fas",
+              "words": [
+                {"text": "آره", "start": 3.0, "end": 3.3, "type": "word", "speaker_id": "speaker_0"},
+                {"text": "موافقم", "start": 3.4, "end": 3.9, "type": "word", "speaker_id": "speaker_0"},
+                {"text": "staging", "start": 5.0, "end": 5.6, "type": "word", "speaker_id": "speaker_1"}
+              ]
+            }
+            """
 
         let http = CapturingUploadHTTP(responses: [
             (Data(ch0Resp.utf8), 200, [:]),
-            (Data(ch1Resp.utf8), 200, [:])
+            (Data(ch1Resp.utf8), 200, [:]),
         ])
         let secrets = InMemorySecretStore(initial: [.elevenLabsAPIKey: "el_key"])
         let client = ElevenLabsScribeClient(
@@ -112,7 +115,8 @@ struct ElevenLabsScribeClientTests {
         let right = tmpDir.appendingPathComponent("right.m4a")
         try Data("audio".utf8).write(to: right)
 
-        let ch1Resp = #"{"words": [{"text": "hi", "start": 1.0, "end": 1.2, "type": "word", "speaker_id": "speaker_0"}]}"#
+        let ch1Resp =
+            #"{"words": [{"text": "hi", "start": 1.0, "end": 1.2, "type": "word", "speaker_id": "speaker_0"}]}"#
         let http = CapturingUploadHTTP(responses: [(Data(ch1Resp.utf8), 200, [:])])
         let client = ElevenLabsScribeClient(
             http: http,

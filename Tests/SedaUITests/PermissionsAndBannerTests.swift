@@ -1,9 +1,10 @@
 import AVFoundation
 import Foundation
 import SedaCore
-@testable import SedaUI
 import Testing
 import UserNotifications
+
+@testable import SedaUI
 
 struct PermissionsAndBannerTests {
     @Test @MainActor func automationBannerOnlyOpensOnClick() async throws {
@@ -17,18 +18,22 @@ struct PermissionsAndBannerTests {
         #expect(AutomationBanner.destination(ipv6)?.absoluteString == ipv6)
         var opened: [URL] = []
         for action in [UNNotificationDismissActionIdentifier, UNNotificationDefaultActionIdentifier] {
-            SedaNotifications.handleResponse(actionIdentifier: action, recordingId: nil,
-                                             threadURL: link, open: { opened.append($0) })
+            SedaNotifications.handleResponse(
+                actionIdentifier: action, recordingId: nil,
+                threadURL: link, open: { opened.append($0) })
         }
         #expect(opened == [destination])
         for target in MeetingAutomationTarget.allCases {
-            for output in ["", "some output", "file:///private/file", "javascript:alert(1)", "http://example.org",
-                           "https://a:b@example.org", link + "\nlog message"] {
+            for output in [
+                "", "some output", "file:///private/file", "javascript:alert(1)", "http://example.org",
+                "https://a:b@example.org", link + "\nlog message",
+            ] {
                 let result = AutomationBanner(meetingTitle: "Review", result: .init(target: target, output: output))
                 #expect(result.threadURL == nil)
                 #expect(result.body == "Review")
             }
-            let result = AutomationBanner(meetingTitle: "Review", result: .init(target: target, output: "https://example.org/t"))
+            let result = AutomationBanner(
+                meetingTitle: "Review", result: .init(target: target, output: "https://example.org/t"))
             #expect((result.threadURL != nil) == (target == .t3Code))
         }
         #expect(await AccessStatus.currentNotifications() == .unavailable)
@@ -46,17 +51,19 @@ struct PermissionsAndBannerTests {
         #expect(AccessStatus.notifications(.authorized, showsAlerts: false) == .quiet)
         #expect(AccessStatus.notifications(.denied, showsAlerts: false) == .denied)
         #expect(AccessStatus.notifications(.provisional) == .quiet)
-        #expect(!SystemAudioCheck.hasSignal([0,0,0]))
-        #expect(SystemAudioCheck.hasSignal([0,-0.1,0]))
+        #expect(!SystemAudioCheck.hasSignal([0, 0, 0]))
+        #expect(SystemAudioCheck.hasSignal([0, -0.1, 0]))
     }
 
     @Test func folderChecks() throws {
         let temp = FileManager.default.temporaryDirectory
-        var config = SedaConfig(defaultOutputFolder: "~/Notes", routingRules: [
-            RoutingRule(name: "Same", outputFolder: NSHomeDirectory() + "/Notes/"),
-            RoutingRule(name: "Fallback", outputFolder: " "),
-            RoutingRule(name: "Other", outputFolder: temp.path)
-        ])
+        var config = SedaConfig(
+            defaultOutputFolder: "~/Notes",
+            routingRules: [
+                RoutingRule(name: "Same", outputFolder: NSHomeDirectory() + "/Notes/"),
+                RoutingRule(name: "Fallback", outputFolder: " "),
+                RoutingRule(name: "Other", outputFolder: temp.path),
+            ])
         config.automation.workingDirectory = temp.appendingPathComponent(UUID().uuidString).path
         let targets = PermissionFolder.configured(in: config)
         #expect(targets.map(\.name) == ["Default vault", "Other"])

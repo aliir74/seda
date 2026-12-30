@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
-import Observation
 import OSLog
+import Observation
 import SedaCore
 
 @MainActor
@@ -152,7 +152,7 @@ public final class AppState {
                 audioRetentionMode: .nextToTranscript,
                 googleAccounts: [
                     GoogleAccountConfig(email: "ali@ovou.com", displayName: "OVOU"),
-                    GoogleAccountConfig(email: "aliirani74@gmail.com", displayName: "Personal")
+                    GoogleAccountConfig(email: "aliirani74@gmail.com", displayName: "Personal"),
                 ]
             )
         } else if autoBootstrap {
@@ -231,7 +231,9 @@ public final class AppState {
         Task {
             do {
                 let account = try await oauthClient.signInInteractively(clientId: clientId, clientSecret: clientSecret)
-                if let idx = config.googleAccounts.firstIndex(where: { $0.email.caseInsensitiveCompare(account.email) == .orderedSame }) {
+                if let idx = config.googleAccounts.firstIndex(where: {
+                    $0.email.caseInsensitiveCompare(account.email) == .orderedSame
+                }) {
                     config.googleAccounts[idx].needsReauth = false
                 } else {
                     config.googleAccounts.append(account)
@@ -372,8 +374,9 @@ public final class AppState {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
         if let encoded = mdPath.addingPercentEncoding(withAllowedCharacters: allowed),
-           let url = URL(string: "obsidian://open?path=\(encoded)"),
-           NSWorkspace.shared.urlForApplication(toOpen: url) != nil {
+            let url = URL(string: "obsidian://open?path=\(encoded)"),
+            NSWorkspace.shared.urlForApplication(toOpen: url) != nil
+        {
             NSWorkspace.shared.open(url)
             return
         }
@@ -418,7 +421,7 @@ public final class AppState {
         switch source {
         case .manual: await detector.manualStart(title: title, event: event)
         case .adHocPrompt: await detector.acceptAdHocRecording(title: title)
-        case .autoStart: break // tick already moved the detector to recording
+        case .autoStart: break  // tick already moved the detector to recording
         }
         let stagingDir = stagingDirURL
         var record = MeetingRecord(title: title, startedAt: Date(), status: .recording, calendarEvent: event)
@@ -486,7 +489,8 @@ public final class AppState {
 
     private func process(_ meeting: MeetingRecord, audioURL: URL, config: SedaConfig) async {
         do {
-            let processed = try await pipeline.processCompletedRecording(meeting: meeting, recordedAudioURL: audioURL, config: config)
+            let processed = try await pipeline.processCompletedRecording(
+                meeting: meeting, recordedAudioURL: audioURL, config: config)
             replaceMeetingInList(processed)
             await runMeetingAutomation(for: processed)
         } catch {
@@ -535,7 +539,8 @@ public final class AppState {
     /// Fires the "meeting is over" suggestion once per recording, when the event's end time passes.
     func checkScheduledEnd(now: Date) {
         guard isRecording, !scheduledEndPassed,
-              let event = activeMeetingRecord?.calendarEvent, now >= event.endDate else { return }
+            let event = activeMeetingRecord?.calendarEvent, now >= event.endDate
+        else { return }
         // Started inside the grace window after the end: "over" from the first second would only nag.
         if let started = captureStartedAt, started >= event.endDate { return }
         scheduledEndPassed = true
@@ -612,7 +617,7 @@ public final class AppState {
         calendarTask = Task {
             while !Task.isCancelled {
                 await refreshCalendarEvents()
-                try? await Task.sleep(nanoseconds: 120_000_000_000) // 2 minutes
+                try? await Task.sleep(nanoseconds: 120_000_000_000)  // 2 minutes
             }
         }
 
@@ -620,7 +625,7 @@ public final class AppState {
         monitorTask = Task {
             while !Task.isCancelled {
                 await pollCalls(now: Date(), activeProcesses: callMonitor.activeCallProcesses())
-                try? await Task.sleep(nanoseconds: 1_000_000_000) // 1 second
+                try? await Task.sleep(nanoseconds: 1_000_000_000)  // 1 second
             }
         }
     }
@@ -628,7 +633,8 @@ public final class AppState {
     func pollCalls(now: Date, activeProcesses: [ActiveCallProcess]) async {
         guard !changingCapture else { return }
         let recordingId = activeMeetingRecord?.id
-        let actions = await detector.tick(now: now, activeProcesses: activeProcesses, calendarEvents: upcomingEvents, config: config)
+        let actions = await detector.tick(
+            now: now, activeProcesses: activeProcesses, calendarEvents: upcomingEvents, config: config)
         guard !changingCapture, recordingId == activeMeetingRecord?.id else { return }
         for action in actions {
             await handleDetectorAction(action)
@@ -657,7 +663,8 @@ public final class AppState {
         case .clearPrompt:
             clearRecordingPrompts()
         case .stopRecording:
-            Self.log.notice("Auto-stop after \(self.config.hangupSilenceTimeoutSeconds) seconds without a detected call mic")
+            Self.log.notice(
+                "Auto-stop after \(self.config.hangupSilenceTimeoutSeconds) seconds without a detected call mic")
             await endCaptureAndProcess(processInBackground: true)
         }
     }
@@ -684,7 +691,10 @@ public final class AppState {
             )
         } catch let err as GoogleOAuthError {
             if case .invalidGrant(let email) = err,
-               let idx = config.googleAccounts.firstIndex(where: { $0.email.caseInsensitiveCompare(email) == .orderedSame }) {
+                let idx = config.googleAccounts.firstIndex(where: {
+                    $0.email.caseInsensitiveCompare(email) == .orderedSame
+                })
+            {
                 config.googleAccounts[idx].needsReauth = true
                 saveConfig()
             }

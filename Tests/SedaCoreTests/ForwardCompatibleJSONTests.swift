@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import SedaCore
 
 /// An older build must never delete settings or meeting fields that a newer build wrote.
@@ -31,7 +32,8 @@ struct ForwardCompatibleJSONTests {
         let url = dir.appendingPathComponent("config.json")
         // What a newer build wrote: a setting this build has never heard of.
         var newer = try #require(
-            JSONSerialization.jsonObject(with: JSONEncoder().encode(SedaConfig(userDisplayName: "Ali"))) as? [String: Any]
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(SedaConfig(userDisplayName: "Ali")))
+                as? [String: Any]
         )
         newer["futureSetting"] = ["enabled": true, "target": "somewhere"]
         try JSONSerialization.data(withJSONObject: newer).write(to: url)
@@ -55,7 +57,8 @@ struct ForwardCompatibleJSONTests {
         let url = dir.appendingPathComponent("config.json")
         let manager = ConfigManager(configURL: url)
 
-        var config = SedaConfig(postExportHookCommand: "echo hi", meetingAutomation: MeetingAutomationSettings(enabled: true))
+        var config = SedaConfig(
+            postExportHookCommand: "echo hi", meetingAutomation: MeetingAutomationSettings(enabled: true))
         try await manager.save(config)
         #expect(try object(at: url)["meetingAutomation"] != nil)
 
@@ -92,8 +95,12 @@ struct ForwardCompatibleJSONTests {
         let url = dir.appendingPathComponent("x.json")
         try Data(#"{"a":1}"#.utf8).write(to: url)
         let encoded = Data(#"{"a":2}"#.utf8)
-        #expect(try ForwardCompatibleJSON.preservingUnknownKeys(encoded: encoded, existingFileAt: url, knownKeys: ["a"]) == encoded)
+        #expect(
+            try ForwardCompatibleJSON.preservingUnknownKeys(encoded: encoded, existingFileAt: url, knownKeys: ["a"])
+                == encoded)
         let missing = dir.appendingPathComponent("missing.json")
-        #expect(try ForwardCompatibleJSON.preservingUnknownKeys(encoded: encoded, existingFileAt: missing, knownKeys: ["a"]) == encoded)
+        #expect(
+            try ForwardCompatibleJSON.preservingUnknownKeys(encoded: encoded, existingFileAt: missing, knownKeys: ["a"])
+                == encoded)
     }
 }

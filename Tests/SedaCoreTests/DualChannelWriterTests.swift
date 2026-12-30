@@ -1,6 +1,7 @@
 @preconcurrency import AVFoundation
 import Foundation
 import Testing
+
 @testable import SedaCore
 
 @Suite("DualChannelWriter stereo AAC encoding")
@@ -32,7 +33,7 @@ struct DualChannelWriterTests {
 
         let writer = try DualChannelWriter(outputURL: outURL)
         let sampleRate = DualChannelWriter.sampleRate
-        let totalFrames = Int(sampleRate * 1.0) // 1 second
+        let totalFrames = Int(sampleRate * 1.0)  // 1 second
         let chunk = 2048
 
         for offset in stride(from: 0, to: totalFrames, by: chunk) {
@@ -54,7 +55,7 @@ struct DualChannelWriterTests {
         // Decode with AVAssetReader and verify 2 channels + frequency separation (zero-crossing rate)
         let asset = AVURLAsset(url: finishedURL)
         let duration = try await asset.load(.duration).seconds
-        #expect(duration >= 0.95 && duration <= 1.15) // accounts for AAC priming padding
+        #expect(duration >= 0.95 && duration <= 1.15)  // accounts for AAC priming padding
 
         let tracks = try await asset.loadTracks(withMediaType: .audio)
         let track = try #require(tracks.first)
@@ -66,7 +67,7 @@ struct DualChannelWriterTests {
             AVLinearPCMIsFloatKey: true,
             AVLinearPCMIsNonInterleaved: false,
             AVNumberOfChannelsKey: 2,
-            AVSampleRateKey: sampleRate
+            AVSampleRateKey: sampleRate,
         ]
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: outputSettings)
         reader.add(output)
@@ -78,8 +79,12 @@ struct DualChannelWriterTests {
             guard let block = CMSampleBufferGetDataBuffer(sb) else { continue }
             var length = 0
             var dataPtr: UnsafeMutablePointer<Int8>?
-            guard CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &length, dataPointerOut: &dataPtr) == kCMBlockBufferNoErr,
-                  let dataPtr else { continue }
+            guard
+                CMBlockBufferGetDataPointer(
+                    block, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &length, dataPointerOut: &dataPtr)
+                    == kCMBlockBufferNoErr,
+                let dataPtr
+            else { continue }
             let floatCount = length / MemoryLayout<Float>.size
             let floats = dataPtr.withMemoryRebound(to: Float.self, capacity: floatCount) {
                 Array(UnsafeBufferPointer(start: $0, count: floatCount))

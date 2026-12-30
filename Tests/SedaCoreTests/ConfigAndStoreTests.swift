@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import SedaCore
 
 @Suite("Config, secrets, and MeetingStore")
@@ -49,7 +50,7 @@ struct ConfigAndStoreTests {
             status: .needsReview,
             speakerMappings: [
                 SpeakerMapping(speakerId: "ch0_local", displayName: "Ali", confidence: 1.0, source: .deterministic),
-                SpeakerMapping(speakerId: "ch1_speaker_0", displayName: "Payam", confidence: 0.82, source: .llm)
+                SpeakerMapping(speakerId: "ch1_speaker_0", displayName: "Payam", confidence: 0.82, source: .llm),
             ]
         )
 

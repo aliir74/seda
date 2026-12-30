@@ -1,7 +1,8 @@
 import Foundation
 import SedaCore
-@testable import SedaUI
 import Testing
+
+@testable import SedaUI
 
 @Suite("SedaUI smoke")
 struct SedaUISmokeTests {

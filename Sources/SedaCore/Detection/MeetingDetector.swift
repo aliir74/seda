@@ -122,7 +122,8 @@ public actor MeetingDetector {
             }
             if matchingEvent?.eventId != event.eventId, now > event.endDate.addingTimeInterval(eventGraceSeconds) {
                 state = .idle
-                return [.expireScheduledPrompt] + tick(now: now, activeProcesses: activeProcesses, calendarEvents: calendarEvents, config: config)
+                return [.expireScheduledPrompt]
+                    + tick(now: now, activeProcesses: activeProcesses, calendarEvents: calendarEvents, config: config)
             }
             guard isCallAudioActive, let current = matchingEvent else { return [] }
             if current.eventId != event.eventId, let action = scheduledAction(for: current, config: config) {
@@ -145,7 +146,9 @@ public actor MeetingDetector {
                 micInactiveSince = now
                 return []
             }
-            if let inactiveAt = micInactiveSince, now.timeIntervalSince(inactiveAt) >= config.hangupSilenceTimeoutSeconds {
+            if let inactiveAt = micInactiveSince,
+                now.timeIntervalSince(inactiveAt) >= config.hangupSilenceTimeoutSeconds
+            {
                 // The call hung up, so any earlier manual-stop suppression is over too.
                 suppressedUntilCallEnds = false
                 suppressedEventIds.removeAll()

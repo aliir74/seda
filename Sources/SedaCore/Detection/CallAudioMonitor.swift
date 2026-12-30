@@ -26,7 +26,7 @@ public struct CallAudioMonitor: CallAudioMonitoring {
         "us.zoom.xos",
         "com.tinyspeck.slackmacgap",
         "com.hnc.Discord",
-        "com.microsoft.teams"
+        "com.microsoft.teams",
     ]
 
     public let targetBundlePrefixes: [String]
@@ -72,12 +72,14 @@ public struct CallAudioMonitor: CallAudioMonitoring {
         )
         var size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size) == noErr,
-              size > 0 else {
+            size > 0
+        else {
             return []
         }
         let count = Int(size) / MemoryLayout<AudioObjectID>.size
         var objects = [AudioObjectID](repeating: kAudioObjectUnknown, count: count)
-        let status = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &objects)
+        let status = AudioObjectGetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &objects)
         guard status == noErr else { return [] }
         return objects
     }

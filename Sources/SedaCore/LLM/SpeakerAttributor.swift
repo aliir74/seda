@@ -114,30 +114,31 @@ public struct SpeakerAttributor: Sendable {
         meetingTitle: String,
         llm: LLMProvider
     ) async -> Result<[SpeakerMapping], AttributionFailure> {
-        let attendeeList = remoteAttendees
+        let attendeeList =
+            remoteAttendees
             .map { "- \($0.bestName) (\($0.email))" }
             .joined(separator: "\n")
 
         let systemPrompt = """
-        You attribute diarized remote speaker IDs in a bilingual (Persian/English) meeting transcript to calendar attendees.
-        The diarizer is imperfect: it can split ONE person into several speaker IDs (for example when their audio changes mid-call). When two IDs are the same person, give both IDs the same name.
-        Not every invited attendee necessarily joined or spoke.
-        Use evidence: who is addressed by name and who answers, self-references, topic continuity, and when each ID starts and stops talking.
-        Return ONLY valid JSON mapping each speakerId to {"name": "...", "confidence": 0.0-1.0, "reason": "short reason"}.
-        Use only names from the attendee list. If unsure, use low confidence (<0.6).
-        """
+            You attribute diarized remote speaker IDs in a bilingual (Persian/English) meeting transcript to calendar attendees.
+            The diarizer is imperfect: it can split ONE person into several speaker IDs (for example when their audio changes mid-call). When two IDs are the same person, give both IDs the same name.
+            Not every invited attendee necessarily joined or spoke.
+            Use evidence: who is addressed by name and who answers, self-references, topic continuity, and when each ID starts and stops talking.
+            Return ONLY valid JSON mapping each speakerId to {"name": "...", "confidence": 0.0-1.0, "reason": "short reason"}.
+            Use only names from the attendee list. If unsure, use low confidence (<0.6).
+            """
         let userPrompt = """
-        Meeting: \(meetingTitle)
-        Local user (already identified as ch0_local): \(userDisplayName)
+            Meeting: \(meetingTitle)
+            Local user (already identified as ch0_local): \(userDisplayName)
 
-        Remote attendees:
-        \(attendeeList)
+            Remote attendees:
+            \(attendeeList)
 
-        Speaker IDs to attribute: \(remoteIds.joined(separator: ", "))
+            Speaker IDs to attribute: \(remoteIds.joined(separator: ", "))
 
-        Transcript:
-        \(Self.transcriptForPrompt(transcript, userDisplayName: userDisplayName))
-        """
+            Transcript:
+            \(Self.transcriptForPrompt(transcript, userDisplayName: userDisplayName))
+            """
 
         let raw: String
         do {
@@ -148,7 +149,8 @@ public struct SpeakerAttributor: Sendable {
 
         let jsonStr = extractJSONObject(from: raw)
         guard let data = jsonStr.data(using: .utf8),
-              let parsed = try? JSONDecoder().decode([String: LLMGuess].self, from: data) else {
+            let parsed = try? JSONDecoder().decode([String: LLMGuess].self, from: data)
+        else {
             return .failure(AttributionFailure(message: "the AI model did not return valid JSON."))
         }
 
@@ -227,7 +229,9 @@ public struct SpeakerAttributor: Sendable {
                 var entry = line(u)
                 if entry.count > excerptCharacterLimit { entry = String(entry.prefix(excerptCharacterLimit)) + "…" }
                 if used + entry.count + 1 > perSpeakerBudget, used > 0 { break }
-                if entry.count + 1 > perSpeakerBudget { entry = String(entry.prefix(max(perSpeakerBudget - 2, 0))) + "…" }
+                if entry.count + 1 > perSpeakerBudget {
+                    entry = String(entry.prefix(max(perSpeakerBudget - 2, 0))) + "…"
+                }
                 excerpts.append(entry)
                 used += entry.count + 1
             }
@@ -248,8 +252,9 @@ public struct SpeakerAttributor: Sendable {
 
     private func extractJSONObject(from raw: String) -> String {
         guard let start = raw.firstIndex(of: "{"),
-              let end = raw.lastIndex(of: "}"),
-              start < end else {
+            let end = raw.lastIndex(of: "}"),
+            start < end
+        else {
             return raw
         }
         return String(raw[start...end])

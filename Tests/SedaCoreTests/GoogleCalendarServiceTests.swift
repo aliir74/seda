@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import SedaCore
 
 private final class MockHTTPClient: HTTPClient, @unchecked Sendable {
@@ -39,7 +40,7 @@ struct GoogleCalendarServiceTests {
         let secrets = InMemorySecretStore(initial: [
             .googleClientSecret: "sec_123",
             .googleRefreshToken(accountEmail: "ali@ovou.com"): "ref_ovou",
-            .googleRefreshToken(accountEmail: "aliirani74@gmail.com"): "ref_personal"
+            .googleRefreshToken(accountEmail: "aliirani74@gmail.com"): "ref_personal",
         ])
 
         let mockHTTP = MockHTTPClient { req in
@@ -55,51 +56,51 @@ struct GoogleCalendarServiceTests {
                 let auth = req.value(forHTTPHeaderField: "Authorization") ?? ""
                 if auth == "Bearer tok_ovou" {
                     let json = """
-                    {
-                      "summary": "OVOU",
-                      "items": [
                         {
-                          "id": "all_day_1",
-                          "summary": "Holiday",
-                          "start": { "date": "2026-12-08" },
-                          "end": { "date": "2026-12-09" }
-                        },
-                        {
-                          "id": "declined_1",
-                          "summary": "Optional Sync",
-                          "start": { "dateTime": "2026-12-08T17:00:00Z" },
-                          "end": { "dateTime": "2026-12-08T17:30:00Z" },
-                          "attendees": [{ "email": "ali@ovou.com", "self": true, "responseStatus": "declined" }]
-                        },
-                        {
-                          "id": "reza_1on1",
-                          "summary": "1-1 with Reza",
-                          "hangoutLink": "https://meet.google.com/aaa-bbbb-ccc",
-                          "start": { "dateTime": "2026-12-08T18:00:00Z" },
-                          "end": { "dateTime": "2026-12-08T18:45:00Z" },
-                          "attendees": [
-                            { "email": "ali@ovou.com", "displayName": "Ali", "self": true, "responseStatus": "accepted" },
-                            { "email": "reza@ovou.com", "displayName": "Reza", "responseStatus": "accepted" }
+                          "summary": "OVOU",
+                          "items": [
+                            {
+                              "id": "all_day_1",
+                              "summary": "Holiday",
+                              "start": { "date": "2026-12-08" },
+                              "end": { "date": "2026-12-09" }
+                            },
+                            {
+                              "id": "declined_1",
+                              "summary": "Optional Sync",
+                              "start": { "dateTime": "2026-12-08T17:00:00Z" },
+                              "end": { "dateTime": "2026-12-08T17:30:00Z" },
+                              "attendees": [{ "email": "ali@ovou.com", "self": true, "responseStatus": "declined" }]
+                            },
+                            {
+                              "id": "reza_1on1",
+                              "summary": "1-1 with Reza",
+                              "hangoutLink": "https://meet.google.com/aaa-bbbb-ccc",
+                              "start": { "dateTime": "2026-12-08T18:00:00Z" },
+                              "end": { "dateTime": "2026-12-08T18:45:00Z" },
+                              "attendees": [
+                                { "email": "ali@ovou.com", "displayName": "Ali", "self": true, "responseStatus": "accepted" },
+                                { "email": "reza@ovou.com", "displayName": "Reza", "responseStatus": "accepted" }
+                              ]
+                            }
                           ]
                         }
-                      ]
-                    }
-                    """
+                        """
                     return (Data(json.utf8), 200)
                 } else {
                     let json = """
-                    {
-                      "summary": "Personal",
-                      "items": [
                         {
-                          "id": "quandri_sync",
-                          "summary": "Quandri Onboarding",
-                          "start": { "dateTime": "2026-12-08T19:00:00Z" },
-                          "end": { "dateTime": "2026-12-08T19:30:00Z" }
+                          "summary": "Personal",
+                          "items": [
+                            {
+                              "id": "quandri_sync",
+                              "summary": "Quandri Onboarding",
+                              "start": { "dateTime": "2026-12-08T19:00:00Z" },
+                              "end": { "dateTime": "2026-12-08T19:30:00Z" }
+                            }
+                          ]
                         }
-                      ]
-                    }
-                    """
+                        """
                     return (Data(json.utf8), 200)
                 }
             }
@@ -112,7 +113,7 @@ struct GoogleCalendarServiceTests {
             googleClientId: "cid_123",
             googleAccounts: [
                 GoogleAccountConfig(email: "ali@ovou.com"),
-                GoogleAccountConfig(email: "aliirani74@gmail.com")
+                GoogleAccountConfig(email: "aliirani74@gmail.com"),
             ]
         )
 
@@ -133,7 +134,7 @@ struct GoogleCalendarServiceTests {
     func invalidGrantError() async throws {
         let secrets = InMemorySecretStore(initial: [
             .googleClientSecret: "sec_123",
-            .googleRefreshToken(accountEmail: "ali@ovou.com"): "expired_ref"
+            .googleRefreshToken(accountEmail: "ali@ovou.com"): "expired_ref",
         ])
         let mockHTTP = MockHTTPClient { _ in
             (Data(#"{"error":"invalid_grant"}"#.utf8), 400)

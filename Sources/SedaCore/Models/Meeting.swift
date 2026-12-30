@@ -224,7 +224,7 @@ public struct MeetingRecord: Codable, Sendable, Equatable, Identifiable {
     public static let knownKeys: Set<String> = [
         "id", "title", "startedAt", "endedAt", "durationSeconds", "status", "calendarEvent",
         "audioPath", "markdownPath", "transcript", "speakerMappings", "summaryMarkdown",
-        "pinAudio", "lastError", "notices", "updatedAt"
+        "pinAudio", "lastError", "notices", "updatedAt",
     ]
 
     public init(
@@ -293,14 +293,18 @@ public struct MeetingRecord: Codable, Sendable, Equatable, Identifiable {
 
     /// Confirms `newName` for `speakerId` and, unless `onlyThisId`, every ID already grouped with it.
     /// `onlyThisId` splits one ID out of a wrong merge.
-    public mutating func renameSpeakerGroup(containing speakerId: String, to newName: String, onlyThisId: Bool = false) {
+    public mutating func renameSpeakerGroup(containing speakerId: String, to newName: String, onlyThisId: Bool = false)
+    {
         let ids = onlyThisId ? [speakerId] : Set(speakerIdsInGroup(of: speakerId))
         // Merging into an existing person keeps that person's spelling ("zahra", not "Zahra").
         let isLocal = speakerId == "ch0_local"
-        let newKey = SpeakerGroup.key(for: SpeakerMapping(speakerId: speakerId, displayName: newName, confidence: 1, source: .manual))
-        let newName = speakerMappings.first {
-            !ids.contains($0.speakerId) && ($0.speakerId == "ch0_local") == isLocal && SpeakerGroup.key(for: $0) == newKey
-        }?.displayName ?? newName
+        let newKey = SpeakerGroup.key(
+            for: SpeakerMapping(speakerId: speakerId, displayName: newName, confidence: 1, source: .manual))
+        let newName =
+            speakerMappings.first {
+                !ids.contains($0.speakerId) && ($0.speakerId == "ch0_local") == isLocal
+                    && SpeakerGroup.key(for: $0) == newKey
+            }?.displayName ?? newName
         var found = false
         for idx in speakerMappings.indices where ids.contains(speakerMappings[idx].speakerId) {
             found = true

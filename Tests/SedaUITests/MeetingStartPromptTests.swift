@@ -1,7 +1,8 @@
 import Foundation
 import SedaCore
-@testable import SedaUI
 import Testing
+
+@testable import SedaUI
 
 @Suite("Meeting-starting prompt: banner actions and popover answers")
 struct MeetingStartPromptTests {
@@ -16,13 +17,23 @@ struct MeetingStartPromptTests {
         let skip = SedaNotifications.skipRecordingAction
         let meeting = SedaNotifications.meetingStartCategory
         let adHoc = SedaNotifications.adHocCallCategory
-        #expect(RecordingPromptAnswer(actionIdentifier: start, categoryIdentifier: meeting, eventId: "e1") == .startScheduled(eventId: "e1"))
-        #expect(RecordingPromptAnswer(actionIdentifier: skip, categoryIdentifier: meeting, eventId: "e1") == .skipScheduled(eventId: "e1"))
+        #expect(
+            RecordingPromptAnswer(actionIdentifier: start, categoryIdentifier: meeting, eventId: "e1")
+                == .startScheduled(eventId: "e1"))
+        #expect(
+            RecordingPromptAnswer(actionIdentifier: skip, categoryIdentifier: meeting, eventId: "e1")
+                == .skipScheduled(eventId: "e1"))
         #expect(RecordingPromptAnswer(actionIdentifier: start, categoryIdentifier: adHoc, eventId: nil) == .startAdHoc)
         #expect(RecordingPromptAnswer(actionIdentifier: skip, categoryIdentifier: adHoc, eventId: nil) == .skipAdHoc)
         #expect(RecordingPromptAnswer(actionIdentifier: start, categoryIdentifier: meeting, eventId: nil) == nil)
-        #expect(RecordingPromptAnswer(actionIdentifier: start, categoryIdentifier: SedaNotifications.meetingOverCategory, eventId: "e1") == nil)
-        #expect(RecordingPromptAnswer(actionIdentifier: "com.apple.UNNotificationDefaultActionIdentifier", categoryIdentifier: meeting, eventId: "e1") == nil)
+        #expect(
+            RecordingPromptAnswer(
+                actionIdentifier: start, categoryIdentifier: SedaNotifications.meetingOverCategory, eventId: "e1")
+                == nil)
+        #expect(
+            RecordingPromptAnswer(
+                actionIdentifier: "com.apple.UNNotificationDefaultActionIdentifier", categoryIdentifier: meeting,
+                eventId: "e1") == nil)
     }
 
     @MainActor
@@ -30,13 +41,19 @@ struct MeetingStartPromptTests {
     func responseRouting() {
         var received: [RecordingPromptAnswer] = []
         SedaNotifications.onRecordingPromptAnswered = { received.append($0) }
-        SedaNotifications.handleResponse(actionIdentifier: SedaNotifications.startRecordingAction, categoryIdentifier: SedaNotifications.meetingStartCategory, recordingId: nil, eventId: "e1")
-        SedaNotifications.handleResponse(actionIdentifier: SedaNotifications.stopRecordingAction, categoryIdentifier: SedaNotifications.meetingStartCategory, recordingId: nil, eventId: "e1")
+        SedaNotifications.handleResponse(
+            actionIdentifier: SedaNotifications.startRecordingAction,
+            categoryIdentifier: SedaNotifications.meetingStartCategory, recordingId: nil, eventId: "e1")
+        SedaNotifications.handleResponse(
+            actionIdentifier: SedaNotifications.stopRecordingAction,
+            categoryIdentifier: SedaNotifications.meetingStartCategory, recordingId: nil, eventId: "e1")
         #expect(received == [.startScheduled(eventId: "e1")])
 
         let state = AppState(isDemoMode: true)
-        SedaNotifications.handleResponse(actionIdentifier: SedaNotifications.skipRecordingAction, categoryIdentifier: SedaNotifications.adHocCallCategory, recordingId: nil)
-        #expect(received.count == 1) // AppState replaced the receiver
+        SedaNotifications.handleResponse(
+            actionIdentifier: SedaNotifications.skipRecordingAction,
+            categoryIdentifier: SedaNotifications.adHocCallCategory, recordingId: nil)
+        #expect(received.count == 1)  // AppState replaced the receiver
         #expect(!state.isRecording)
         SedaNotifications.onRecordingPromptAnswered = nil
 
@@ -78,14 +95,14 @@ struct MeetingStartPromptTests {
         state.declineScheduledPrompt()
         #expect(state.scheduledPromptEvent == nil)
         #expect(state.meetingReminder.panel == nil)
-        state.declineScheduledPrompt() // nothing pending: no-op
+        state.declineScheduledPrompt()  // nothing pending: no-op
         #expect(!state.isRecording)
 
         await state.handleDetectorAction(.promptScheduledRecording(Self.event))
         await state.handleDetectorAction(.clearPrompt)
         #expect(state.scheduledPromptEvent == nil)
         #expect(state.meetingReminder.panel == nil)
-        state.acceptScheduledPrompt() // nothing pending: no-op
+        state.acceptScheduledPrompt()  // nothing pending: no-op
         #expect(!state.isRecording)
 
         // Ad-hoc answers only act while an ad-hoc prompt is up.

@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import Testing
+
 @testable import SedaCore
 
 private final class OAuthMockHTTP: HTTPClient, @unchecked Sendable {
@@ -36,7 +37,8 @@ struct HTTPClientAndOAuthTests {
                 conn.start(queue: queue)
                 conn.receive(minimumIncompleteLength: 1, maximumLength: 4096) { _, _, _, _ in
                     let body = #"{"ok":true}"#
-                    let resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+                    let resp =
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
                     conn.send(content: Data(resp.utf8), completion: .contentProcessed { _ in conn.cancel() })
                 }
             }
@@ -67,7 +69,7 @@ struct HTTPClientAndOAuthTests {
     func oauthFlowsAndCalendarList() async throws {
         let secrets = InMemorySecretStore(initial: [
             .googleClientSecret: "sec",
-            .googleRefreshToken(accountEmail: "ali@ovou.com"): "ref_tok"
+            .googleRefreshToken(accountEmail: "ali@ovou.com"): "ref_tok",
         ])
         let mock = OAuthMockHTTP { req in
             let url = req.url!.absoluteString
@@ -88,18 +90,21 @@ struct HTTPClientAndOAuthTests {
 
         let oauth = GoogleOAuthClient(http: mock, secrets: secrets)
         let pkce = PKCEPair.generate()
-        let authURL = await oauth.buildAuthorizationURL(clientId: "cid", redirectURI: "http://127.0.0.1:9999/cb", state: "st", pkce: pkce)
+        let authURL = await oauth.buildAuthorizationURL(
+            clientId: "cid", redirectURI: "http://127.0.0.1:9999/cb", state: "st", pkce: pkce)
         #expect(authURL.absoluteString.contains("code_challenge_method=S256"))
         #expect(authURL.absoluteString.contains("openid"))
 
         let exchanged = try await oauth.exchangeAuthorizationCode(
-            code: "good_code", clientId: "cid", clientSecret: "sec", redirectURI: "http://127.0.0.1:9999/cb", codeVerifier: pkce.verifier
+            code: "good_code", clientId: "cid", clientSecret: "sec", redirectURI: "http://127.0.0.1:9999/cb",
+            codeVerifier: pkce.verifier
         )
         #expect(exchanged.accessToken == "at_1")
 
         await #expect(throws: GoogleOAuthError.tokenExchangeFailed("HTTP 400: bad")) {
             _ = try await oauth.exchangeAuthorizationCode(
-                code: "bad_code", clientId: "cid", clientSecret: "sec", redirectURI: "http://127.0.0.1:9999/cb", codeVerifier: pkce.verifier
+                code: "bad_code", clientId: "cid", clientSecret: "sec", redirectURI: "http://127.0.0.1:9999/cb",
+                codeVerifier: pkce.verifier
             )
         }
 
@@ -130,7 +135,7 @@ struct HTTPClientAndOAuthTests {
         let errors: [GoogleOAuthError] = [
             .missingClientCredentials, .invalidState, .missingAuthorizationCode,
             .cancelledOrTimedOut, .invalidGrant(accountEmail: "a@b.com"),
-            .tokenExchangeFailed("x"), .listenerFailed("y")
+            .tokenExchangeFailed("x"), .listenerFailed("y"),
         ]
         for err in errors {
             #expect(err.errorDescription?.isEmpty == false)
@@ -153,9 +158,10 @@ struct HTTPClientAndOAuthTests {
 
         let oauth = GoogleOAuthClient(http: mock, secrets: secrets) { authURL in
             guard let comps = URLComponents(url: authURL, resolvingAgainstBaseURL: false),
-                  let redirectURI = comps.queryItems?.first(where: { $0.name == "redirect_uri" })?.value,
-                  let state = comps.queryItems?.first(where: { $0.name == "state" })?.value,
-                  let cbURL = URL(string: "\(redirectURI)?code=auth_code_123&state=\(state)") else {
+                let redirectURI = comps.queryItems?.first(where: { $0.name == "redirect_uri" })?.value,
+                let state = comps.queryItems?.first(where: { $0.name == "state" })?.value,
+                let cbURL = URL(string: "\(redirectURI)?code=auth_code_123&state=\(state)")
+            else {
                 return
             }
             _ = try? await URLSession.shared.data(from: cbURL)
@@ -183,6 +189,6 @@ struct HTTPClientAndOAuthTests {
         #expect(try store.get(.elevenLabsAPIKey) == "secret_v2")
         try store.delete(.elevenLabsAPIKey)
         #expect(try store.get(.elevenLabsAPIKey) == nil)
-        try store.delete(.elevenLabsAPIKey) // idempotent delete
+        try store.delete(.elevenLabsAPIKey)  // idempotent delete
     }
 }

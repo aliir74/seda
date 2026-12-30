@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import SedaCore
 
 @Suite("Meeting domain models")
@@ -18,7 +19,7 @@ struct MeetingModelTests {
             conferenceURL: "https://meet.google.com/abc-defg-hij",
             attendees: [
                 Attendee(email: "ali@ovou.com", displayName: "Ali", isSelf: true, responseStatus: "accepted"),
-                Attendee(email: "reza@ovou.com", displayName: "Reza", isSelf: false, responseStatus: "accepted")
+                Attendee(email: "reza@ovou.com", displayName: "Reza", isSelf: false, responseStatus: "accepted"),
             ]
         )
 
@@ -36,7 +37,7 @@ struct MeetingModelTests {
                 endTime: 18.4,
                 text: "آره موافقم، staging رو هم چک کنیم.",
                 channel: 1
-            )
+            ),
         ]
 
         let record = MeetingRecord(
@@ -56,7 +57,9 @@ struct MeetingModelTests {
             ),
             speakerMappings: [
                 SpeakerMapping(speakerId: "ch0_local", displayName: "Ali", confidence: 1.0, source: .deterministic),
-                SpeakerMapping(speakerId: "ch1_speaker_0", displayName: "Reza", confidence: 0.84, source: .llm, reason: "Greeting context")
+                SpeakerMapping(
+                    speakerId: "ch1_speaker_0", displayName: "Reza", confidence: 0.84, source: .llm,
+                    reason: "Greeting context"),
             ],
             updatedAt: now
         )

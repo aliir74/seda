@@ -1,6 +1,7 @@
 import AppKit
-@testable import SedaUI
 import Testing
+
+@testable import SedaUI
 
 // Requires Screen Recording access and ffmpeg. Window frames stay correct even
 // when SwiftUI slides the controls offscreen, so check rendered pixels too.
@@ -22,10 +23,11 @@ func recordingControlsStayVisibleAcrossPulses() async throws {
         // Calling mover.onClick directly bypasses SwiftUI's gesture transaction.
         let point = NSPoint(x: 20, y: window.frame.height - 21)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = try #require(NSEvent.mouseEvent(
-                with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
-            ))
+            let event = try #require(
+                NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+                ))
             window.sendEvent(event)
         }
         try await Task.sleep(for: .milliseconds(200))
@@ -48,7 +50,7 @@ func recordingControlsStayVisibleAcrossPulses() async throws {
         diff.arguments = [
             "ffmpeg", "-loglevel", "error", "-i", movie.path, "-vf",
             "fps=10,crop=iw/4:ih/3:iw*0.6:ih*0.55,tblend=all_mode=difference,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-",
-            "-f", "null", "-"
+            "-f", "null", "-",
         ]
         try diff.run()
         let data = pipe.fileHandleForReading.readDataToEndOfFile()

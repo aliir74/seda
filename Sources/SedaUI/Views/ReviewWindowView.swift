@@ -230,7 +230,9 @@ public struct ReviewWindowView: View {
                             .foregroundStyle(SedaTheme.textPrimary)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
-                            .background(SedaTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .background(
+                                SedaTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                                     .strokeBorder(SedaTheme.hairline, lineWidth: 1)

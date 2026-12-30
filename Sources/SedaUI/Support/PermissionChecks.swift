@@ -1,8 +1,8 @@
 import AVFoundation
 import Foundation
-import os
 import SedaCore
 import UserNotifications
+import os
 
 enum AccessStatus: String, Sendable {
     case unknown = "Not checked"
@@ -35,10 +35,11 @@ enum AccessStatus: String, Sendable {
         guard SedaNotifications.isRunningInsideAppBundle else { return .unavailable }
         return await withCheckedContinuation { continuation in
             UNUserNotificationCenter.current().getNotificationSettings { settings in
-                continuation.resume(returning: notifications(
-                    settings.authorizationStatus,
-                    showsAlerts: settings.alertSetting != .disabled && settings.alertStyle != .none
-                ))
+                continuation.resume(
+                    returning: notifications(
+                        settings.authorizationStatus,
+                        showsAlerts: settings.alertSetting != .disabled && settings.alertStyle != .none
+                    ))
             }
         }
     }
@@ -69,7 +70,8 @@ struct PermissionFolder: Identifiable, Equatable {
         return folders.compactMap { name, path in
             let path = path.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !path.isEmpty else { return nil }
-            let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true).standardizedFileURL
+            let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
+                .standardizedFileURL
             guard seen.insert(url.path).inserted else { return nil }
             return Self(name: name, url: url)
         }

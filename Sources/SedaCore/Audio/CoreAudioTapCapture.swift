@@ -24,7 +24,8 @@ public final class CoreAudioTapCapture: @unchecked Sendable {
     public func start(onMonoSamples: @escaping @Sendable ([Float]) -> Void) throws {
         var excludedObjects: [AudioObjectID] = []
         if let selfObj = Self.translatePIDToProcessObject(pid: ProcessInfo.processInfo.processIdentifier),
-           selfObj != kAudioObjectUnknown {
+            selfObj != kAudioObjectUnknown
+        {
             excludedObjects.append(selfObj)
         }
 
@@ -50,9 +51,9 @@ public final class CoreAudioTapCapture: @unchecked Sendable {
             kAudioAggregateDeviceTapListKey: [
                 [
                     kAudioSubTapUIDKey: tapDescription.uuid.uuidString,
-                    kAudioSubTapDriftCompensationKey: true
+                    kAudioSubTapDriftCompensationKey: true,
                 ]
-            ]
+            ],
         ]
 
         var createdAggID: AudioObjectID = kAudioObjectUnknown
@@ -64,12 +65,13 @@ public final class CoreAudioTapCapture: @unchecked Sendable {
         self.aggregateDeviceID = createdAggID
 
         // Query tap stream format for resampling
-        let sourceFormat = Self.readTapFormat(tapID: createdTapID) ?? AVAudioFormat(
-            commonFormat: .pcmFormatFloat32,
-            sampleRate: DualChannelWriter.sampleRate,
-            channels: 2,
-            interleaved: false
-        )!
+        let sourceFormat =
+            Self.readTapFormat(tapID: createdTapID) ?? AVAudioFormat(
+                commonFormat: .pcmFormatFloat32,
+                sampleRate: DualChannelWriter.sampleRate,
+                channels: 2,
+                interleaved: false
+            )!
         self.converter = AVAudioConverter(from: sourceFormat, to: targetFormat)
 
         var createdIOProcID: AudioDeviceIOProcID?

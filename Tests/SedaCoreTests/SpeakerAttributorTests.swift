@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import SedaCore
 
 private final class StubLLMProvider: LLMProvider, @unchecked Sendable {
@@ -32,14 +33,14 @@ struct SpeakerAttributorTests {
             endDate: now.addingTimeInterval(1800),
             attendees: [
                 Attendee(email: "ali@ovou.com", displayName: "Ali", isSelf: true),
-                Attendee(email: "reza@ovou.com", displayName: "Reza", isSelf: false)
+                Attendee(email: "reza@ovou.com", displayName: "Reza", isSelf: false),
             ]
         )
         let transcript = TranscriptResult(
             engineName: "elevenlabs-scribe-v2",
             utterances: [
                 Utterance(speakerId: "ch0_local", startTime: 0, endTime: 3, text: "سلام رضا", channel: 0),
-                Utterance(speakerId: "ch1_speaker_0", startTime: 4, endTime: 7, text: "سلام علی", channel: 1)
+                Utterance(speakerId: "ch1_speaker_0", startTime: 4, endTime: 7, text: "سلام علی", channel: 1),
             ],
             durationSeconds: 10
         )
@@ -75,27 +76,28 @@ struct SpeakerAttributorTests {
             attendees: [
                 Attendee(email: "ali@ovou.com", displayName: "Ali", isSelf: true),
                 Attendee(email: "zahra@ovou.com", displayName: "Zahra", isSelf: false),
-                Attendee(email: "payam@ovou.com", displayName: "Payam", isSelf: false)
+                Attendee(email: "payam@ovou.com", displayName: "Payam", isSelf: false),
             ]
         )
         let transcript = TranscriptResult(
             engineName: "elevenlabs-scribe-v2",
             utterances: [
                 Utterance(speakerId: "ch0_local", startTime: 0, endTime: 3, text: "شروع کنیم", channel: 0),
-                Utterance(speakerId: "ch1_speaker_0", startTime: 4, endTime: 8, text: "من staging رو چک کردم", channel: 1),
-                Utterance(speakerId: "ch1_speaker_1", startTime: 9, endTime: 13, text: "موافقم", channel: 1)
+                Utterance(
+                    speakerId: "ch1_speaker_0", startTime: 4, endTime: 8, text: "من staging رو چک کردم", channel: 1),
+                Utterance(speakerId: "ch1_speaker_1", startTime: 9, endTime: 13, text: "موافقم", channel: 1),
             ],
             durationSeconds: 15
         )
 
         let llmJSON = """
-        ```json
-        {
-          "ch1_speaker_0": {"name": "Zahra", "confidence": 0.95, "reason": "Owns staging check"},
-          "ch1_speaker_1": {"name": "Payam", "confidence": 0.78, "reason": "Remaining attendee"}
-        }
-        ```
-        """
+            ```json
+            {
+              "ch1_speaker_0": {"name": "Zahra", "confidence": 0.95, "reason": "Owns staging check"},
+              "ch1_speaker_1": {"name": "Payam", "confidence": 0.78, "reason": "Remaining attendee"}
+            }
+            ```
+            """
         let llm = StubLLMProvider(response: llmJSON)
         let mappings = await SpeakerAttributor().attribute(
             transcript: transcript,
@@ -124,14 +126,14 @@ struct SpeakerAttributorTests {
             endDate: now.addingTimeInterval(1800),
             attendees: [
                 Attendee(email: "a@ovou.com", displayName: "A", isSelf: false),
-                Attendee(email: "b@ovou.com", displayName: "B", isSelf: false)
+                Attendee(email: "b@ovou.com", displayName: "B", isSelf: false),
             ]
         )
         let transcript = TranscriptResult(
             engineName: "elevenlabs-scribe-v2",
             utterances: [
                 Utterance(speakerId: "ch1_speaker_0", startTime: 1, endTime: 2, text: "hi", channel: 1),
-                Utterance(speakerId: "ch1_speaker_1", startTime: 3, endTime: 4, text: "hello", channel: 1)
+                Utterance(speakerId: "ch1_speaker_1", startTime: 3, endTime: 4, text: "hello", channel: 1),
             ],
             durationSeconds: 5
         )

@@ -92,9 +92,9 @@ struct AudioScrubberView: View {
 
     private var bars: [CGFloat] {
         // Deterministic pleasing waveform silhouette per meeting
-        var value = UInt64(abs(seed.hashValue)) &+ 0x9e3779b97f4a7c15
+        var value = UInt64(abs(seed.hashValue)) &+ 0x9e37_79b9_7f4a_7c15
         return (0..<64).map { i in
-            value = value &* 6364136223846793005 &+ 1442695040888963407
+            value = value &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
             let norm = Double((value >> 33) & 0xFFFF) / Double(0xFFFF)
             let wave = 0.25 + 0.75 * (0.45 * norm + 0.55 * abs(sin(Double(i) * 0.31)))
             return CGFloat(wave)

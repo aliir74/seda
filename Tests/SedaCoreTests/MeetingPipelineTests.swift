@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import SedaCore
 
 private struct MockSTT: STTProvider {
@@ -40,7 +41,9 @@ private final class RecordingHookRunner: PostExportHookRunning, @unchecked Senda
     var lastCommand: String?
     var lastEnv: [String: String]?
 
-    func run(command: String, environment: [String: String], timeoutSeconds: TimeInterval) async throws -> HookExecutionResult {
+    func run(command: String, environment: [String: String], timeoutSeconds: TimeInterval) async throws
+        -> HookExecutionResult
+    {
         lock.withLock {
             lastCommand = command
             lastEnv = environment
@@ -88,11 +91,15 @@ struct MeetingPipelineTests {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = MeetingStore(baseDirectory: dir.appendingPathComponent("store"))
-        let pipeline = MeetingPipeline(store: store, sttProvider: MockSTT(result: TranscriptResult(
-            engineName: "test", utterances: [], durationSeconds: 1)), llmProviderFactory: { _ in nil })
-        let first = MeetingRecord(title: "Sync", startedAt: Date(), status: .synced,
-                                  audioPath: dir.appendingPathComponent("one.m4a").path,
-                                  markdownPath: dir.appendingPathComponent("one.md").path)
+        let pipeline = MeetingPipeline(
+            store: store,
+            sttProvider: MockSTT(
+                result: TranscriptResult(
+                    engineName: "test", utterances: [], durationSeconds: 1)), llmProviderFactory: { _ in nil })
+        let first = MeetingRecord(
+            title: "Sync", startedAt: Date(), status: .synced,
+            audioPath: dir.appendingPathComponent("one.m4a").path,
+            markdownPath: dir.appendingPathComponent("one.md").path)
         var other = MeetingRecord(title: "Sync", startedAt: Date(), status: .synced, markdownPath: first.markdownPath)
         try await store.save(first)
         try await store.save(other)
@@ -139,9 +146,12 @@ struct MeetingPipelineTests {
         ])
         let pipeline = MeetingPipeline(
             store: MeetingStore(baseDirectory: dir.appendingPathComponent("store")),
-            sttProvider: MockSTT(result: TranscriptResult(engineName: "test", utterances: [
-                Utterance(speakerId: "ch0_local", startTime: 0, endTime: 1, text: "hi", channel: 0)
-            ], durationSeconds: 1)), llmProviderFactory: { _ in nil }
+            sttProvider: MockSTT(
+                result: TranscriptResult(
+                    engineName: "test",
+                    utterances: [
+                        Utterance(speakerId: "ch0_local", startTime: 0, endTime: 1, text: "hi", channel: 0)
+                    ], durationSeconds: 1)), llmProviderFactory: { _ in nil }
         )
         var recordings: [MeetingRecord] = []
         for i in 1...3 {
@@ -163,7 +173,8 @@ struct MeetingPipelineTests {
             let text = try String(contentsOf: note, encoding: .utf8)
             #expect(text.contains(take.id.uuidString))
             #expect(text.contains(link))
-            _ = try await pipeline.renameSpeaker(meetingId: take.id, speakerId: "ch0_local", newName: "Test", config: config)
+            _ = try await pipeline.renameSpeaker(
+                meetingId: take.id, speakerId: "ch0_local", newName: "Test", config: config)
             #expect(try String(contentsOf: note, encoding: .utf8).contains(link))
             var changed = config
             changed.routingRules[0].outputFolder = dir.appendingPathComponent("different-vault").path
@@ -203,7 +214,7 @@ struct MeetingPipelineTests {
             attendees: [
                 Attendee(email: "ali@ovou.com", displayName: "Ali", isSelf: true),
                 Attendee(email: "zahra@ovou.com", displayName: "Zahra", isSelf: false),
-                Attendee(email: "payam@ovou.com", displayName: "Payam", isSelf: false)
+                Attendee(email: "payam@ovou.com", displayName: "Payam", isSelf: false),
             ]
         )
         let meeting = MeetingRecord(title: "Sprint Review", startedAt: now, calendarEvent: event)
@@ -213,7 +224,7 @@ struct MeetingPipelineTests {
             languageCode: "fas",
             utterances: [
                 Utterance(speakerId: "ch0_local", startTime: 5, endTime: 10, text: "بچه‌ها شروع کنیم", channel: 0),
-                Utterance(speakerId: "ch1_speaker_0", startTime: 12, endTime: 18, text: "من آماده‌ام", channel: 1)
+                Utterance(speakerId: "ch1_speaker_0", startTime: 12, endTime: 18, text: "من آماده‌ام", channel: 1),
             ],
             durationSeconds: 1800
         )
@@ -239,7 +250,9 @@ struct MeetingPipelineTests {
         let audioPath = try #require(processed.audioPath)
         #expect(FileManager.default.fileExists(atPath: mdPath))
         #expect(FileManager.default.fileExists(atPath: audioPath))
-        #expect(URL(fileURLWithPath: audioPath).deletingLastPathComponent() == URL(fileURLWithPath: mdPath).deletingLastPathComponent())
+        #expect(
+            URL(fileURLWithPath: audioPath).deletingLastPathComponent()
+                == URL(fileURLWithPath: mdPath).deletingLastPathComponent())
         #expect(hook.lastCommand == "echo exported")
         #expect(hook.lastEnv?["SEDA_MARKDOWN_PATH"] == mdPath)
 

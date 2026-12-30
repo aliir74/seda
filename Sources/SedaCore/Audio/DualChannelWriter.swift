@@ -54,7 +54,7 @@ public final class DualChannelWriter: @unchecked Sendable {
     public static let journalExtension: String = "seda-pcm"
     private static let chunkFrames: Int = 2048
     private static let maxBufferedFrames: Int = 48_000 * 4
-    private static let fsyncIntervalChunks: Int = 45 // ~1.9s at 2048 frames / 48kHz
+    private static let fsyncIntervalChunks: Int = 45  // ~1.9s at 2048 frames / 48kHz
 
     private struct BufferState {
         var left: [Float] = []
@@ -109,7 +109,7 @@ public final class DualChannelWriter: @unchecked Sendable {
             AVFormatIDKey: kAudioFormatMPEG4AAC,
             AVSampleRateKey: Self.sampleRate,
             AVNumberOfChannelsKey: 2,
-            AVEncoderBitRateKey: bitRate
+            AVEncoderBitRateKey: bitRate,
         ]
         let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings)
         input.expectsMediaDataInRealTime = false
@@ -119,12 +119,14 @@ public final class DualChannelWriter: @unchecked Sendable {
         }
         writer.add(input)
 
-        guard let fmt = AVAudioFormat(
-            commonFormat: .pcmFormatFloat32,
-            sampleRate: Self.sampleRate,
-            channels: 2,
-            interleaved: true
-        ) else {
+        guard
+            let fmt = AVAudioFormat(
+                commonFormat: .pcmFormatFloat32,
+                sampleRate: Self.sampleRate,
+                channels: 2,
+                interleaved: true
+            )
+        else {
             throw AudioCaptureError.writerInitializationFailed("Failed to build 48kHz stereo Float32 format")
         }
 
@@ -133,7 +135,8 @@ public final class DualChannelWriter: @unchecked Sendable {
         self.pcmFormat = fmt
 
         guard writer.startWriting() else {
-            throw AudioCaptureError.assetWriterFailed(writer.error?.localizedDescription ?? "Unknown startWriting error")
+            throw AudioCaptureError.assetWriterFailed(
+                writer.error?.localizedDescription ?? "Unknown startWriting error")
         }
     }
 
@@ -153,7 +156,10 @@ public final class DualChannelWriter: @unchecked Sendable {
         let rms = Self.computeRMS(samples)
         let shouldDrain = state.withLock { s -> Bool in
             guard !s.paused, !s.isClosed else { return false }
-            if s.discardLeft { s.discardLeft = false; return false }
+            if s.discardLeft {
+                s.discardLeft = false
+                return false
+            }
             s.left.append(contentsOf: samples)
             if s.left.count > Self.maxBufferedFrames {
                 s.left.removeFirst(s.left.count - Self.maxBufferedFrames)
@@ -171,7 +177,10 @@ public final class DualChannelWriter: @unchecked Sendable {
         let rms = Self.computeRMS(samples)
         let shouldDrain = state.withLock { s -> Bool in
             guard !s.paused, !s.isClosed else { return false }
-            if s.discardRight { s.discardRight = false; return false }
+            if s.discardRight {
+                s.discardRight = false
+                return false
+            }
             s.right.append(contentsOf: samples)
             if s.right.count > Self.maxBufferedFrames {
                 s.right.removeFirst(s.right.count - Self.maxBufferedFrames)
@@ -307,7 +316,10 @@ public final class DualChannelWriter: @unchecked Sendable {
                 sessionStarted = true
             }
 
-            guard let sampleBuffer = makeStereoSampleBuffer(left: chunk.left, right: chunk.right, startFrame: chunk.startFrame) else {
+            guard
+                let sampleBuffer = makeStereoSampleBuffer(
+                    left: chunk.left, right: chunk.right, startFrame: chunk.startFrame)
+            else {
                 continue
             }
 

@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import SedaCore
 
 private struct FailingSTT: STTProvider {
@@ -30,17 +31,21 @@ struct CoreEdgeBranchesTests {
         let proc = [ActiveCallProcess(pid: 99, bundleId: "com.google.Chrome")]
         let event = CalendarEventContext(
             eventId: "e1", accountEmail: "ali@ovou.com", calendarId: "primary",
-            calendarName: "OVOU", title: "Standup", startDate: t0.addingTimeInterval(100), endDate: t0.addingTimeInterval(1900)
+            calendarName: "OVOU", title: "Standup", startDate: t0.addingTimeInterval(100),
+            endDate: t0.addingTimeInterval(1900)
         )
 
         // Ad-hoc prompt then dismiss + snooze
         _ = await detector.tick(now: t0, activeProcesses: proc, calendarEvents: [], config: cfg)
-        let p1 = await detector.tick(now: t0.addingTimeInterval(6), activeProcesses: proc, calendarEvents: [], config: cfg)
+        let p1 = await detector.tick(
+            now: t0.addingTimeInterval(6), activeProcesses: proc, calendarEvents: [], config: cfg)
         #expect(p1 == [.promptAdHocCall(bundleId: "com.google.Chrome")])
         await detector.dismissAdHocPrompt(now: t0.addingTimeInterval(7), snoozeSeconds: 60)
         #expect(await detector.state == .idle)
         // Snoozed -> no prompt
-        #expect(await detector.tick(now: t0.addingTimeInterval(20), activeProcesses: proc, calendarEvents: [], config: cfg).isEmpty)
+        #expect(
+            await detector.tick(now: t0.addingTimeInterval(20), activeProcesses: proc, calendarEvents: [], config: cfg)
+                .isEmpty)
 
         // Ad-hoc prompt -> call ends -> idle
         _ = await detector.tick(now: t0.addingTimeInterval(80), activeProcesses: proc, calendarEvents: [], config: cfg)
@@ -51,7 +56,8 @@ struct CoreEdgeBranchesTests {
         // Ad-hoc prompt -> scheduled event enters window -> upgrades to recordingScheduled
         _ = await detector.tick(now: t0.addingTimeInterval(90), activeProcesses: proc, calendarEvents: [], config: cfg)
         _ = await detector.tick(now: t0.addingTimeInterval(96), activeProcesses: proc, calendarEvents: [], config: cfg)
-        let upgraded = await detector.tick(now: t0.addingTimeInterval(97), activeProcesses: proc, calendarEvents: [event], config: cfg)
+        let upgraded = await detector.tick(
+            now: t0.addingTimeInterval(97), activeProcesses: proc, calendarEvents: [event], config: cfg)
         #expect(upgraded == [.clearPrompt, .startScheduledRecording(event)])
 
         // Manual stop & manual start & acceptAdHoc
@@ -82,8 +88,10 @@ struct CoreEdgeBranchesTests {
         // 1. deleteAfterTranscription deletes unpinned audio
         let audio1 = tmp.appendingPathComponent("a1.m4a")
         try Data("audio1".utf8).write(to: audio1)
-        let p1 = MeetingPipeline(store: store, router: router, sttProvider: SimpleSTT(), llmProviderFactory: { _ in nil })
-        let cfgDelete = SedaConfig(userDisplayName: "Ali", defaultOutputFolder: vault.path, audioRetentionMode: .deleteAfterTranscription)
+        let p1 = MeetingPipeline(
+            store: store, router: router, sttProvider: SimpleSTT(), llmProviderFactory: { _ in nil })
+        let cfgDelete = SedaConfig(
+            userDisplayName: "Ali", defaultOutputFolder: vault.path, audioRetentionMode: .deleteAfterTranscription)
         let m1 = try await p1.processCompletedRecording(
             meeting: MeetingRecord(title: "Delete Test", startedAt: Date()),
             recordedAudioURL: audio1,
@@ -106,7 +114,8 @@ struct CoreEdgeBranchesTests {
         // 3. appSupport retention + retranscribe
         let audio3 = tmp.appendingPathComponent("a3.m4a")
         try Data("audio3".utf8).write(to: audio3)
-        let cfgAppSup = SedaConfig(userDisplayName: "Ali", defaultOutputFolder: vault.path, audioRetentionMode: .appSupport(retentionDays: 30))
+        let cfgAppSup = SedaConfig(
+            userDisplayName: "Ali", defaultOutputFolder: vault.path, audioRetentionMode: .appSupport(retentionDays: 30))
         let m3 = try await p1.processCompletedRecording(
             meeting: MeetingRecord(title: "AppSupport Test", startedAt: Date()),
             recordedAudioURL: audio3,
@@ -119,20 +128,26 @@ struct CoreEdgeBranchesTests {
         // 4. STT failure marks meeting .failed and preserves audio
         let audio4 = tmp.appendingPathComponent("a4.m4a")
         try Data("audio4".utf8).write(to: audio4)
-        let failPipe = MeetingPipeline(store: store, router: router, sttProvider: FailingSTT(), llmProviderFactory: { _ in nil })
+        let failPipe = MeetingPipeline(
+            store: store, router: router, sttProvider: FailingSTT(), llmProviderFactory: { _ in nil })
         let failMeeting = MeetingRecord(title: "Fail Test", startedAt: Date())
         await #expect(throws: Error.self) {
-            _ = try await failPipe.processCompletedRecording(meeting: failMeeting, recordedAudioURL: audio4, config: cfgDelete)
+            _ = try await failPipe.processCompletedRecording(
+                meeting: failMeeting, recordedAudioURL: audio4, config: cfgDelete)
         }
         let savedFailed = try await store.load(id: failMeeting.id)
         #expect(savedFailed?.status == .failed)
         #expect(FileManager.default.fileExists(atPath: audio4.path))
     }
 
-    @Test("AudioRetentionMode Codable, MarkdownExporter BOM/CRLF/missing-markers, VaultRouter subfolder, and error descriptions")
+    @Test(
+        "AudioRetentionMode Codable, MarkdownExporter BOM/CRLF/missing-markers, VaultRouter subfolder, and error descriptions"
+    )
     func miscEdgeCases() throws {
         // AudioRetentionMode Codable all variants
-        let modes: [AudioRetentionMode] = [.nextToTranscript, .appSupport(retentionDays: 14), .deleteAfterTranscription]
+        let modes: [AudioRetentionMode] = [
+            .nextToTranscript, .appSupport(retentionDays: 14), .deleteAfterTranscription,
+        ]
         for mode in modes {
             let data = try JSONEncoder().encode(mode)
             let decoded = try JSONDecoder().decode(AudioRetentionMode.self, from: data)
@@ -143,7 +158,8 @@ struct CoreEdgeBranchesTests {
 
         // VaultRouter subfolder + empty slug + sanitizeFilename
         let router = VaultRouter()
-        let rule = RoutingRule(name: "Sub", outputFolder: "/tmp/v", filenameTemplate: "{{title}}", audioSubfolder: "_attachments")
+        let rule = RoutingRule(
+            name: "Sub", outputFolder: "/tmp/v", filenameTemplate: "{{title}}", audioSubfolder: "_attachments")
         let cfg = SedaConfig(routingRules: [rule], audioRetentionMode: .nextToTranscript)
         let target = router.resolve(meeting: MeetingRecord(title: "A/B:C", startedAt: Date()), config: cfg)
         #expect(target.audioWikilink?.hasPrefix("_attachments/") == true)
@@ -160,16 +176,23 @@ struct CoreEdgeBranchesTests {
             transcript: TranscriptResult(engineName: "scribe", utterances: [], durationSeconds: 3700),
             summaryMarkdown: "- Bullet"
         )
-        let updated = exporter.surgicalUpdate(existingMarkdown: "\u{FEFF}# Pre-existing Agenda\r\n- Item 1\r\n", meeting: m, audioWikilink: nil)
+        let updated = exporter.surgicalUpdate(
+            existingMarkdown: "\u{FEFF}# Pre-existing Agenda\r\n- Item 1\r\n", meeting: m, audioWikilink: nil)
         #expect(updated.contains("# Pre-existing Agenda"))
         #expect(updated.contains("## Summary"))
         #expect(updated.contains("## Transcript"))
 
         // Error descriptions
-        let sttErrors: [STTError] = [.missingAPIKey, .emptyAudio, .unauthorized, .rateLimited(retryAfterSeconds: 5), .apiError(500, "x"), .decodingFailed("y")]
+        let sttErrors: [STTError] = [
+            .missingAPIKey, .emptyAudio, .unauthorized, .rateLimited(retryAfterSeconds: 5), .apiError(500, "x"),
+            .decodingFailed("y"),
+        ]
         for e in sttErrors { #expect(e.errorDescription?.isEmpty == false) }
 
-        let audioErrors: [AudioCaptureError] = [.writerInitializationFailed("a"), .assetWriterFailed("b"), .tapCreationFailed(-1), .aggregateDeviceFailed(-2), .ioProcFailed(-3), .engineAlreadyRunning, .notRecording]
+        let audioErrors: [AudioCaptureError] = [
+            .writerInitializationFailed("a"), .assetWriterFailed("b"), .tapCreationFailed(-1),
+            .aggregateDeviceFailed(-2), .ioProcFailed(-3), .engineAlreadyRunning, .notRecording,
+        ]
         for e in audioErrors { #expect(e.errorDescription?.isEmpty == false) }
 
         #expect(KeychainError.unexpectedStatus(-25300).errorDescription?.contains("-25300") == true)

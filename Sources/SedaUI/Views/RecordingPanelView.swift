@@ -58,8 +58,10 @@ public struct RecordingPanelView: View {
                         }
                     }
 
-                    LevelMeter(level: appState.isPaused ? 0 : appState.levelSnapshot.micRMS, color: SedaTheme.indigoText)
-                    LevelMeter(level: appState.isPaused ? 0 : appState.levelSnapshot.systemRMS, color: SedaTheme.mintText)
+                    LevelMeter(
+                        level: appState.isPaused ? 0 : appState.levelSnapshot.micRMS, color: SedaTheme.indigoText)
+                    LevelMeter(
+                        level: appState.isPaused ? 0 : appState.levelSnapshot.systemRMS, color: SedaTheme.mintText)
                 }
             }
             .frame(width: compact ? 28 : nil, height: compact ? 26 : nil)

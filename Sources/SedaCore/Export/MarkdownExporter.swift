@@ -70,12 +70,16 @@ public struct MarkdownExporter: Sendable {
         // 2. Update summary block if meeting has a summary
         if let summary = meeting.summaryMarkdown?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
             let block = renderSummaryBlock(summary)
-            text = spliceBlock(in: text, startMarker: Self.summaryStart, endMarker: Self.summaryEnd, replacement: block, insertBeforeMarker: Self.transcriptStart)
+            text = spliceBlock(
+                in: text, startMarker: Self.summaryStart, endMarker: Self.summaryEnd, replacement: block,
+                insertBeforeMarker: Self.transcriptStart)
         }
 
         // 3. Update transcript block (preserving all surrounding notes)
         let transcriptBlock = renderTranscriptBlock(meeting: meeting)
-        text = spliceBlock(in: text, startMarker: Self.transcriptStart, endMarker: Self.transcriptEnd, replacement: transcriptBlock, insertBeforeMarker: nil)
+        text = spliceBlock(
+            in: text, startMarker: Self.transcriptStart, endMarker: Self.transcriptEnd, replacement: transcriptBlock,
+            insertBeforeMarker: nil)
 
         if !text.hasSuffix("\n") {
             text.append("\n")
@@ -230,7 +234,8 @@ public struct MarkdownExporter: Sendable {
         insertBeforeMarker: String?
     ) -> String {
         if let startRange = text.range(of: startMarker),
-           let endRange = text.range(of: endMarker, range: startRange.upperBound..<text.endIndex) {
+            let endRange = text.range(of: endMarker, range: startRange.upperBound..<text.endIndex)
+        {
             var copy = text
             copy.replaceSubrange(startRange.lowerBound..<endRange.upperBound, with: replacement)
             return copy
@@ -248,7 +253,8 @@ public struct MarkdownExporter: Sendable {
     }
 
     private func yamlQuote(_ value: String) -> String {
-        let escaped = value
+        let escaped =
+            value
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
             .replacingOccurrences(of: "\n", with: " ")

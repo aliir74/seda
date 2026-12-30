@@ -14,13 +14,13 @@ final class MeetingReminder {
             expired: expired,
             record: { [weak state] in state?.acceptScheduledPrompt(eventId: event.eventId) },
             dismiss: { [weak state, weak self] in
-                if expired { self?.dismiss() }
-                else { state?.declineScheduledPrompt(eventId: event.eventId) }
+                if expired { self?.dismiss() } else { state?.declineScheduledPrompt(eventId: event.eventId) }
             }
         )
         let host = ReminderHost(rootView: view)
-        let panel = NSPanel(contentRect: NSRect(origin: .zero, size: host.fittingSize),
-                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let panel = NSPanel(
+            contentRect: NSRect(origin: .zero, size: host.fittingSize),
+            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.contentView = host
         panel.backgroundColor = .clear
         panel.isOpaque = false

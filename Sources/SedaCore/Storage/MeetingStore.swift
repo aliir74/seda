@@ -53,7 +53,8 @@ public actor MeetingStore {
         var records: [MeetingRecord] = []
         for file in files {
             if let data = try? Data(contentsOf: file),
-               let record = try? decoder.decode(MeetingRecord.self, from: data) {
+                let record = try? decoder.decode(MeetingRecord.self, from: data)
+            {
                 records.append(record)
             }
         }
@@ -66,17 +67,18 @@ public actor MeetingStore {
         guard let meeting = try load(id: id) else { return nil }
         guard meeting.audioPath != nil || meeting.markdownPath != nil else { return meeting }
         let shared = try listAll().contains { other in
-            other.id != id && (
-                (meeting.audioPath != nil && other.audioPath == meeting.audioPath) ||
-                (meeting.markdownPath != nil && other.markdownPath == meeting.markdownPath)
-            )
+            other.id != id
+                && ((meeting.audioPath != nil && other.audioPath == meeting.audioPath)
+                    || (meeting.markdownPath != nil && other.markdownPath == meeting.markdownPath))
         }
         guard !shared else { throw RecordingUpdateError.sharedFiles }
         return meeting
     }
 
     /// Renames `speakerId` and, unless `onlyThisId`, every other ID shown as the same person.
-    public func updateSpeaker(meetingId: UUID, speakerId: String, newName: String, onlyThisId: Bool = false) throws -> MeetingRecord? {
+    public func updateSpeaker(meetingId: UUID, speakerId: String, newName: String, onlyThisId: Bool = false) throws
+        -> MeetingRecord?
+    {
         guard var meeting = try loadForEditing(id: meetingId) else { return nil }
         meeting.renameSpeakerGroup(containing: speakerId, to: newName, onlyThisId: onlyThisId)
         try save(meeting)

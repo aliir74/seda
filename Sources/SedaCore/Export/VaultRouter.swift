@@ -32,15 +32,17 @@ public struct ResolvedExportTarget: Sendable, Equatable {
             let link = audio.flatMap { url in
                 url.path.hasPrefix(prefix) ? String(url.path.dropFirst(prefix.count)) : nil
             }
-            return Self(markdownURL: note, audioTargetURL: audio, audioWikilink: link,
-                        generateSummary: generateSummary, matchedRuleName: matchedRuleName)
+            return Self(
+                markdownURL: note, audioTargetURL: audio, audioWikilink: link,
+                generateSummary: generateSummary, matchedRuleName: matchedRuleName)
         }
         var candidate = self
         var take = 1
         while true {
-            let audioTaken = candidate.audioTargetURL.map {
-                $0.path != record.audioPath && fm.fileExists(atPath: $0.path)
-            } ?? false
+            let audioTaken =
+                candidate.audioTargetURL.map {
+                    $0.path != record.audioPath && fm.fileExists(atPath: $0.path)
+                } ?? false
             let note = candidate.markdownURL
             if !audioTaken {
                 if !fm.fileExists(atPath: note.path) { return candidate }
@@ -58,9 +60,10 @@ public struct ResolvedExportTarget: Sendable, Equatable {
         let audioName = note.deletingPathExtension().lastPathComponent + ".m4a"
         let audio = audioTargetURL?.deletingLastPathComponent().appendingPathComponent(audioName)
         let link = audioWikilink.map { ($0 as NSString).deletingLastPathComponent }
-        return Self(markdownURL: note, audioTargetURL: audio,
-                    audioWikilink: (link as NSString?)?.appendingPathComponent(audioName),
-                    generateSummary: generateSummary, matchedRuleName: matchedRuleName)
+        return Self(
+            markdownURL: note, audioTargetURL: audio,
+            audioWikilink: (link as NSString?)?.appendingPathComponent(audioName),
+            generateSummary: generateSummary, matchedRuleName: matchedRuleName)
     }
 }
 
@@ -76,9 +79,12 @@ public struct VaultRouter: Sendable {
         }
     }
 
-    public func resolve(meeting: MeetingRecord, config: SedaConfig, timeZone: TimeZone = .current) -> ResolvedExportTarget {
+    public func resolve(meeting: MeetingRecord, config: SedaConfig, timeZone: TimeZone = .current)
+        -> ResolvedExportTarget
+    {
         let matchedRule = matchRule(meeting: meeting, rules: config.routingRules)
-        let folderPath = matchedRule?.outputFolder.nilIfBlank ?? config.defaultOutputFolder.nilIfBlank ?? NSTemporaryDirectory()
+        let folderPath =
+            matchedRule?.outputFolder.nilIfBlank ?? config.defaultOutputFolder.nilIfBlank ?? NSTemporaryDirectory()
         let folderURL = URL(fileURLWithPath: (folderPath as NSString).expandingTildeInPath, isDirectory: true)
         let template = matchedRule?.filenameTemplate.nilIfBlank ?? config.defaultFilenameTemplate
         let filename = renderFilename(template: template, meeting: meeting, timeZone: timeZone)
@@ -133,13 +139,15 @@ public struct VaultRouter: Sendable {
     private func ruleMatches(_ rule: RoutingRule, meeting: MeetingRecord) -> Bool {
         if let account = rule.accountEmail?.nilIfBlank {
             guard let eventAccount = meeting.calendarEvent?.accountEmail,
-                  eventAccount.caseInsensitiveCompare(account) == .orderedSame else {
+                eventAccount.caseInsensitiveCompare(account) == .orderedSame
+            else {
                 return false
             }
         }
         if let calId = rule.calendarId?.nilIfBlank {
             guard let eventCal = meeting.calendarEvent?.calendarId,
-                  eventCal.caseInsensitiveCompare(calId) == .orderedSame else {
+                eventCal.caseInsensitiveCompare(calId) == .orderedSame
+            else {
                 return false
             }
         }
@@ -165,7 +173,8 @@ public struct VaultRouter: Sendable {
         let slug = Self.slugify(meeting.title)
         let safeTitle = Self.sanitizeFilename(meeting.title)
 
-        var rendered = template
+        var rendered =
+            template
             .replacingOccurrences(of: "{{date}}", with: dateStr)
             .replacingOccurrences(of: "{{slug}}", with: slug)
             .replacingOccurrences(of: "{{title}}", with: safeTitle)
@@ -201,8 +210,8 @@ public struct VaultRouter: Sendable {
     }
 }
 
-private extension String {
-    var nilIfBlank: String? {
+extension String {
+    fileprivate var nilIfBlank: String? {
         let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }

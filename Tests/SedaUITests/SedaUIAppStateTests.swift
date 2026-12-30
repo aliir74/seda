@@ -1,14 +1,17 @@
 import Foundation
 import SedaCore
-@testable import SedaUI
 import Testing
+
+@testable import SedaUI
 
 private struct StubSTT: STTProvider {
     let engineName = "stub-scribe"
     func transcribe(audioURL: URL, hints: TranscriptionHints) async throws -> TranscriptResult {
         TranscriptResult(
             engineName: engineName,
-            utterances: [Utterance(speakerId: "ch0_local", startTime: 1, endTime: 4, text: "Test utterance", channel: 0)],
+            utterances: [
+                Utterance(speakerId: "ch0_local", startTime: 1, endTime: 4, text: "Test utterance", channel: 0)
+            ],
             durationSeconds: 10
         )
     }
@@ -21,7 +24,8 @@ private actor MockAudioCapture: AudioCapturing {
 
     func startRecording(to outputURL: URL) async throws {
         if shouldFailStart { throw AudioCaptureError.engineAlreadyRunning }
-        try FileManager.default.createDirectory(at: outputURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: outputURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("mock-m4a".utf8).write(to: outputURL)
         lastOutputURL = outputURL
         isRecording = true
@@ -46,14 +50,22 @@ private final class StubCalHTTP: HTTPClient, @unchecked Sendable {
         let url = request.url!.absoluteString
         if url.contains("oauth2.googleapis.com/token") {
             if invalidGrant {
-                return (Data(#"{"error":"invalid_grant"}"#.utf8), HTTPURLResponse(url: request.url!, statusCode: 400, httpVersion: nil, headerFields: nil)!)
+                return (
+                    Data(#"{"error":"invalid_grant"}"#.utf8),
+                    HTTPURLResponse(url: request.url!, statusCode: 400, httpVersion: nil, headerFields: nil)!
+                )
             }
-            return (Data(#"{"access_token":"tok","expires_in":3600}"#.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            return (
+                Data(#"{"access_token":"tok","expires_in":3600}"#.utf8),
+                HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            )
         }
         let body = """
-        {"summary":"OVOU","items":[{"id":"e1","summary":"Live Sync","start":{"dateTime":"2026-12-08T18:00:00Z"},"end":{"dateTime":"2026-12-08T18:30:00Z"}}]}
-        """
-        return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            {"summary":"OVOU","items":[{"id":"e1","summary":"Live Sync","start":{"dateTime":"2026-12-08T18:00:00Z"},"end":{"dateTime":"2026-12-08T18:30:00Z"}}]}
+            """
+        return (
+            Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        )
     }
     func upload(for request: URLRequest, fromFile fileURL: URL) async throws -> (Data, HTTPURLResponse) {
         try await data(for: request)
@@ -84,7 +96,7 @@ struct SedaUIAppStateTests {
 
         let secrets = InMemorySecretStore(initial: [
             .googleClientSecret: "sec",
-            .googleRefreshToken(accountEmail: "ali@ovou.com"): "ref"
+            .googleRefreshToken(accountEmail: "ali@ovou.com"): "ref",
         ])
         let store = MeetingStore(baseDirectory: tmp.appendingPathComponent("store"))
         let cfgMgr = ConfigManager(configURL: tmp.appendingPathComponent("config.json"))
@@ -199,8 +211,12 @@ struct SedaUIAppStateTests {
 
         // Upcoming event selection
         let now = Date()
-        let past = CalendarEventContext(eventId: "p", accountEmail: "a@b.com", calendarId: "primary", calendarName: "OVOU", title: "Past", startDate: now.addingTimeInterval(-7200), endDate: now.addingTimeInterval(-3600))
-        let future = CalendarEventContext(eventId: "f", accountEmail: "a@b.com", calendarId: "primary", calendarName: "OVOU", title: "Next", startDate: now.addingTimeInterval(600), endDate: now.addingTimeInterval(2400))
+        let past = CalendarEventContext(
+            eventId: "p", accountEmail: "a@b.com", calendarId: "primary", calendarName: "OVOU", title: "Past",
+            startDate: now.addingTimeInterval(-7200), endDate: now.addingTimeInterval(-3600))
+        let future = CalendarEventContext(
+            eventId: "f", accountEmail: "a@b.com", calendarId: "primary", calendarName: "OVOU", title: "Next",
+            startDate: now.addingTimeInterval(600), endDate: now.addingTimeInterval(2400))
         state.upcomingEvents = [past, future]
         #expect(state.nextUpcomingEvent?.eventId == "f")
 
@@ -291,7 +307,8 @@ struct SedaUIAppStateTests {
         // On: the processed meeting (with its exported note) goes to the launcher once.
         let launcher = MockAutomationLauncher()
         let onState = makeState(launcher)
-        onState.config.automation = MeetingAutomationSettings(enabled: true, target: .t3Code, prompt: "/finish-meeting {{transcript_path}}")
+        onState.config.automation = MeetingAutomationSettings(
+            enabled: true, target: .t3Code, prompt: "/finish-meeting {{transcript_path}}")
         await onState.beginCapture(title: "1-1 Reza", event: nil)
         await onState.endCaptureAndProcess()
         #expect(launcher.launched.count == 1)
@@ -300,7 +317,8 @@ struct SedaUIAppStateTests {
         #expect(onState.statusBannerMessage == nil)
 
         // Launch failure surfaces in the banner.
-        let broken = MockAutomationLauncher(failure: MeetingAutomationError.commandFailed(exitCode: 127, message: "not found"))
+        let broken = MockAutomationLauncher(
+            failure: MeetingAutomationError.commandFailed(exitCode: 127, message: "not found"))
         let failState = makeState(broken)
         failState.config.automation = MeetingAutomationSettings(enabled: true, target: .codex)
         await failState.beginCapture(title: "Sync", event: nil)

@@ -109,7 +109,7 @@ public protocol MeetingAutomationLaunching: Sendable {
 public enum MeetingAutomationBuilder {
     static let placeholders = [
         "{{transcript_path}}", "{{audio_path}}", "{{title}}", "{{date}}",
-        "{{attendees}}", "{{calendar}}", "{{meeting_id}}"
+        "{{attendees}}", "{{calendar}}", "{{meeting_id}}",
     ]
 
     /// The custom prompt stays first and verbatim (a slash command only works at the start).
@@ -132,7 +132,7 @@ public enum MeetingAutomationBuilder {
             "Date: \(values["{{date}}"] ?? "")",
             "Transcript note: \(values["{{transcript_path}}"] ?? "")",
             "Audio: \(values["{{audio_path}}"] ?? "")",
-            "Attendees: \(values["{{attendees}}"] ?? "")"
+            "Attendees: \(values["{{attendees}}"] ?? "")",
         ].joined(separator: "\n")
         return text.isEmpty ? block : text + "\n\n" + block
     }
@@ -158,7 +158,7 @@ public enum MeetingAutomationBuilder {
             "{{date}}": formatter.string(from: meeting.startedAt),
             "{{attendees}}": names.joined(separator: ", "),
             "{{calendar}}": meeting.calendarEvent?.calendarName ?? "",
-            "{{meeting_id}}": meeting.id.uuidString
+            "{{meeting_id}}": meeting.id.uuidString,
         ]
     }
 
@@ -210,12 +210,15 @@ public struct MeetingAutomationLauncher: MeetingAutomationLaunching {
         self.timeZone = timeZone
     }
 
-    public func launch(meeting: MeetingRecord, settings: MeetingAutomationSettings) async throws -> MeetingAutomationResult {
+    public func launch(meeting: MeetingRecord, settings: MeetingAutomationSettings) async throws
+        -> MeetingAutomationResult
+    {
         guard let markdownPath = meeting.markdownPath, !markdownPath.isEmpty else {
             throw MeetingAutomationError.noExportedNote
         }
         let configured = settings.workingDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cwd = configured.isEmpty
+        let cwd =
+            configured.isEmpty
             ? URL(fileURLWithPath: markdownPath).deletingLastPathComponent().path
             : MeetingAutomationBuilder.expandedPath(configured)
 
@@ -234,12 +237,13 @@ public struct MeetingAutomationLauncher: MeetingAutomationLaunching {
             "SEDA_MARKDOWN_PATH": markdownPath,
             "SEDA_AUDIO_PATH": meeting.audioPath ?? "",
             "SEDA_MEETING_ID": meeting.id.uuidString,
-            "SEDA_TITLE": meeting.title
+            "SEDA_TITLE": meeting.title,
         ]
 
         let shellCommand: String
         if settings.target.opensTerminal {
-            let scriptURL = workDirectory.appendingPathComponent("\(meeting.id.uuidString)-\(settings.target.rawValue).command")
+            let scriptURL = workDirectory.appendingPathComponent(
+                "\(meeting.id.uuidString)-\(settings.target.rawValue).command")
             let script = MeetingAutomationBuilder.terminalScript(command: command, workingDirectory: cwd)
             try Data(script.utf8).write(to: scriptURL, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scriptURL.path)

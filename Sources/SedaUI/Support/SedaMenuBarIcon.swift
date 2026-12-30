@@ -10,7 +10,7 @@ public enum SedaMenuBarIcon {
     static let outerRadius: CGFloat = 7.6
     static let dotRadius: CGFloat = 2.4
     static let lineWidth: CGFloat = 1.6
-    static let recordingDot = NSColor(srgbRed: 0.91, green: 0.263, blue: 0.498, alpha: 1) // SedaTheme.pink
+    static let recordingDot = NSColor(srgbRed: 0.91, green: 0.263, blue: 0.498, alpha: 1)  // SedaTheme.pink
 
     /// Idle: a template image, so macOS tints it for the menu bar.
     /// Recording: the dot turns pink. The arcs use `labelColor`, which the drawing handler resolves
@@ -38,9 +38,11 @@ public enum SedaMenuBarIcon {
             }
         }
         (recording ? recordingDot : ink).setFill()
-        NSBezierPath(ovalIn: NSRect(
-            x: center.x - dotRadius, y: center.y - dotRadius,
-            width: dotRadius * 2, height: dotRadius * 2
-        )).fill()
+        NSBezierPath(
+            ovalIn: NSRect(
+                x: center.x - dotRadius, y: center.y - dotRadius,
+                width: dotRadius * 2, height: dotRadius * 2
+            )
+        ).fill()
     }
 }

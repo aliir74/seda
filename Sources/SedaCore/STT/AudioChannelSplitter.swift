@@ -40,7 +40,7 @@ public struct AudioChannelSplitter: AudioSplitting {
             AVLinearPCMIsFloatKey: true,
             AVLinearPCMIsNonInterleaved: false,
             AVNumberOfChannelsKey: 2,
-            AVSampleRateKey: sampleRate
+            AVSampleRateKey: sampleRate,
         ]
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: outputSettings)
         reader.add(output)
@@ -57,8 +57,12 @@ public struct AudioChannelSplitter: AudioSplitting {
             guard let block = CMSampleBufferGetDataBuffer(sb) else { continue }
             var length = 0
             var dataPtr: UnsafeMutablePointer<Int8>?
-            guard CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &length, dataPointerOut: &dataPtr) == kCMBlockBufferNoErr,
-                  let dataPtr else { continue }
+            guard
+                CMBlockBufferGetDataPointer(
+                    block, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &length, dataPointerOut: &dataPtr)
+                    == kCMBlockBufferNoErr,
+                let dataPtr
+            else { continue }
             let count = length / MemoryLayout<Float>.size
             let floats = dataPtr.withMemoryRebound(to: Float.self, capacity: count) {
                 Array(UnsafeBufferPointer(start: $0, count: count))
@@ -73,7 +77,8 @@ public struct AudioChannelSplitter: AudioSplitting {
             }
         }
 
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("seda-split-\(UUID().uuidString)", isDirectory: true)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "seda-split-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
 
         let leftRMS = leftSamples.isEmpty ? 0 : Float(sqrt(leftEnergy / Double(leftSamples.count)))
@@ -102,7 +107,7 @@ public struct AudioChannelSplitter: AudioSplitting {
             AVFormatIDKey: kAudioFormatMPEG4AAC,
             AVSampleRateKey: sampleRate,
             AVNumberOfChannelsKey: 1,
-            AVEncoderBitRateKey: 64_000
+            AVEncoderBitRateKey: 64_000,
         ]
         let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings)
         input.expectsMediaDataInRealTime = false
@@ -110,10 +115,13 @@ public struct AudioChannelSplitter: AudioSplitting {
         writer.startWriting()
         writer.startSession(atSourceTime: .zero)
 
-        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false)!
+        let format = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false)!
         var asbd = format.streamDescription.pointee
         var fmtDesc: CMAudioFormatDescription?
-        CMAudioFormatDescriptionCreate(allocator: kCFAllocatorDefault, asbd: &asbd, layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &fmtDesc)
+        CMAudioFormatDescriptionCreate(
+            allocator: kCFAllocatorDefault, asbd: &asbd, layoutSize: 0, layout: nil, magicCookieSize: 0,
+            magicCookie: nil, extensions: nil, formatDescriptionOut: &fmtDesc)
         guard let fmtDesc else { throw STTError.emptyAudio }
 
         let chunkSize = 4096
@@ -137,7 +145,8 @@ public struct AudioChannelSplitter: AudioSplitting {
             )
             guard let blockBuffer else { continue }
             slice.withUnsafeBytes { raw in
-                _ = CMBlockBufferReplaceDataBytes(with: raw.baseAddress!, blockBuffer: blockBuffer, offsetIntoDestination: 0, dataLength: byteCount)
+                _ = CMBlockBufferReplaceDataBytes(
+                    with: raw.baseAddress!, blockBuffer: blockBuffer, offsetIntoDestination: 0, dataLength: byteCount)
             }
 
             var sb: CMSampleBuffer?

@@ -1,9 +1,10 @@
 import AppKit
 import Foundation
 import SedaCore
-@testable import SedaUI
 import SwiftUI
 import Testing
+
+@testable import SedaUI
 
 /// Guards for the Light / Dark / System theme.
 ///
@@ -19,7 +20,10 @@ struct ThemeAppearanceTests {
         func base() -> AppState {
             let s = AppState(isDemoMode: true)
             s.upcomingEvents = [
-                CalendarEventContext(eventId: "u1", accountEmail: "demo@example.com", calendarId: "primary", calendarName: "Work", title: "Design Review", startDate: now.addingTimeInterval(300), endDate: now.addingTimeInterval(2100))
+                CalendarEventContext(
+                    eventId: "u1", accountEmail: "demo@example.com", calendarId: "primary", calendarName: "Work",
+                    title: "Design Review", startDate: now.addingTimeInterval(300),
+                    endDate: now.addingTimeInterval(2100))
             ]
             return s
         }
@@ -30,29 +34,40 @@ struct ThemeAppearanceTests {
         let recording = base()
         recording.isRecording = true
         recording.activeMeetingTitle = "Eng Daily"
-        recording.levelSnapshot = AudioLevelSnapshot(micRMS: 0.2, systemRMS: 0.1, durationSeconds: 229, possibleSystemAudioPermissionDenied: true)
+        recording.levelSnapshot = AudioLevelSnapshot(
+            micRMS: 0.2, systemRMS: 0.1, durationSeconds: 229, possibleSystemAudioPermissionDenied: true)
         let adHoc = base()
         adHoc.adHocPromptBundleId = "com.google.Chrome"
         let scheduled = base()
-        scheduled.scheduledPromptEvent = CalendarEventContext(eventId: "p1", accountEmail: "demo@example.com", calendarId: "primary", calendarName: "Work", title: "Design Review", startDate: now.addingTimeInterval(60), endDate: now.addingTimeInterval(1860))
+        scheduled.scheduledPromptEvent = CalendarEventContext(
+            eventId: "p1", accountEmail: "demo@example.com", calendarId: "primary", calendarName: "Work",
+            title: "Design Review", startDate: now.addingTimeInterval(60), endDate: now.addingTimeInterval(1860))
         let statuses = base()
         statuses.statusBannerMessage = "Test banner"
         statuses.meetings = [
             MeetingRecord(title: "Rec", startedAt: now, status: .recording),
             MeetingRecord(title: "Trans", startedAt: now, status: .transcribing),
             MeetingRecord(title: "Fail", startedAt: now, status: .failed, lastError: "API 401"),
-            MeetingRecord(title: "Synced", startedAt: now, status: .synced)
+            MeetingRecord(title: "Synced", startedAt: now, status: .synced),
         ]
-        return [("idle", idle), ("empty", empty), ("recording", recording), ("adhoc", adHoc), ("scheduled-prompt", scheduled), ("statuses", statuses)]
+        return [
+            ("idle", idle), ("empty", empty), ("recording", recording), ("adhoc", adHoc),
+            ("scheduled-prompt", scheduled), ("statuses", statuses),
+        ]
     }
 
     @MainActor
     @Test("MenuBarPopoverView follows the theme in every state")
     func popoverFollowsTheme() throws {
-        try Self.expectFollowsTheme(MeetingReminderView(title: "Design Review", record: {}, dismiss: {}), size: NSSize(width: 340, height: 132), name: "meeting-reminder")
-        try Self.expectFollowsTheme(MeetingReminderView(title: "Design Review", expired: true, record: {}, dismiss: {}), size: NSSize(width: 340, height: 132), name: "expired-reminder")
+        try Self.expectFollowsTheme(
+            MeetingReminderView(title: "Design Review", record: {}, dismiss: {}), size: NSSize(width: 340, height: 132),
+            name: "meeting-reminder")
+        try Self.expectFollowsTheme(
+            MeetingReminderView(title: "Design Review", expired: true, record: {}, dismiss: {}),
+            size: NSSize(width: 340, height: 132), name: "expired-reminder")
         for (name, state) in Self.popoverStates() {
-            try Self.expectFollowsTheme(MenuBarPopoverView(appState: state), size: NSSize(width: 296, height: 420), name: "popover-\(name)")
+            try Self.expectFollowsTheme(
+                MenuBarPopoverView(appState: state), size: NSSize(width: 296, height: 420), name: "popover-\(name)")
         }
     }
 
@@ -60,8 +75,9 @@ struct ThemeAppearanceTests {
     @Test("Permissions follows the theme")
     func permissionsFollowTheme() throws {
         let state = AppState(isDemoMode: true)
-        try Self.expectFollowsTheme(PermissionsView(appState: state), size: NSSize(width: 740, height: 500),
-                                    name: "permissions", fillsBackground: true)
+        try Self.expectFollowsTheme(
+            PermissionsView(appState: state), size: NSSize(width: 740, height: 500),
+            name: "permissions", fillsBackground: true)
     }
 
     @MainActor
@@ -72,9 +88,13 @@ struct ThemeAppearanceTests {
         state.activeMeetingTitle = "Eng Daily"
         state.levelSnapshot = AudioLevelSnapshot(micRMS: 0.2, systemRMS: 0.05, durationSeconds: 229)
         // Rendered without the window-background fill so the pill's own fill is measured.
-        try Self.expectFollowsTheme(RecordingPanelView(appState: state, animatesPulse: false), size: NSSize(width: 300, height: 40), name: "recording-panel")
+        try Self.expectFollowsTheme(
+            RecordingPanelView(appState: state, animatesPulse: false), size: NSSize(width: 300, height: 40),
+            name: "recording-panel")
         state.scheduledEndPassed = true
-        try Self.expectFollowsTheme(RecordingPanelView(appState: state, animatesPulse: false), size: NSSize(width: 380, height: 40), name: "recording-panel-meeting-over")
+        try Self.expectFollowsTheme(
+            RecordingPanelView(appState: state, animatesPulse: false), size: NSSize(width: 380, height: 40),
+            name: "recording-panel-meeting-over")
     }
 
     @MainActor
@@ -85,10 +105,12 @@ struct ThemeAppearanceTests {
                 TranscriptView(meeting: meeting, onSeek: { _ in }, onRenameSpeaker: { _, _ in }),
                 size: NSSize(width: 500, height: 300),
                 name: "transcript-\(meeting.title)",
-                fillsBackground: true // transparent view; drawn on the Inspector's window background
+                fillsBackground: true  // transparent view; drawn on the Inspector's window background
             )
         }
-        try Self.expectFollowsTheme(ReviewWindowView(appState: AppState(isDemoMode: true)), size: NSSize(width: 960, height: 620), name: "review")
+        try Self.expectFollowsTheme(
+            ReviewWindowView(appState: AppState(isDemoMode: true)), size: NSSize(width: 960, height: 620),
+            name: "review")
     }
 
     @MainActor
@@ -99,10 +121,10 @@ struct ThemeAppearanceTests {
             ("textMuted", SedaTheme.textMuted), ("indigoText", SedaTheme.indigoText),
             ("mintText", SedaTheme.mintText), ("pinkText", SedaTheme.pinkText),
             ("amberText", SedaTheme.amberText), ("purpleText", SedaTheme.purpleText),
-            ("cyanText", SedaTheme.cyanText), ("dangerText", SedaTheme.dangerText)
+            ("cyanText", SedaTheme.cyanText), ("dangerText", SedaTheme.dangerText),
         ]
         let backgrounds: [(String, Color)] = [
-            ("windowBackground", SedaTheme.windowBackground), ("popoverBackground", SedaTheme.popoverBackground)
+            ("windowBackground", SedaTheme.windowBackground), ("popoverBackground", SedaTheme.popoverBackground),
         ]
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             for (bgName, bg) in backgrounds {
@@ -110,7 +132,9 @@ struct ThemeAppearanceTests {
                 for (name, color) in texts {
                     let fgLum = try Self.luminance(of: color, on: bg, appearance: appearance)
                     let ratio = (max(fgLum, bgLum) + 0.05) / (min(fgLum, bgLum) + 0.05)
-                    #expect(ratio >= 4.5, "\(name) on \(bgName) in \(appearance.rawValue): \(String(format: "%.2f", ratio)):1")
+                    #expect(
+                        ratio >= 4.5,
+                        "\(name) on \(bgName) in \(appearance.rawValue): \(String(format: "%.2f", ratio)):1")
                 }
             }
         }
@@ -141,15 +165,22 @@ struct ThemeAppearanceTests {
     /// The Light render must be light, the Dark render dark. A view that ignores the
     /// theme (pinned color scheme, hard-coded fill) renders the same in both and fails.
     @MainActor
-    static func expectFollowsTheme<V: View>(_ view: V, size: NSSize, name: String, fillsBackground: Bool = false) throws {
-        let light = try #require(SedaSnapshotRenderer.renderBitmap(view, size: size, windowAppearance: .aqua, fillsBackground: fillsBackground))
-        let dark = try #require(SedaSnapshotRenderer.renderBitmap(view, size: size, windowAppearance: .darkAqua, fillsBackground: fillsBackground))
+    static func expectFollowsTheme<V: View>(_ view: V, size: NSSize, name: String, fillsBackground: Bool = false) throws
+    {
+        let light = try #require(
+            SedaSnapshotRenderer.renderBitmap(
+                view, size: size, windowAppearance: .aqua, fillsBackground: fillsBackground))
+        let dark = try #require(
+            SedaSnapshotRenderer.renderBitmap(
+                view, size: size, windowAppearance: .darkAqua, fillsBackground: fillsBackground))
         let lightLum = meanLuminance(light)
         let darkLum = meanLuminance(dark)
         if let dir = ProcessInfo.processInfo.environment["SEDA_THEME_RENDER_DIR"] {
             let url = URL(fileURLWithPath: dir)
-            try? light.representation(using: .png, properties: [:])?.write(to: url.appendingPathComponent("\(name)-light.png"))
-            try? dark.representation(using: .png, properties: [:])?.write(to: url.appendingPathComponent("\(name)-dark.png"))
+            try? light.representation(using: .png, properties: [:])?.write(
+                to: url.appendingPathComponent("\(name)-light.png"))
+            try? dark.representation(using: .png, properties: [:])?.write(
+                to: url.appendingPathComponent("\(name)-dark.png"))
         }
         #expect(lightLum > 0.7, "\(name): Light theme render is too dark (mean luminance \(lightLum)).")
         #expect(darkLum < 0.3, "\(name): Dark theme render is too light (mean luminance \(darkLum)).")
@@ -171,8 +202,12 @@ struct ThemeAppearanceTests {
     /// Renders `color` over `background` in `appearance` and returns the composite's luminance.
     @MainActor
     static func luminance(of color: Color, on background: Color, appearance: NSAppearance.Name) throws -> Double {
-        let swatch = ZStack { background; color }
-        let rep = try #require(SedaSnapshotRenderer.renderBitmap(swatch, size: NSSize(width: 8, height: 8), windowAppearance: appearance))
+        let swatch = ZStack {
+            background
+            color
+        }
+        let rep = try #require(
+            SedaSnapshotRenderer.renderBitmap(swatch, size: NSSize(width: 8, height: 8), windowAppearance: appearance))
         let c = try #require(rep.colorAt(x: 4, y: 4)?.usingColorSpace(.sRGB))
         return relativeLuminance(c)
     }

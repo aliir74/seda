@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import SedaCore
 
 private final class StubHTTP: HTTPClient, @unchecked Sendable {
@@ -98,13 +99,21 @@ struct LLMProviderAndSummarizerTests {
         let secrets = InMemorySecretStore(initial: [
             .llmAPIKey(.anthropic): "ak",
             .llmAPIKey(.openAI): "ok",
-            .llmAPIKey(.gemini): "gk"
+            .llmAPIKey(.gemini): "gk",
         ])
 
-        #expect(try LLMProviderFactory.make(settings: LLMSettings(provider: .anthropic), secrets: secrets) is AnthropicLLMProvider)
-        #expect(try LLMProviderFactory.make(settings: LLMSettings(provider: .openAI), secrets: secrets) is OpenAICompatibleLLMProvider)
-        #expect(try LLMProviderFactory.make(settings: LLMSettings(provider: .gemini), secrets: secrets) is GeminiLLMProvider)
-        #expect(try LLMProviderFactory.make(settings: LLMSettings(provider: .anthropic), secrets: InMemorySecretStore()) == nil)
+        #expect(
+            try LLMProviderFactory.make(settings: LLMSettings(provider: .anthropic), secrets: secrets)
+                is AnthropicLLMProvider)
+        #expect(
+            try LLMProviderFactory.make(settings: LLMSettings(provider: .openAI), secrets: secrets)
+                is OpenAICompatibleLLMProvider)
+        #expect(
+            try LLMProviderFactory.make(settings: LLMSettings(provider: .gemini), secrets: secrets) is GeminiLLMProvider
+        )
+        #expect(
+            try LLMProviderFactory.make(settings: LLMSettings(provider: .anthropic), secrets: InMemorySecretStore())
+                == nil)
 
         // Error descriptions
         #expect(LLMError.missingAPIKey(.anthropic).errorDescription?.contains("anthropic") == true)
@@ -124,10 +133,14 @@ struct LLMProviderAndSummarizerTests {
             startedAt: Date(),
             transcript: TranscriptResult(
                 engineName: "scribe",
-                utterances: [Utterance(speakerId: "ch0_local", startTime: 0, endTime: 5, text: "We shipped v1", channel: 0)],
+                utterances: [
+                    Utterance(speakerId: "ch0_local", startTime: 0, endTime: 5, text: "We shipped v1", channel: 0)
+                ],
                 durationSeconds: 5
             ),
-            speakerMappings: [SpeakerMapping(speakerId: "ch0_local", displayName: "Ali", confidence: 1, source: .deterministic)]
+            speakerMappings: [
+                SpeakerMapping(speakerId: "ch0_local", displayName: "Ali", confidence: 1, source: .deterministic)
+            ]
         )
         let summary = try await MeetingSummarizer().summarize(meeting: fullMeeting, llm: llm)
         #expect(summary.contains("Shipped v1"))

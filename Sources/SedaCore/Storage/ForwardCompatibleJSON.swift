@@ -16,12 +16,12 @@ public enum ForwardCompatibleJSON {
         knownKeys: Set<String>
     ) throws -> Data {
         guard let existingData = try? Data(contentsOf: url),
-              let existing = try? JSONSerialization.jsonObject(with: existingData) as? [String: Any]
+            let existing = try? JSONSerialization.jsonObject(with: existingData) as? [String: Any]
         else { return encoded }
 
         let unknown = existing.filter { !knownKeys.contains($0.key) }
         guard !unknown.isEmpty,
-              var merged = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+            var merged = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
         else { return encoded }
 
         for (key, value) in unknown where merged[key] == nil {

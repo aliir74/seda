@@ -77,7 +77,8 @@ public struct SettingsView: View {
                 }
             }
             .onChange(of: appState.config.scheduledMeetingStart) { _, _ in appState.saveConfig() }
-            .help("Ask me: a notification with Start recording and Don't record. Start recording: record without asking.")
+            .help(
+                "Ask me: a notification with Start recording and Don't record. Start recording: record without asking.")
 
             Toggle("Show 1-click prompt for ad-hoc calls", isOn: $appState.config.promptAdHocCalls)
                 .onChange(of: appState.config.promptAdHocCalls) { _, _ in appState.saveConfig() }
@@ -104,9 +105,11 @@ public struct SettingsView: View {
                         appState.saveSecret(val, for: .googleClientSecret)
                     }
 
-                Text("Set Google Cloud OAuth consent screen to \"In production\" to avoid 7-day Testing token expiration.")
-                    .font(.caption)
-                    .foregroundStyle(SedaTheme.textSecondary)
+                Text(
+                    "Set Google Cloud OAuth consent screen to \"In production\" to avoid 7-day Testing token expiration."
+                )
+                .font(.caption)
+                .foregroundStyle(SedaTheme.textSecondary)
             }
 
             Section("Connected Google Accounts") {
@@ -183,10 +186,16 @@ public struct SettingsView: View {
                     Text("Delete .m4a after transcription").tag(2)
                 }
 
-                TextField("Post-export shell hook (optional)", text: Binding(
-                    get: { appState.config.postExportHookCommand ?? "" },
-                    set: { appState.config.postExportHookCommand = $0.isEmpty ? nil : $0; appState.saveConfig() }
-                ))
+                TextField(
+                    "Post-export shell hook (optional)",
+                    text: Binding(
+                        get: { appState.config.postExportHookCommand ?? "" },
+                        set: {
+                            appState.config.postExportHookCommand = $0.isEmpty ? nil : $0
+                            appState.saveConfig()
+                        }
+                    )
+                )
                 .help("Receives SEDA_MARKDOWN_PATH, SEDA_AUDIO_PATH, SEDA_MEETING_ID, SEDA_CALENDAR, SEDA_TITLE.")
             }
 
@@ -307,8 +316,10 @@ public struct SettingsView: View {
                         appState.saveSecret(val, for: .llmAPIKey(appState.config.llm.provider))
                     }
 
-                Toggle("Generate AI summary in Obsidian note by default", isOn: $appState.config.llm.enableSummaryByDefault)
-                    .onChange(of: appState.config.llm.enableSummaryByDefault) { _, _ in appState.saveConfig() }
+                Toggle(
+                    "Generate AI summary in Obsidian note by default", isOn: $appState.config.llm.enableSummaryByDefault
+                )
+                .onChange(of: appState.config.llm.enableSummaryByDefault) { _, _ in appState.saveConfig() }
             }
         }
         .formStyle(.grouped)
@@ -329,9 +340,11 @@ public struct SettingsView: View {
                 .onChange(of: appState.config.automation.target) { _, _ in appState.saveConfig() }
 
                 HStack {
-                    TextField("Working folder", text: $appState.config.automation.workingDirectory,
-                              prompt: Text("Folder of the exported note"))
-                        .onChange(of: appState.config.automation.workingDirectory) { _, _ in appState.saveConfig() }
+                    TextField(
+                        "Working folder", text: $appState.config.automation.workingDirectory,
+                        prompt: Text("Folder of the exported note")
+                    )
+                    .onChange(of: appState.config.automation.workingDirectory) { _, _ in appState.saveConfig() }
                     Button("Choose…") {
                         if let path = pickFolder() {
                             appState.config.automation.workingDirectory = path
@@ -348,22 +361,32 @@ public struct SettingsView: View {
                     .foregroundStyle(SedaTheme.textPrimary)
                     .frame(minHeight: 70)
                     .onChange(of: appState.config.automation.prompt) { _, _ in appState.saveConfig() }
-                Text("Placeholders: {{transcript_path}} {{audio_path}} {{title}} {{date}} {{attendees}} {{calendar}} {{meeting_id}}. With none, Seda appends the meeting details.")
-                    .font(.caption)
-                    .foregroundStyle(SedaTheme.textSecondary)
+                Text(
+                    "Placeholders: {{transcript_path}} {{audio_path}} {{title}} {{date}} {{attendees}} {{calendar}} {{meeting_id}}. With none, Seda appends the meeting details."
+                )
+                .font(.caption)
+                .foregroundStyle(SedaTheme.textSecondary)
             }
 
             Section("Launch command (advanced)") {
-                TextField("Launch command", text: Binding(
-                    get: { appState.config.automation.launchCommand ?? "" },
-                    set: { appState.config.automation.launchCommand = $0.isEmpty ? nil : $0; appState.saveConfig() }
-                ), prompt: Text(appState.config.automation.target.defaultLaunchCommand))
+                TextField(
+                    "Launch command",
+                    text: Binding(
+                        get: { appState.config.automation.launchCommand ?? "" },
+                        set: {
+                            appState.config.automation.launchCommand = $0.isEmpty ? nil : $0
+                            appState.saveConfig()
+                        }
+                    ), prompt: Text(appState.config.automation.target.defaultLaunchCommand)
+                )
                 .font(.system(size: 12, design: .monospaced))
-                Text(appState.config.automation.target.opensTerminal
-                     ? "Runs in a new Terminal window so you can answer the agent. {{cwd}} and {{prompt_file}} are filled in."
-                     : "Runs in the background and should print the new thread's URL. {{cwd}} and {{prompt_file}} are filled in.")
-                    .font(.caption)
-                    .foregroundStyle(SedaTheme.textSecondary)
+                Text(
+                    appState.config.automation.target.opensTerminal
+                        ? "Runs in a new Terminal window so you can answer the agent. {{cwd}} and {{prompt_file}} are filled in."
+                        : "Runs in the background and should print the new thread's URL. {{cwd}} and {{prompt_file}} are filled in."
+                )
+                .font(.caption)
+                .foregroundStyle(SedaTheme.textSecondary)
             }
         }
         .formStyle(.grouped)

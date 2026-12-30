@@ -244,7 +244,7 @@ public struct SedaConfig: Codable, Sendable, Equatable {
         "userDisplayName", "defaultOutputFolder", "defaultFilenameTemplate", "routingRules",
         "audioRetentionMode", "voiceProcessingEnabled", "googleClientId", "googleAccounts",
         "stt", "llm", "postExportHookCommand", "autoStartScheduledMeetings", "promptAdHocCalls",
-        "hangupSilenceTimeoutSeconds", "meetingAutomation", "appearanceMode", "scheduledMeetingStartMode"
+        "hangupSilenceTimeoutSeconds", "meetingAutomation", "appearanceMode", "scheduledMeetingStartMode",
     ]
 
     /// Non-optional view of `meetingAutomation` for settings bindings.

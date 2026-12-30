@@ -85,7 +85,9 @@ public struct MenuBarPopoverView: View {
                         .foregroundStyle(SedaTheme.textPrimary)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 5)
-                        .background(SedaTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .background(
+                            SedaTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        )
                         .overlay(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
                                 .strokeBorder(SedaTheme.hairline, lineWidth: 1)
@@ -187,9 +189,9 @@ public struct MenuBarPopoverView: View {
                 .buttonStyle(.plain)
 
                 Button(skipLabel, action: skip)
-                .buttonStyle(.plain)
-                .font(.system(size: 11.5))
-                .foregroundStyle(SedaTheme.textSecondary)
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(SedaTheme.textSecondary)
             }
         }
         .padding(10)

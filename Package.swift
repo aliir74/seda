@@ -9,7 +9,7 @@ let package = Package(
     products: [
         .library(name: "SedaCore", targets: ["SedaCore"]),
         .library(name: "SedaUI", targets: ["SedaUI"]),
-        .executable(name: "SedaApp", targets: ["SedaApp"])
+        .executable(name: "SedaApp", targets: ["SedaApp"]),
     ],
     targets: [
         .target(
@@ -35,6 +35,6 @@ let package = Package(
             name: "SedaUITests",
             dependencies: ["SedaCore", "SedaUI"],
             path: "Tests/SedaUITests"
-        )
+        ),
     ]
 )

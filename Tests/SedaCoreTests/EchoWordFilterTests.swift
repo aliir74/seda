@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import SedaCore
 
 @Suite("Speaker echo in the mic track")
@@ -45,8 +46,11 @@ struct EchoWordFilterTests {
 
     @Test("Greeting each other at the same time keeps the user's words")
     func keepsShortOverlap() {
-        #expect(micText(words("hello Ali", channel: 1, at: 1) + words("hello there", channel: 0, at: 1.1)) == "hello there")
-        #expect(micText(words("good morning everyone", channel: 1, at: 1) + words("good morning", channel: 0, at: 1.1)) == "good morning")
+        #expect(
+            micText(words("hello Ali", channel: 1, at: 1) + words("hello there", channel: 0, at: 1.1)) == "hello there")
+        #expect(
+            micText(words("good morning everyone", channel: 1, at: 1) + words("good morning", channel: 0, at: 1.1))
+                == "good morning")
     }
 
     @Test("Repeating someone's sentence later is not echo")
@@ -58,7 +62,9 @@ struct EchoWordFilterTests {
     @Test("The user talking over the remote speaker keeps every word")
     func keepsDoubleTalk() {
         let mine = "sorry let me stop you there"
-        #expect(micText(words("and then the server went down again", channel: 1, at: 1) + words(mine, channel: 0, at: 1)) == mine)
+        #expect(
+            micText(words("and then the server went down again", channel: 1, at: 1) + words(mine, channel: 0, at: 1))
+                == mine)
     }
 
     @Test("An objection that differs by one added word stays whole")
@@ -67,12 +73,17 @@ struct EchoWordFilterTests {
         #expect(micText(words("we should ship today", channel: 1, at: 1) + words(mine, channel: 0, at: 1)) == mine)
     }
 
-    @Test("A longer objection keeps its ending too", arguments: [
-        "we should not ship today after lunch",
-        "we should really not ship today after lunch"
-    ])
+    @Test(
+        "A longer objection keeps its ending too",
+        arguments: [
+            "we should not ship today after lunch",
+            "we should really not ship today after lunch",
+        ])
     func keepsWholeLongObjection(mine: String) {
-        #expect(micText(words("we should ship today after lunch", channel: 1, at: 1, step: 0.2) + words(mine, channel: 0, at: 1, step: 0.2)) == mine)
+        #expect(
+            micText(
+                words("we should ship today after lunch", channel: 1, at: 1, step: 0.2)
+                    + words(mine, channel: 0, at: 1, step: 0.2)) == mine)
     }
 
     @Test("An added word protects its own sentence, not a whole monologue of echo")
@@ -88,9 +99,15 @@ struct EchoWordFilterTests {
     @Test("Different sentences that share common words stay whole")
     func keepsSentenceSharingCommonWords() {
         let english = "I mean we need to stop now"
-        #expect(micText(words("I think that we have to check it", channel: 1, at: 1, step: 0.25) + words(english, channel: 0, at: 1)) == english)
+        #expect(
+            micText(
+                words("I think that we have to check it", channel: 1, at: 1, step: 0.25)
+                    + words(english, channel: 0, at: 1)) == english)
         let persian = "من گفتم که الان این خراب میشه"
-        #expect(micText(words("من فکر می‌کنم که باید این کار رو انجام بدیم", channel: 1, at: 1, step: 0.25) + words(persian, channel: 0, at: 1)) == persian)
+        #expect(
+            micText(
+                words("من فکر می‌کنم که باید این کار رو انجام بدیم", channel: 1, at: 1, step: 0.25)
+                    + words(persian, channel: 0, at: 1)) == persian)
     }
 
     @Test("Extra words before or after the shared phrase keep the sentence whole")
@@ -112,7 +129,8 @@ struct EchoWordFilterTests {
     @Test("The user's voice coming back from a remote speaker does not erase the user")
     func keepsUserWhenRemoteEchoesBack() {
         let said = "I think we should merge this PR today"
-        #expect(micText(words(said, channel: 0, at: 1, step: 0.25) + words(said, channel: 1, at: 1.25, step: 0.25)) == said)
+        #expect(
+            micText(words(said, channel: 0, at: 1, step: 0.25) + words(said, channel: 1, at: 1.25, step: 0.25)) == said)
     }
 
     @Test("Short replies far apart never add up to an echo")
@@ -125,7 +143,8 @@ struct EchoWordFilterTests {
     @Test("The user saying it first is not echo")
     func keepsUserSpeakingFirst() {
         let said = "I agree completely"
-        #expect(micText(words(said, channel: 0, at: 1, step: 0.2) + words(said, channel: 1, at: 1.7, step: 0.2)) == said)
+        #expect(
+            micText(words(said, channel: 0, at: 1, step: 0.2) + words(said, channel: 1, at: 1.7, step: 0.2)) == said)
     }
 
     @Test("One remote phrase hides one echo, not the user's repeat right after it")

@@ -111,7 +111,7 @@ public actor GoogleCalendarService: CalendarEventsProviding {
             URLQueryItem(name: "singleEvents", value: "true"),
             URLQueryItem(name: "orderBy", value: "startTime"),
             URLQueryItem(name: "timeMin", value: timeMin),
-            URLQueryItem(name: "timeMax", value: timeMax)
+            URLQueryItem(name: "timeMax", value: timeMax),
         ]
 
         var req = URLRequest(url: components.url!)
@@ -139,7 +139,8 @@ public actor GoogleCalendarService: CalendarEventsProviding {
             if item.status == "cancelled" { continue }
             guard let startStr = item.start?.dateTime, let endStr = item.end?.dateTime else { continue }
             guard let startDate = iso.date(from: startStr) ?? isoFallback.date(from: startStr),
-                  let endDate = iso.date(from: endStr) ?? isoFallback.date(from: endStr) else {
+                let endDate = iso.date(from: endStr) ?? isoFallback.date(from: endStr)
+            else {
                 continue
             }
 
@@ -167,7 +168,8 @@ public actor GoogleCalendarService: CalendarEventsProviding {
                     title: item.summary ?? "Untitled Meeting",
                     startDate: startDate,
                     endDate: endDate,
-                    conferenceURL: item.hangoutLink ?? item.conferenceData?.entryPoints?.first(where: { $0.entryPointType == "video" })?.uri,
+                    conferenceURL: item.hangoutLink
+                        ?? item.conferenceData?.entryPoints?.first(where: { $0.entryPointType == "video" })?.uri,
                     attendees: attendees
                 )
             )

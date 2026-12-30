@@ -54,7 +54,7 @@ public struct KeychainStore: SecretStore {
             kSecAttrService as String: service,
             kSecAttrAccount as String: key.accountName,
             kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
+            kSecMatchLimit as String: kSecMatchLimitOne,
         ]
 
         var item: CFTypeRef?
@@ -79,7 +79,7 @@ public struct KeychainStore: SecretStore {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: key.accountName
+            kSecAttrAccount as String: key.accountName,
         ]
 
         let attributes: [String: Any] = [
@@ -103,7 +103,7 @@ public struct KeychainStore: SecretStore {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: key.accountName
+            kSecAttrAccount as String: key.accountName,
         ]
         let status = SecItemDelete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {

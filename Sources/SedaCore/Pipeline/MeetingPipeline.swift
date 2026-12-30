@@ -6,7 +6,8 @@ enum RecordingUpdateError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .busy: return "This recording is still in progress. Wait for it to finish."
-        case .sharedFiles: return "Another recording uses these files. Seda left them unchanged to protect both transcripts."
+        case .sharedFiles:
+            return "Another recording uses these files. Seda left them unchanged to protect both transcripts."
         }
     }
 }
@@ -54,7 +55,9 @@ public actor MeetingPipeline {
         return try await process(meeting: meeting, recordedAudioURL: recordedAudioURL, config: config)
     }
 
-    private func process(meeting: MeetingRecord, recordedAudioURL: URL, config: SedaConfig) async throws -> MeetingRecord {
+    private func process(meeting: MeetingRecord, recordedAudioURL: URL, config: SedaConfig) async throws
+        -> MeetingRecord
+    {
         var record = meeting
         record.status = .transcribing
         record.audioPath = recordedAudioURL.path
@@ -110,8 +113,11 @@ public actor MeetingPipeline {
             // Apply audio retention mode (default: move .m4a next to transcript in vault)
             let target = try route.availableForRecording(record)
             // Re-transcribing an export edits the original files even if the routing rules changed.
-            let finalAudioURL = try record.markdownPath == nil
-                ? applyAudioRetention(sourceAudioURL: recordedAudioURL, target: target, mode: config.audioRetentionMode, pinAudio: record.pinAudio)
+            let finalAudioURL =
+                try record.markdownPath == nil
+                ? applyAudioRetention(
+                    sourceAudioURL: recordedAudioURL, target: target, mode: config.audioRetentionMode,
+                    pinAudio: record.pinAudio)
                 : recordedAudioURL
             record.audioPath = finalAudioURL?.path
             record.markdownPath = target.markdownURL.path
@@ -130,7 +136,7 @@ public actor MeetingPipeline {
                     "SEDA_AUDIO_PATH": finalAudioURL?.path ?? "",
                     "SEDA_MEETING_ID": record.id.uuidString,
                     "SEDA_CALENDAR": record.calendarEvent?.calendarName ?? "",
-                    "SEDA_TITLE": record.title
+                    "SEDA_TITLE": record.title,
                 ]
                 _ = try? await hookRunner.run(command: hook, environment: env, timeoutSeconds: 30)
             }
@@ -154,9 +160,11 @@ public actor MeetingPipeline {
     ) async throws -> MeetingRecord? {
         guard inProgress.insert(meetingId).inserted else { throw RecordingUpdateError.busy }
         defer { inProgress.remove(meetingId) }
-        guard let updated = try await store.updateSpeaker(
-            meetingId: meetingId, speakerId: speakerId, newName: newName, onlyThisId: onlyThisId
-        ) else {
+        guard
+            let updated = try await store.updateSpeaker(
+                meetingId: meetingId, speakerId: speakerId, newName: newName, onlyThisId: onlyThisId
+            )
+        else {
             return nil
         }
         if let mdPath = updated.markdownPath {
@@ -175,7 +183,8 @@ public actor MeetingPipeline {
         guard inProgress.insert(meetingId).inserted else { throw RecordingUpdateError.busy }
         defer { inProgress.remove(meetingId) }
         guard let existing = try await store.loadForEditing(id: meetingId),
-              let audioPath = existing.audioPath else {
+            let audioPath = existing.audioPath
+        else {
             throw STTError.emptyAudio
         }
         let audioURL = URL(fileURLWithPath: audioPath)

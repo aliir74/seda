@@ -16,11 +16,12 @@ public struct RecordingRecovery: Sendable {
     ) async -> [RecoveredRecording] {
         let fm = FileManager.default
         guard fm.fileExists(atPath: stagingDirectory.path),
-              let files = try? fm.contentsOfDirectory(
+            let files = try? fm.contentsOfDirectory(
                 at: stagingDirectory,
                 includingPropertiesForKeys: [.fileSizeKey, .creationDateKey],
                 options: [.skipsHiddenFiles]
-              ) else {
+            )
+        else {
             return []
         }
 
@@ -43,7 +44,7 @@ public struct RecordingRecovery: Sendable {
             do {
                 try await convertJournalToM4A(journalURL: journalURL, outputM4AURL: recoveredM4A)
                 guard await DualChannelWriter.verifyPlayableAudio(at: recoveredM4A) else {
-                    continue // Keep journal intact if conversion somehow failed verification
+                    continue  // Keep journal intact if conversion somehow failed verification
                 }
 
                 let asset = AVURLAsset(url: recoveredM4A)
@@ -98,7 +99,7 @@ public struct RecordingRecovery: Sendable {
 
         let writer = try DualChannelWriter(outputURL: outputM4AURL, enableCrashJournal: false)
         let framesPerRead = 4096
-        let bytesPerFrame = MemoryLayout<Int16>.size * 2 // stereo Int16
+        let bytesPerFrame = MemoryLayout<Int16>.size * 2  // stereo Int16
         let readBytes = framesPerRead * bytesPerFrame
         let invScale: Float = 1.0 / Float(Int16.max)
 

@@ -14,7 +14,9 @@ public enum SedaSnapshotRenderer {
         appState.isRecording = true
         appState.activeMeetingTitle = "1-1 Reza"
         appState.levelSnapshot = AudioLevelSnapshot(micRMS: 0.12, systemRMS: 0.08, durationSeconds: 862)
-        renderView(MenuBarPopoverView(appState: appState), size: NSSize(width: 296, height: 356), to: dir.appendingPathComponent("popover.png"))
+        renderView(
+            MenuBarPopoverView(appState: appState), size: NSSize(width: 296, height: 356),
+            to: dir.appendingPathComponent("popover.png"))
 
         renderView(
             RecordingPanelView(appState: appState, animatesPulse: false).padding(14),
@@ -31,28 +33,45 @@ public enum SedaSnapshotRenderer {
         appState.isRecording = false
 
         appState.scheduledPromptEvent = AppState.demoLiveEvent(endingIn: 1800)
-        renderView(MenuBarPopoverView(appState: appState), size: NSSize(width: 296, height: 356), to: dir.appendingPathComponent("popover-meeting-prompt.png"))
+        renderView(
+            MenuBarPopoverView(appState: appState), size: NSSize(width: 296, height: 356),
+            to: dir.appendingPathComponent("popover-meeting-prompt.png"))
         let reminder = MeetingReminderView(title: "Design Review", record: {}, dismiss: {})
-        renderView(reminder, size: NSSize(width: 340, height: 132), to: dir.appendingPathComponent("meeting-reminder.png"))
-        renderView(reminder, size: NSSize(width: 340, height: 132), to: dir.appendingPathComponent("meeting-reminder-light.png"), windowAppearance: .aqua)
+        renderView(
+            reminder, size: NSSize(width: 340, height: 132), to: dir.appendingPathComponent("meeting-reminder.png"))
+        renderView(
+            reminder, size: NSSize(width: 340, height: 132),
+            to: dir.appendingPathComponent("meeting-reminder-light.png"), windowAppearance: .aqua)
         appState.scheduledPromptEvent = nil
 
-        renderView(ReviewWindowView(appState: appState), size: NSSize(width: 960, height: 620), to: dir.appendingPathComponent("review-before.png"))
+        renderView(
+            ReviewWindowView(appState: appState), size: NSSize(width: 960, height: 620),
+            to: dir.appendingPathComponent("review-before.png"))
 
         if let first = appState.meetings.first {
             appState.renameSpeaker(meetingId: first.id, speakerId: "ch1_speaker_2", newName: "Payam")
         }
-        renderView(ReviewWindowView(appState: appState), size: NSSize(width: 960, height: 620), to: dir.appendingPathComponent("review-after.png"))
+        renderView(
+            ReviewWindowView(appState: appState), size: NSSize(width: 960, height: 620),
+            to: dir.appendingPathComponent("review-after.png"))
 
-        renderView(SettingsView(appState: appState), size: NSSize(width: 740, height: 500), to: dir.appendingPathComponent("settings.png"))
+        renderView(
+            SettingsView(appState: appState), size: NSSize(width: 740, height: 500),
+            to: dir.appendingPathComponent("settings.png"))
 
-        renderView(SettingsView(appState: appState, initialTab: 2), size: NSSize(width: 740, height: 500), to: dir.appendingPathComponent("settings-vault-after.png"), windowAppearance: .aqua)
+        renderView(
+            SettingsView(appState: appState, initialTab: 2), size: NSSize(width: 740, height: 500),
+            to: dir.appendingPathComponent("settings-vault-after.png"), windowAppearance: .aqua)
 
-        renderView(SettingsView(appState: appState, initialTab: 5), size: NSSize(width: 740, height: 500), to: dir.appendingPathComponent("settings-permissions.png"))
+        renderView(
+            SettingsView(appState: appState, initialTab: 5), size: NSSize(width: 740, height: 500),
+            to: dir.appendingPathComponent("settings-permissions.png"))
 
         // Light theme
         appState.isRecording = true
-        renderView(MenuBarPopoverView(appState: appState), size: NSSize(width: 296, height: 356), to: dir.appendingPathComponent("popover-light.png"), windowAppearance: .aqua)
+        renderView(
+            MenuBarPopoverView(appState: appState), size: NSSize(width: 296, height: 356),
+            to: dir.appendingPathComponent("popover-light.png"), windowAppearance: .aqua)
         renderView(
             RecordingPanelView(appState: appState, animatesPulse: false).padding(14),
             size: NSSize(width: 340, height: 72),
@@ -60,8 +79,12 @@ public enum SedaSnapshotRenderer {
             windowAppearance: .aqua
         )
         appState.isRecording = false
-        renderView(ReviewWindowView(appState: appState), size: NSSize(width: 960, height: 620), to: dir.appendingPathComponent("review-light.png"), windowAppearance: .aqua)
-        renderView(SettingsView(appState: appState), size: NSSize(width: 740, height: 500), to: dir.appendingPathComponent("settings-light.png"), windowAppearance: .aqua)
+        renderView(
+            ReviewWindowView(appState: appState), size: NSSize(width: 960, height: 620),
+            to: dir.appendingPathComponent("review-light.png"), windowAppearance: .aqua)
+        renderView(
+            SettingsView(appState: appState), size: NSSize(width: 740, height: 500),
+            to: dir.appendingPathComponent("settings-light.png"), windowAppearance: .aqua)
         return true
     }
 
@@ -72,7 +95,8 @@ public enum SedaSnapshotRenderer {
         windowAppearance: NSAppearance.Name = .darkAqua
     ) {
         guard let rep = renderBitmap(view, size: size, windowAppearance: windowAppearance),
-              let png = rep.representation(using: .png, properties: [:]) else { return }
+            let png = rep.representation(using: .png, properties: [:])
+        else { return }
         try? png.write(to: url)
     }
 
@@ -91,7 +115,8 @@ public enum SedaSnapshotRenderer {
             defer: false
         )
         window.appearance = NSAppearance(named: windowAppearance)
-        let content = view
+        let content =
+            view
             .frame(width: size.width, height: size.height)
             .background(fillsBackground ? SedaTheme.windowBackground : Color.clear)
         let hosting = NSHostingView(rootView: AnyView(content))

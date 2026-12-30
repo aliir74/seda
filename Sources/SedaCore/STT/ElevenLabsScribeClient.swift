@@ -163,7 +163,8 @@ public struct ElevenLabsScribeClient: STTProvider {
             try writeField("num_speakers", String(count))
         }
 
-        let fileHeader = "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(fileURL.lastPathComponent)\"\r\nContent-Type: audio/mp4\r\n\r\n"
+        let fileHeader =
+            "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(fileURL.lastPathComponent)\"\r\nContent-Type: audio/mp4\r\n\r\n"
         try handle.write(contentsOf: Data(fileHeader.utf8))
 
         let reader = try FileHandle(forReadingFrom: fileURL)
@@ -179,7 +180,8 @@ public struct ElevenLabsScribeClient: STTProvider {
         return tempFile
     }
 
-    public static func mergeWordsIntoUtterances(_ words: [TimedWord], maxGapSeconds: TimeInterval = 2.0) -> [Utterance] {
+    public static func mergeWordsIntoUtterances(_ words: [TimedWord], maxGapSeconds: TimeInterval = 2.0) -> [Utterance]
+    {
         let sorted = words.sorted { lhs, rhs in
             if lhs.start == rhs.start { return lhs.channel < rhs.channel }
             return lhs.start < rhs.start

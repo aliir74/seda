@@ -6,10 +6,10 @@ import SwiftUI
 /// Light / Dark / System setting.
 enum SedaTheme {
     // Button/fill accents (same in both themes; text on them uses `onAccent`)
-    static let indigo = Color(red: 0.369, green: 0.361, blue: 0.902) // #5e5ce6
-    static let mint = Color(red: 0.0, green: 0.78, blue: 0.745)     // #00c7be
-    static let pink = Color(red: 0.91, green: 0.263, blue: 0.498)   // #e8437f
-    static let amber = Color(red: 0.96, green: 0.65, blue: 0.14)    // #f5a623
+    static let indigo = Color(red: 0.369, green: 0.361, blue: 0.902)  // #5e5ce6
+    static let mint = Color(red: 0.0, green: 0.78, blue: 0.745)  // #00c7be
+    static let pink = Color(red: 0.91, green: 0.263, blue: 0.498)  // #e8437f
+    static let amber = Color(red: 0.96, green: 0.65, blue: 0.14)  // #f5a623
     static let onAccent = Color.white
 
     // Foreground accents. Dark values reach >= 7:1 on #16171B, light values >= 4.5:1 on #F5F5F7.
@@ -38,9 +38,10 @@ enum SedaTheme {
 
     /// A color with one value per theme, picked from the appearance it is drawn in.
     static func adaptive(light: NSColor, dark: NSColor) -> Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
-            SedaAppearance.isDark(appearance) ? dark : light
-        })
+        Color(
+            nsColor: NSColor(name: nil) { appearance in
+                SedaAppearance.isDark(appearance) ? dark : light
+            })
     }
 
     private static func rgb(_ hex: UInt32, alpha: CGFloat = 1) -> NSColor {

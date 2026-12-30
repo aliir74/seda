@@ -1,5 +1,5 @@
-import AppKit
 import AVFoundation
+import AppKit
 import SedaCore
 import SwiftUI
 
@@ -16,9 +16,11 @@ struct PermissionsView: View {
     var body: some View {
         Form {
             Section("Recording and alerts") {
-                row("Microphone", "Your side of the call", icon: "mic", status: microphone,
+                row(
+                    "Microphone", "Your side of the call", icon: "mic", status: microphone,
                     pane: "com.apple.preference.security?Privacy_Microphone",
-                    action: microphone == .unrequested ? "Request" : nil) {
+                    action: microphone == .unrequested ? "Request" : nil
+                ) {
                     microphone = .checking
                     Task {
                         if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
@@ -27,15 +29,19 @@ struct PermissionsView: View {
                         await refresh()
                     }
                 }
-                row("System audio", audioHint,
+                row(
+                    "System audio", audioHint,
                     icon: "waveform", status: audio, pane: "com.apple.preference.security?Privacy_ScreenCapture",
-                    action: "Test", disabled: appState.isRecording) {
+                    action: "Test", disabled: appState.isRecording
+                ) {
                     audio = .checking
                     testingAudio = true
                 }
-                row("Notifications", "Call reminders and meeting updates", icon: "bell", status: notifications,
+                row(
+                    "Notifications", "Call reminders and meeting updates", icon: "bell", status: notifications,
                     pane: "com.apple.Notifications-Settings.extension?id=" + (Bundle.main.bundleIdentifier ?? ""),
-                    action: notifications == .unrequested ? "Request" : nil) {
+                    action: notifications == .unrequested ? "Request" : nil
+                ) {
                     notifications = .checking
                     Task {
                         await SedaNotifications.requestAuthorization()
@@ -51,9 +57,11 @@ struct PermissionsView: View {
                         .foregroundStyle(SedaTheme.textSecondary)
                 }
                 ForEach(targets) { folder in
-                    row(folder.name, (folder.id as NSString).abbreviatingWithTildeInPath,
+                    row(
+                        folder.name, (folder.id as NSString).abbreviatingWithTildeInPath,
                         icon: "folder", status: folders[folder.id] ?? .unknown,
-                        pane: "com.apple.preference.security?Privacy_FilesAndFolders", action: "Check") {
+                        pane: "com.apple.preference.security?Privacy_FilesAndFolders", action: "Check"
+                    ) {
                         folders[folder.id] = .checking
                         Task {
                             let result = await Task.detached { folder.check() }.value
@@ -105,9 +113,11 @@ struct PermissionsView: View {
         notifications = await AccessStatus.currentNotifications()
     }
 
-    private func row(_ name: String, _ detail: String, icon: String, status: AccessStatus,
-                     pane: String, action: String?, disabled: Bool = false,
-                     perform: @escaping () -> Void) -> some View {
+    private func row(
+        _ name: String, _ detail: String, icon: String, status: AccessStatus,
+        pane: String, action: String?, disabled: Bool = false,
+        perform: @escaping () -> Void
+    ) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
                 .foregroundStyle(SedaTheme.indigoText)
@@ -144,8 +154,8 @@ struct PermissionsView: View {
     }
 }
 
-private extension AccessStatus {
-    var color: Color {
+extension AccessStatus {
+    fileprivate var color: Color {
         switch self {
         case .allowed, .detected: SedaTheme.mintText
         case .denied, .inaccessible, .restricted, .failed: SedaTheme.dangerText

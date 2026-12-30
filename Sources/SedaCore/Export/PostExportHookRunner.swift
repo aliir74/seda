@@ -7,7 +7,8 @@ public struct HookExecutionResult: Sendable, Equatable {
 }
 
 public protocol PostExportHookRunning: Sendable {
-    func run(command: String, environment: [String: String], timeoutSeconds: TimeInterval) async throws -> HookExecutionResult
+    func run(command: String, environment: [String: String], timeoutSeconds: TimeInterval) async throws
+        -> HookExecutionResult
 }
 
 public struct PostExportHookRunner: PostExportHookRunning {

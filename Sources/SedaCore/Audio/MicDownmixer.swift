@@ -28,7 +28,8 @@ final class MicDownmixer: @unchecked Sendable {
         )!
         // A 0 Hz format shows up briefly while a device disconnects; skip conversion then.
         self.isUsable = sourceFormat.sampleRate > 0
-        self.converter = !isUsable || sourceFormat.sampleRate == targetSampleRate
+        self.converter =
+            !isUsable || sourceFormat.sampleRate == targetSampleRate
             ? nil
             : AVAudioConverter(from: sourceMonoFormat, to: targetFormat)
     }
@@ -45,7 +46,8 @@ final class MicDownmixer: @unchecked Sendable {
         guard let converter else { return channel0 }
 
         guard let mono = AVAudioPCMBuffer(pcmFormat: sourceMonoFormat, frameCapacity: buffer.frameLength),
-              let monoData = mono.floatChannelData?[0] else { return [] }
+            let monoData = mono.floatChannelData?[0]
+        else { return [] }
         mono.frameLength = buffer.frameLength
         channel0.withUnsafeBufferPointer { monoData.update(from: $0.baseAddress!, count: frames) }
 
