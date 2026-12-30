@@ -69,7 +69,7 @@ struct HTTPClientAndOAuthTests {
     func oauthFlowsAndCalendarList() async throws {
         let secrets = InMemorySecretStore(initial: [
             .googleClientSecret: "sec",
-            .googleRefreshToken(accountEmail: "ali@ovou.com"): "ref_tok",
+            .googleRefreshToken(accountEmail: "demo@example.org"): "ref_tok",
         ])
         let mock = OAuthMockHTTP { req in
             let url = req.url!.absoluteString
@@ -109,24 +109,24 @@ struct HTTPClientAndOAuthTests {
         }
 
         // Token caching + invalidation
-        let t1 = try await oauth.validAccessToken(for: "ali@ovou.com", clientId: "cid", clientSecret: "sec")
-        let t2 = try await oauth.validAccessToken(for: "ali@ovou.com", clientId: "cid", clientSecret: "sec")
+        let t1 = try await oauth.validAccessToken(for: "demo@example.org", clientId: "cid", clientSecret: "sec")
+        let t2 = try await oauth.validAccessToken(for: "demo@example.org", clientId: "cid", clientSecret: "sec")
         #expect(t1 == "at_1" && t2 == "at_1")
-        await oauth.invalidateCachedToken(for: "ali@ovou.com")
+        await oauth.invalidateCachedToken(for: "demo@example.org")
 
         await #expect(throws: GoogleOAuthError.missingClientCredentials) {
-            _ = try await oauth.validAccessToken(for: "ali@ovou.com", clientId: "", clientSecret: "")
+            _ = try await oauth.validAccessToken(for: "demo@example.org", clientId: "", clientSecret: "")
         }
 
-        await #expect(throws: GoogleOAuthError.invalidGrant(accountEmail: "unknown@ovou.com")) {
-            _ = try await oauth.validAccessToken(for: "unknown@ovou.com", clientId: "cid", clientSecret: "sec")
+        await #expect(throws: GoogleOAuthError.invalidGrant(accountEmail: "unknown@example.org")) {
+            _ = try await oauth.validAccessToken(for: "unknown@example.org", clientId: "cid", clientSecret: "sec")
         }
 
         let service = GoogleCalendarService(http: mock, oauth: oauth, secrets: secrets)
-        let cals = try await service.listCalendars(for: "ali@ovou.com", clientId: "cid")
+        let cals = try await service.listCalendars(for: "demo@example.org", clientId: "cid")
         #expect(cals.count == 1 && cals[0].summary == "OVOU")
 
-        let cfg = SedaConfig(googleClientId: "cid", googleAccounts: [GoogleAccountConfig(email: "ali@ovou.com")])
+        let cfg = SedaConfig(googleClientId: "cid", googleAccounts: [GoogleAccountConfig(email: "demo@example.org")])
         await #expect(throws: Error.self) {
             _ = try await service.fetchEvents(from: Date(), to: Date().addingTimeInterval(3600), config: cfg)
         }
@@ -150,10 +150,12 @@ struct HTTPClientAndOAuthTests {
         let mock = OAuthMockHTTP { req in
             let url = req.url!.absoluteString
             if url.contains("oauth2.googleapis.com/token") {
+                let fields = String(decoding: req.httpBody ?? Data(), as: UTF8.self).components(separatedBy: "&")
+                #expect(fields.contains("code=demo"))
                 return (Data(#"{"access_token":"at_live","expires_in":3600,"refresh_token":"rt_live"}"#.utf8), 200)
             }
             if url.contains("userinfo") {
-                return (Data(#"{"email":"ali@ovou.com"}"#.utf8), 200)
+                return (Data(#"{"email":"demo@example.org"}"#.utf8), 200)
             }
             return (Data(), 404)
         }
@@ -163,8 +165,8 @@ struct HTTPClientAndOAuthTests {
         }
 
         let account = try await oauth.signInInteractively(clientId: "cid", clientSecret: "csec")
-        #expect(account.email == "ali@ovou.com")
-        #expect(try secrets.get(.googleRefreshToken(accountEmail: "ali@ovou.com")) == "rt_live")
+        #expect(account.email == "demo@example.org")
+        #expect(try secrets.get(.googleRefreshToken(accountEmail: "demo@example.org")) == "rt_live")
 
         // Missing credentials throws immediately
         await #expect(throws: GoogleOAuthError.missingClientCredentials) {
@@ -240,6 +242,11 @@ extension HTTPClientAndOAuthTests {
             let target = try #require(callback.url)
             let (_, response) = try await URLSession.shared.data(from: target)
             #expect((response as? HTTPURLResponse)?.statusCode == 200)
+            if failure == nil {
+                let icon = try #require(URL(string: "/favicon.ico", relativeTo: target))
+                let (_, ignored) = try await URLSession.shared.data(from: icon)
+                #expect((ignored as? HTTPURLResponse)?.statusCode == 404)
+            }
         } catch {
             Issue.record(error)
         }
@@ -264,6 +271,20 @@ extension HTTPClientAndOAuthTests {
             await #expect(throws: failure) {
                 _ = try await client.signInInteractively(clientId: "demo", clientSecret: "example")
             }
+        }
+    }
+}
+
+extension HTTPClientAndOAuthTests {
+    @Test func callbackNeedsCompleteRequestLine() {
+        let line = Data("GET /oauth2callback?state=abc&code=x%2By HTTP/1.1\r\n".utf8)
+        for length in 0..<line.count {
+            #expect(OAuthRequestLine.parse(line.prefix(length)) == .incomplete)
+        }
+        #expect(OAuthRequestLine.parse(line) == .callback(["state": "abc", "code": "x+y"]))
+        #expect(OAuthRequestLine.parse(Data(repeating: 65, count: OAuthRequestLine.limit)) == .rejected)
+        for request in ["GET /favicon.ico", "POST /oauth2callback?code=x", "GET /oauth2callback-extra?state=x"] {
+            #expect(OAuthRequestLine.parse(Data("\(request) HTTP/1.1\r\n".utf8)) == .rejected)
         }
     }
 }

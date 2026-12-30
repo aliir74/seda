@@ -278,6 +278,29 @@ public actor GoogleOAuthClient {
     }
 }
 
+enum OAuthRequestLine: Equatable {
+    case incomplete, rejected
+    case callback([String: String])
+
+    static let limit = 8192
+
+    static func parse(_ data: Data) -> Self {
+        guard let end = data.range(of: Data([13, 10])) else {
+            return data.count < limit ? .incomplete : .rejected
+        }
+        let parts = String(decoding: data[..<end.lowerBound], as: UTF8.self).split(separator: " ")
+        guard parts.count == 3, parts[0] == "GET", parts[2].hasPrefix("HTTP/"),
+            parts[1].hasPrefix("/oauth2callback?"),
+            let components = URLComponents(string: String(parts[1]))
+        else { return .rejected }
+        var query: [String: String] = [:]
+        for item in components.queryItems ?? [] {
+            query[item.name] = item.value ?? ""
+        }
+        return .callback(query)
+    }
+}
+
 /// Minimal IPv4-only (`127.0.0.1`) loopback HTTP listener for RFC 8252 OAuth callbacks.
 private final class LoopbackOAuthServer: @unchecked Sendable {
     private let listener: NWListener
@@ -343,21 +366,29 @@ private final class LoopbackOAuthServer: @unchecked Sendable {
 
     private func handle(_ connection: NWConnection) {
         connection.start(queue: queue)
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] data, _, _, _ in
-            guard let self, let data,
-                let requestLine = String(data: data, encoding: .utf8)?.components(separatedBy: "\r\n").first
-            else {
+        queue.asyncAfter(deadline: .now() + 10) { [weak connection] in connection?.cancel() }
+        readRequest(connection, buffer: Data())
+    }
+
+    private func readRequest(_ connection: NWConnection, buffer: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: OAuthRequestLine.limit - buffer.count) {
+            [weak self] data, _, complete, error in
+            guard let self, let data, error == nil else {
                 connection.cancel()
                 return
             }
-            let parts = requestLine.components(separatedBy: " ")
-            guard parts.count >= 2, let components = URLComponents(string: "http://127.0.0.1\(parts[1])") else {
-                connection.cancel()
+            let bytes = buffer + data
+            let queryMap: [String: String]
+            switch OAuthRequestLine.parse(bytes) {
+            case .incomplete:
+                if complete { connection.cancel() } else { self.readRequest(connection, buffer: bytes) }
                 return
-            }
-            var queryMap: [String: String] = [:]
-            for item in components.queryItems ?? [] {
-                queryMap[item.name] = item.value ?? ""
+            case .rejected:
+                let reply = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                connection.send(content: Data(reply.utf8), completion: .contentProcessed { _ in connection.cancel() })
+                return
+            case .callback(let query):
+                queryMap = query
             }
             let html =
                 "<html><body style='font-family:-apple-system;padding:32px'><h2>Seda connected</h2><p>You can close this tab and return to Seda.</p></body></html>"
