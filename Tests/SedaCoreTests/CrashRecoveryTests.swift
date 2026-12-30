@@ -364,3 +364,55 @@ extension CrashRecoveryTests {
         #expect(!fm.fileExists(atPath: original.path))
     }
 }
+
+extension CrashRecoveryTests {
+    @Test("Finalization detects playable but short encoder output", arguments: [true, false])
+    func shortEncoderOutput(journal: Bool) async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let output = root.appendingPathComponent("capture.m4a")
+        let writer = try DualChannelWriter(outputURL: output, enableCrashJournal: journal)
+        let samples = [Float](repeating: 0.15, count: 48_123)
+        writer.appendLeft(samples)
+        writer.appendRight(samples)
+        writer.flushJournalSync()
+
+        // Substitute a valid short AAC clip while the encoder still owns the original open file.
+        let short = try DualChannelWriter(outputURL: root.appendingPathComponent("short.m4a"))
+        short.appendLeft(Array(samples.prefix(12_000)))
+        let clip = try await short.finish()
+        try fm.removeItem(at: output)
+        try fm.moveItem(at: clip, to: output)
+        if journal {
+            let result = try await writer.finish()
+            let duration = try #require(await DualChannelWriter.playableDuration(at: result))
+            #expect(RecordingRecovery.matchesJournal(duration: duration, frames: UInt64(samples.count)))
+            #expect(!fm.fileExists(atPath: writer.journalURL.path))
+        } else {
+            await #expect(throws: AudioCaptureError.self) { try await writer.finish() }
+            #expect(await DualChannelWriter.verifyPlayableAudio(at: output))
+        }
+    }
+}
+
+extension CrashRecoveryTests {
+    @Test("Failed replacement keeps the full journal and leaves no temporary encoder output")
+    func blockedReplacement() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let output = root.appendingPathComponent("blocked.m4a")
+        let writer = try DualChannelWriter(outputURL: output)
+        writer.appendLeft([Float](repeating: 0.15, count: 48_000))
+        writer.flushJournalSync()
+        try fm.removeItem(at: output)
+        try fm.createDirectory(at: output, withIntermediateDirectories: false)
+        let marker = output.appendingPathComponent("marker")
+        try Data([1]).write(to: marker)
+        await #expect(throws: (any Error).self) { try await writer.finish() }
+        #expect(try Data(contentsOf: marker) == Data([1]))
+        #expect(try Data(contentsOf: writer.journalURL).count == 48_000 * 4)
+        #expect(try fm.contentsOfDirectory(atPath: root.path).sorted() == ["blocked.m4a", "blocked.seda-pcm"])
+    }
+}

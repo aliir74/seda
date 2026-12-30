@@ -259,25 +259,35 @@ public final class DualChannelWriter: @unchecked Sendable {
             }
         }
 
-        // Verify the finalized .m4a is actually readable; if AVAssetWriter failed, rebuild from crash journal!
-        if writerSucceeded, await Self.verifyPlayableAudio(at: outputURL) {
+        // A playable AAC file can still be missing the tail of the recording.
+        let frames = state.withLock { $0.totalFramesWritten }
+        if writerSucceeded, let duration = await Self.playableDuration(at: outputURL),
+            RecordingRecovery.matchesJournal(duration: duration, frames: UInt64(frames))
+        {
             if journalHandle != nil { try? removeSingleFileIfPresent(journalURL) }
             return outputURL
         }
 
         if journalHandle != nil, FileManager.default.fileExists(atPath: journalURL.path) {
-            let frames = state.withLock { $0.totalFramesWritten }
             let size = try journalURL.resourceValues(forKeys: [.fileSizeKey]).fileSize
             guard !journalFailed, size == Int(frames) * 4 else {
                 throw AudioCaptureError.assetWriterFailed("Incomplete audio journal retained for recovery")
             }
-            try await RecordingRecovery.convertJournalToM4A(journalURL: journalURL, outputM4AURL: outputURL)
-            // Conversion verifies both playability and the journal frame count.
+            // Keep any partial recording until the replacement passes verification.
+            let replacement = outputURL.deletingLastPathComponent()
+                .appendingPathComponent(".\(UUID().uuidString).m4a")
+            defer { try? removeSingleFileIfPresent(replacement) }
+            try await RecordingRecovery.convertJournalToM4A(journalURL: journalURL, outputM4AURL: replacement)
+            guard rename(replacement.path, outputURL.path) == 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
             try? removeSingleFileIfPresent(journalURL)
             return outputURL
         }
 
-        let msg = assetWriter.error?.localizedDescription ?? "AVAssetWriter failed and journal recovery unavailable"
+        let msg =
+            assetWriter.error?.localizedDescription
+            ?? "Recording failed verification and journal recovery is unavailable"
         throw AudioCaptureError.assetWriterFailed(msg)
     }
 
