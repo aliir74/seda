@@ -42,6 +42,36 @@ extension SpeakerPartLabelTests {
             ], notices: ["Quiet microphone", "Speaker names need review"])
     }
 
+    @MainActor @Test("Grouping affects speaker colors but preserves each timestamp's fractional seek position")
+    func transcriptRowActions() {
+        var meeting = sample()
+        let first = Utterance(speakerId: "one", startTime: 12.1, endTime: 12.6, text: "A", channel: 1)
+        let second = Utterance(speakerId: "two", startTime: 12.8, endTime: 14, text: "B", channel: 1)
+        var seeks: [TimeInterval] = []
+        func key(_ id: String) -> String {
+            let mapping = meeting.speakerMappings.first { $0.speakerId == id }
+            return TranscriptView.colorKey(for: mapping, in: meeting.speakerGroups) ?? id
+        }
+        #expect(key("two") == "one")
+        #expect(key("ch0_local") == "ch0_local")
+        #expect(key("unmapped") == "unmapped")
+        let original = TranscriptView(meeting: meeting) { seeks.append($0) }
+        let seekFirst = original.seekAction(for: first)
+        let seekSecond = original.seekAction(for: second)
+        #expect(seeks.isEmpty)
+        seekSecond()
+        seekFirst()
+        meeting.renameSpeakerGroup(containing: "two", to: "Sam", onlyThisId: true)
+        #expect(key("one") == "one")
+        #expect(key("two") == "two")
+        meeting.speakerMappings.append(
+            SpeakerMapping(speakerId: "two", displayName: "Lee", confidence: 1, source: .manual))
+        #expect(key("two") == "two")
+        let split = TranscriptView(meeting: meeting) { seeks.append($0) }
+        split.seekAction(for: second)()
+        #expect(seeks == [12.8, 12.1, 12.8])
+    }
+
     @MainActor @Test
     func renameGroupThenSplitOnePart() throws {
         let state = AppState(isDemoMode: true)
