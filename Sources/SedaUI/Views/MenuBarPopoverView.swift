@@ -40,11 +40,7 @@ public struct MenuBarPopoverView: View {
             } else {
                 VStack(spacing: 4) {
                     ForEach(appState.meetings.prefix(4)) { meeting in
-                        Button {
-                            appState.selectedMeetingId = meeting.id
-                            appState.activateAppForWindow()
-                            openWindow(id: "review")
-                        } label: {
+                        Button(action: windows.inspector(meeting.id)) {
                             recentRow(meeting)
                         }
                         .buttonStyle(.plain)
@@ -64,10 +60,7 @@ public struct MenuBarPopoverView: View {
                 .frame(height: 1)
 
             HStack {
-                Button {
-                    appState.activateAppForWindow()
-                    openWindow(id: "review")
-                } label: {
+                Button(action: windows.inspector()) {
                     Label("Open Inspector", systemImage: "macwindow")
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(SedaTheme.textPrimary)
@@ -85,10 +78,7 @@ public struct MenuBarPopoverView: View {
 
                 Spacer()
 
-                Button {
-                    appState.activateAppForWindow()
-                    openSettings()
-                } label: {
+                Button(action: windows.settings) {
                     Image(systemName: "gearshape")
                         .font(.system(size: 13))
                         .foregroundStyle(SedaTheme.textSecondary)
@@ -102,6 +92,36 @@ public struct MenuBarPopoverView: View {
         .frame(width: 296)
         .background(SedaTheme.popoverBackground)
         .foregroundStyle(SedaTheme.textPrimary)
+    }
+
+    @MainActor
+    struct WindowActions {
+        let state: AppState
+        let activate: () -> Void
+        let open: (String) -> Void
+        let showSettings: () -> Void
+
+        func inspector(_ id: UUID? = nil) -> () -> Void {
+            {
+                if let id {
+                    guard state.meetings.contains(where: { $0.id == id }) else { return }
+                    state.selectedMeetingId = id
+                }
+                activate()
+                open("review")
+            }
+        }
+
+        func settings() {
+            activate()
+            showSettings()
+        }
+    }
+
+    private var windows: WindowActions {
+        WindowActions(
+            state: appState, activate: appState.activateAppForWindow,
+            open: { openWindow(id: $0) }, showSettings: { openSettings() })
     }
 
     private var recordingBanner: some View {
@@ -211,11 +231,21 @@ public struct MenuBarPopoverView: View {
         )
     }
 
+    // A delayed click must not attach a different event or dismiss a newer prompt.
+    func recordAction(for displayed: CalendarEventContext?) -> () -> Void {
+        let state = appState
+        return {
+            guard state.nextUpcomingEvent == displayed,
+                state.scheduledPromptEvent == nil, state.adHocPromptID == nil
+            else { return }
+            state.startManualRecording(event: displayed)
+        }
+    }
+
     private var idleHeader: some View {
-        HStack {
-            Button {
-                appState.startManualRecording(event: appState.nextUpcomingEvent)
-            } label: {
+        let next = appState.nextUpcomingEvent
+        return HStack {
+            Button(action: recordAction(for: next)) {
                 Label("Record", systemImage: "record.circle")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(SedaTheme.onAccent)
@@ -227,7 +257,7 @@ public struct MenuBarPopoverView: View {
 
             Spacer()
 
-            if let next = appState.nextUpcomingEvent {
+            if let next {
                 VStack(alignment: .trailing, spacing: 1) {
                     Text(next.title)
                         .font(.system(size: 11.5, weight: .medium))

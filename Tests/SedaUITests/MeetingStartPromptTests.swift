@@ -301,3 +301,70 @@ extension MeetingStartPromptTests {
         #expect(view.recordingPrompt == nil)
     }
 }
+
+extension MeetingStartPromptTests {
+    @MainActor @Test("A stale Record click cannot switch meetings or clear a new prompt")
+    func delayedRecord() throws {
+        let state = promptDemoState()
+        defer { if state.isRecording { state.stopRecording() } }
+        let menu = MenuBarPopoverView(appState: state)
+        state.upcomingEvents = []
+        let ready = menu.recordAction(for: nil)
+        state.upcomingEvents = [Self.event]
+        ready()
+        #expect(!state.isRecording)
+        let old = menu.recordAction(for: Self.event)
+        let next = AppState.demoLiveEvent(endingIn: 600)
+        state.upcomingEvents = [next]
+        old()
+        #expect(!state.isRecording)
+        let current = menu.recordAction(for: next)
+        state.scheduledPromptEvent = next
+        current()
+        #expect(!state.isRecording)
+        #expect(state.scheduledPromptEvent == next)
+        state.scheduledPromptEvent = nil
+        state.adHocPromptBundleId = "com.example.call"
+        let prompt = try #require(state.adHocPromptID)
+        current()
+        #expect(!state.isRecording)
+        #expect(state.adHocPromptID == prompt)
+        state.adHocPromptBundleId = nil
+        menu.recordAction(for: next)()
+        #expect(state.isRecording)
+        #expect(state.activeMeetingRecord?.calendarEvent == next)
+    }
+
+    @MainActor @Test("An idle Record click without a calendar event starts an ad-hoc meeting")
+    func idleRecord() {
+        let state = promptDemoState()
+        defer { if state.isRecording { state.stopRecording() } }
+        state.upcomingEvents = []
+        MenuBarPopoverView(appState: state).recordAction(for: nil)()
+        #expect(state.isRecording)
+        #expect(state.activeMeetingRecord?.calendarEvent == nil)
+    }
+
+    @MainActor @Test("Inspector selects before activation and ignores retired rows")
+    func popoverWindows() throws {
+        let state = promptDemoState()
+        let first = try #require(state.meetings.first).id
+        let second = try #require(state.meetings.dropFirst().first).id
+        state.selectedMeetingId = first
+        var calls: [String] = []
+        let actions = MenuBarPopoverView.WindowActions(
+            state: state,
+            activate: {
+                #expect(state.selectedMeetingId == second)
+                calls.append("activate")
+            }, open: { calls.append($0) }, showSettings: { calls.append("settings") })
+        let retired = actions.inspector(first)
+        actions.inspector(second)()
+        state.meetings.removeAll { $0.id == first }
+        retired()
+        actions.inspector()()
+        actions.settings()
+        #expect(state.selectedMeetingId == second)
+        #expect(calls == ["activate", "review", "activate", "review", "activate", "settings"])
+    }
+}
