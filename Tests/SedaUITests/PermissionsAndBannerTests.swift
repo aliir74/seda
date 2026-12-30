@@ -218,3 +218,58 @@ extension PermissionsAndBannerTests {
         #expect(plain?.identifier != request.identifier)
     }
 }
+
+extension PermissionsAndBannerTests {
+    @Test func deliveryChecksPermissionBeforeBuildingAndDropsStaleBanners() async {
+        let denied = SedaNotifications.requestBuilder(
+            identifier: "denied", title: "Denied", body: "Call",
+            stillRelevant: {
+                Issue.record("Checked relevance after denial")
+                return true
+            })
+        await SedaNotifications.deliver(
+            denied, authorize: { false },
+            add: { _ in Issue.record("Delivered a denied notification") })
+        let stale = SedaNotifications.requestBuilder(
+            identifier: "expired", title: "Expired", body: "Call", stillRelevant: { false })
+        await SedaNotifications.deliver(
+            stale, authorize: { true },
+            add: { _ in
+                Issue.record("Delivered a stale notification")
+            })
+    }
+
+    @Test func meetingBannerSurvivesDeliveryAndRoutesStop() async throws {
+        let url = try #require(URL(string: "https://example.com/meeting"))
+        let build = SedaNotifications.requestBuilder(
+            identifier: "meeting", title: "Over", body: "Review",
+            categoryIdentifier: SedaNotifications.meetingOverCategory,
+            recordingId: "recording-1", eventId: "event-2", threadURL: url)
+        var answers: [BannerResponse] = []
+        await SedaNotifications.deliver(
+            build, authorize: { true },
+            add: { request in
+                #expect(request.identifier.hasPrefix("meeting-"))
+                #expect(request.content.title == "Over")
+                #expect(request.content.body == "Review")
+                answers.append(BannerResponse(action: SedaNotifications.stopRecordingAction, content: request.content))
+                throw CancellationError()
+            })
+        #expect(answers.count == 1)
+        let answer = try #require(answers.first)
+        #expect(answer.eventId == "event-2")
+        #expect(answer.category == SedaNotifications.meetingOverCategory)
+        #expect(answer.threadURL == url.absoluteString)
+        await MainActor.run {
+            let previous = SedaNotifications.onStopRecordingRequested
+            defer { SedaNotifications.onStopRecordingRequested = previous }
+            var stopped: [String] = []
+            SedaNotifications.onStopRecordingRequested = { stopped.append($0) }
+            answer.route()
+            let invalid = UNMutableNotificationContent()
+            invalid.userInfo = [SedaNotifications.recordingIdKey: 42]
+            BannerResponse(action: SedaNotifications.stopRecordingAction, content: invalid).route()
+            #expect(stopped == ["recording-1"])
+        }
+    }
+}

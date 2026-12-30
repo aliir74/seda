@@ -410,7 +410,18 @@ public enum SedaNotifications {
         threadURL: URL? = nil,
         stillRelevant: (@MainActor @Sendable () -> Bool)? = nil
     ) {
-        post { authorized in
+        post(
+            requestBuilder(
+                identifier: identifier, title: title, body: body, categoryIdentifier: categoryIdentifier,
+                recordingId: recordingId, eventId: eventId, threadURL: threadURL, stillRelevant: stillRelevant))
+    }
+
+    static func requestBuilder(
+        identifier: String, title: String, body: String, categoryIdentifier: String? = nil,
+        recordingId: String? = nil, eventId: String? = nil, threadURL: URL? = nil,
+        stillRelevant: (@MainActor @Sendable () -> Bool)? = nil
+    ) -> RequestBuilder {
+        { authorized in
             await makeRequest(
                 identifier: identifier, title: title, body: body, categoryIdentifier: categoryIdentifier,
                 recordingId: recordingId, eventId: eventId, threadURL: threadURL,
@@ -423,9 +434,19 @@ public enum SedaNotifications {
     static func post(_ build: @escaping RequestBuilder) {
         guard isRunningInsideAppBundle else { return }
         Task.detached {
-            guard let request = await build(await requestAuthorization()) else { return }
-            try? await UNUserNotificationCenter.current().add(request)
+            await deliver(
+                build, authorize: { await requestAuthorization() },
+                add: { request in
+                    try await UNUserNotificationCenter.current().add(request)
+                })
         }
+    }
+
+    static func deliver(
+        _ build: RequestBuilder, authorize: () async -> Bool, add: (UNNotificationRequest) async throws -> Void
+    ) async {
+        guard let request = await build(await authorize()) else { return }
+        try? await add(request)
     }
 
     static func makeRequest(
@@ -495,17 +516,30 @@ private final class ForegroundBannerDelegate: NSObject, UNUserNotificationCenter
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        let action = response.actionIdentifier
-        let content = response.notification.request.content
-        let category = content.categoryIdentifier
-        let recordingId = content.userInfo[SedaNotifications.recordingIdKey] as? String
-        let eventId = content.userInfo[SedaNotifications.eventIdKey] as? String
-        let threadURL = content.userInfo[SedaNotifications.threadURLKey] as? String
-        await MainActor.run {
-            SedaNotifications.handleResponse(
-                actionIdentifier: action, categoryIdentifier: category, recordingId: recordingId,
-                eventId: eventId, threadURL: threadURL
-            )
-        }
+        let answer = BannerResponse(action: response.actionIdentifier, content: response.notification.request.content)
+        await answer.route()
+    }
+}
+
+// Copy only Sendable values before leaving the notification delegate.
+struct BannerResponse: Sendable {
+    let action: String
+    let category: String
+    let recordingId: String?
+    let eventId: String?
+    let threadURL: String?
+
+    init(action: String, content: UNNotificationContent) {
+        self.action = action
+        category = content.categoryIdentifier
+        recordingId = content.userInfo[SedaNotifications.recordingIdKey] as? String
+        eventId = content.userInfo[SedaNotifications.eventIdKey] as? String
+        threadURL = content.userInfo[SedaNotifications.threadURLKey] as? String
+    }
+
+    @MainActor func route() {
+        SedaNotifications.handleResponse(
+            actionIdentifier: action, categoryIdentifier: category, recordingId: recordingId,
+            eventId: eventId, threadURL: threadURL)
     }
 }

@@ -738,16 +738,13 @@ public final class AppState {
     func beginAdHocPrompt(bundleId: String) -> SedaNotifications.RequestBuilder {
         let prompt = AdHocPrompt(bundleId: bundleId)
         adHocPrompt = prompt
-        return { [weak self] authorized in
-            await SedaNotifications.makeRequest(
-                identifier: "seda-adhoc",
-                title: "Call detected",
-                body: "Start recording this ad-hoc call in Seda? (\(bundleId))",
-                categoryIdentifier: SedaNotifications.adHocCallCategory,
-                eventId: prompt.id,
-                authorized: authorized,
-                stillRelevant: { [weak self] in self?.adHocPromptID == prompt.id }
-            )
-        }
+        return SedaNotifications.requestBuilder(
+            identifier: "seda-adhoc",
+            title: "Call detected",
+            body: "Start recording this ad-hoc call in Seda? (\(bundleId))",
+            categoryIdentifier: SedaNotifications.adHocCallCategory,
+            eventId: prompt.id,
+            stillRelevant: { [weak self] in self?.adHocPromptID == prompt.id }
+        )
     }
 }
