@@ -2,13 +2,20 @@
 import Foundation
 import os
 
+protocol AudioCaptureSession: Sendable {
+    func start(outputURL: URL) throws
+    func setPaused(_ paused: Bool)
+    func levelSnapshot() -> AudioLevelSnapshot
+    func stop() async throws -> URL
+}
+
 /// Real-time coordinator owning `AVAudioEngine` (mic) and `CoreAudioTapCapture`.
 ///
 /// The mic is always opened as a plain shared input. Never enable voice processing here: it switches the
 /// physical mic to a voice mode for every app, which restarts the meeting app's own mic stream (people stop
 /// hearing the user) and ducks the call. `EchoWordFilter` removes speaker bleed from the transcript instead.
 /// `scripts/check-mic-sharing.sh` guards this in CI.
-private final class AudioCaptureCoordinator: @unchecked Sendable {
+private final class AudioCaptureCoordinator: AudioCaptureSession, @unchecked Sendable {
     private let audioEngine = AVAudioEngine()
     private let systemTap = CoreAudioTapCapture()
     private var writer: DualChannelWriter?
@@ -103,16 +110,23 @@ public protocol AudioCapturing: Sendable {
 
 /// Thin actor control/telemetry facade over the real-time `AudioCaptureCoordinator`.
 public actor AudioCaptureEngine: AudioCapturing {
-    private var coordinator: AudioCaptureCoordinator?
+    private let makeSession: @Sendable () -> any AudioCaptureSession
+    private var coordinator: (any AudioCaptureSession)?
     public private(set) var isRecording: Bool = false
 
-    public init() {}
+    public init() {
+        makeSession = { AudioCaptureCoordinator() }
+    }
+
+    init(makeSession: @escaping @Sendable () -> any AudioCaptureSession) {
+        self.makeSession = makeSession
+    }
 
     public func startRecording(to outputURL: URL) throws {
         guard !isRecording else {
             throw AudioCaptureError.engineAlreadyRunning
         }
-        let coord = AudioCaptureCoordinator()
+        let coord = makeSession()
         try coord.start(outputURL: outputURL)
         self.coordinator = coord
         self.isRecording = true
