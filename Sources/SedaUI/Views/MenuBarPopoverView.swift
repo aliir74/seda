@@ -232,19 +232,29 @@ public struct MenuBarPopoverView: View {
     }
 
     // A delayed click must not attach a different event or dismiss a newer prompt.
-    func recordAction(for displayed: CalendarEventContext?) -> () -> Void {
+    func recordAction(for displayed: CalendarEventContext?, now: @escaping () -> Date = Date.init) -> () -> Void {
         let state = appState
         return {
-            guard state.nextUpcomingEvent == displayed,
+            guard state.nextUpcomingEvent(at: now()) == displayed,
                 state.scheduledPromptEvent == nil, state.adHocPromptID == nil
             else { return }
             state.startManualRecording(event: displayed)
         }
     }
 
+    // Time passing does not change the cached calendar. Refresh even when offline.
+    func headerDates(from now: Date) -> [Date] {
+        [now] + Set(appState.upcomingEvents.map(\.endDate).filter { $0 > now }).sorted()
+    }
+
     private var idleHeader: some View {
-        let next = appState.nextUpcomingEvent
-        return HStack {
+        TimelineView(.explicit(headerDates(from: Date()))) { context in
+            idleHeader(for: appState.nextUpcomingEvent(at: max(context.date, Date())))
+        }
+    }
+
+    private func idleHeader(for next: CalendarEventContext?) -> some View {
+        HStack {
             Button(action: recordAction(for: next)) {
                 Label("Record", systemImage: "record.circle")
                     .font(.system(size: 12, weight: .semibold))

@@ -368,3 +368,39 @@ extension MeetingStartPromptTests {
         #expect(calls == ["activate", "review", "activate", "review", "activate", "settings"])
     }
 }
+
+extension MeetingStartPromptTests {
+    @MainActor
+    @Test(
+        "The open menu advances through cached meetings at their end dates without a calendar refresh",
+        arguments: [true, false])
+    func cachedMeetingExpiry(hasNext: Bool) throws {
+        let state = promptDemoState()
+        defer { if state.isRecording { state.stopRecording() } }
+        let menu = MenuBarPopoverView(appState: state)
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        func event(_ id: String, _ offset: TimeInterval) -> CalendarEventContext {
+            CalendarEventContext(
+                eventId: id, accountEmail: "test@example.com", calendarId: "work",
+                calendarName: "Work", title: id, startDate: start.addingTimeInterval(offset),
+                endDate: start.addingTimeInterval(offset + 1800))
+        }
+        let first = event("First", 0)
+        let second = event("Second", 1800)
+        let cached = [event("Past", -1800), first] + (hasNext ? [second] : [])
+        state.upcomingEvents = cached
+        let dates = menu.headerDates(from: start)
+        #expect(dates == [start, first.endDate] + (hasNext ? [second.endDate] : []))
+        let boundary = try #require(dates.dropFirst().first)
+        let displayed = state.nextUpcomingEvent(at: boundary.addingTimeInterval(-1))
+        #expect(displayed == first)
+        menu.recordAction(for: displayed, now: { boundary })()
+        #expect(!state.isRecording)
+        let refreshed = state.nextUpcomingEvent(at: boundary)
+        #expect(refreshed == (hasNext ? second : nil))
+        menu.recordAction(for: refreshed, now: { boundary })()
+        #expect(state.isRecording)
+        #expect(state.activeMeetingRecord?.calendarEvent == refreshed)
+        #expect(state.upcomingEvents == cached)
+    }
+}

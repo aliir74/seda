@@ -189,9 +189,10 @@ public final class AppState {
         return meetings.first { $0.id == id }
     }
 
-    var nextUpcomingEvent: CalendarEventContext? {
-        let now = Date()
-        return upcomingEvents.first { $0.endDate > now }
+    var nextUpcomingEvent: CalendarEventContext? { nextUpcomingEvent(at: Date()) }
+
+    func nextUpcomingEvent(at now: Date) -> CalendarEventContext? {
+        upcomingEvents.first { $0.endDate > now }
     }
 
     func bootstrap() async {
