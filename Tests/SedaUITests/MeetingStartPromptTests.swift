@@ -221,6 +221,14 @@ extension MeetingStartPromptTests {
 }
 
 extension MeetingStartPromptTests {
+    // Older SDKs do not mark UNNotificationRequest as Sendable. Only return the fields we assert.
+    private static func bannerFields(
+        _ build: SedaNotifications.RequestBuilder, authorized: Bool
+    ) async -> (category: String, eventID: String?, body: String)? {
+        guard let content = await build(authorized)?.content else { return nil }
+        return (content.categoryIdentifier, content.userInfo[SedaNotifications.eventIdKey] as? String, content.body)
+    }
+
     @MainActor
     @Test("A delayed authorization only builds the banner for the current call")
     func delayedCallBanner() async throws {
@@ -230,14 +238,14 @@ extension MeetingStartPromptTests {
         let second = state.beginAdHocPrompt(bundleId: "test.fixture")
         let secondID = try #require(state.adHocPromptID)
         #expect(secondID != firstID)
-        #expect(await first(true) == nil)
-        #expect(await second(false) == nil)
-        let result = await second(true)
-        let request = try #require(result)
-        #expect(request.content.categoryIdentifier == SedaNotifications.adHocCallCategory)
-        #expect(request.content.userInfo[SedaNotifications.eventIdKey] as? String == secondID)
-        #expect(request.content.body.contains("test.fixture"))
+        #expect(await Self.bannerFields(first, authorized: true) == nil)
+        #expect(await Self.bannerFields(second, authorized: false) == nil)
+        let result = await Self.bannerFields(second, authorized: true)
+        let fields = try #require(result)
+        #expect(fields.category == SedaNotifications.adHocCallCategory)
+        #expect(fields.eventID == secondID)
+        #expect(fields.body.contains("test.fixture"))
         await state.handleDetectorAction(.clearPrompt)
-        #expect(await second(true) == nil)
+        #expect(await Self.bannerFields(second, authorized: true) == nil)
     }
 }
