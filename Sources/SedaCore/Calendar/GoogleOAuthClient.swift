@@ -305,8 +305,14 @@ enum OAuthRequestLine: Equatable {
 final class LoopbackOAuthServer: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "com.aliirani.seda.oauth-loopback")
-    private var continuation: CheckedContinuation<[String: String], Error>?
-    private var bufferedQuery: [String: String]?
+    // One listener serves one sign-in. All state transitions run on queue.
+    private enum Callback {
+        case idle
+        case buffered([String: String])
+        case waiting(CheckedContinuation<[String: String], Error>)
+        case finished
+    }
+    private var callback = Callback.idle
 
     private let connectionTimeout: TimeInterval
 
@@ -344,27 +350,39 @@ final class LoopbackOAuthServer: @unchecked Sendable {
     }
 
     func waitForCallback(timeoutSeconds: TimeInterval) async throws -> [String: String] {
-        try await withCheckedThrowingContinuation { cont in
-            queue.async { [weak self] in
-                guard let self else { return }
-                if let buffered = self.bufferedQuery {
-                    self.bufferedQuery = nil
-                    cont.resume(returning: buffered)
-                    return
-                }
-                self.continuation = cont
-                self.queue.asyncAfter(deadline: .now() + timeoutSeconds) { [weak self] in
-                    if let pending = self?.continuation {
-                        self?.continuation = nil
-                        pending.resume(throwing: GoogleOAuthError.cancelledOrTimedOut)
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { cont in
+                queue.async { [self] in
+                    switch self.callback {
+                    case .buffered(let query):
+                        self.callback = .finished
+                        cont.resume(returning: query)
+                    case .idle:
+                        self.callback = .waiting(cont)
+                        self.queue.asyncAfter(deadline: .now() + timeoutSeconds) { [weak self] in
+                            self?.endWait()
+                        }
+                    case .waiting, .finished:
+                        cont.resume(throwing: GoogleOAuthError.cancelledOrTimedOut)
                     }
                 }
             }
+        } onCancel: {
+            self.stop()
+        }
+    }
+
+    private func endWait() {
+        let previous = callback
+        callback = .finished
+        if case .waiting(let pending) = previous {
+            pending.resume(throwing: GoogleOAuthError.cancelledOrTimedOut)
         }
     }
 
     func stop() {
         listener.cancel()
+        queue.async { self.endWait() }
     }
 
     private func handle(_ connection: NWConnection) {
@@ -400,11 +418,14 @@ final class LoopbackOAuthServer: @unchecked Sendable {
             // Keep the connection alive until Network has processed the entire response.
             connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
 
-            if let pending = self.continuation {
-                self.continuation = nil
+            switch self.callback {
+            case .waiting(let pending):
+                self.callback = .finished
                 pending.resume(returning: queryMap)
-            } else {
-                self.bufferedQuery = queryMap
+            case .idle:
+                self.callback = .buffered(queryMap)
+            case .buffered, .finished:
+                break
             }
         }
     }

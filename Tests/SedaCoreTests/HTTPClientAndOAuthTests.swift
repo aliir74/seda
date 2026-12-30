@@ -381,7 +381,7 @@ extension HTTPClientAndOAuthTests {
 }
 
 extension HTTPClientAndOAuthTests {
-    @Test("Downloads and uploads reject responses without HTTP status codes")
+    @Test("Response validation rejects non-HTTP responses")
     func nonHTTPResponse() throws {
         let response = URLResponse(
             url: URL(fileURLWithPath: "/fixture"), mimeType: nil, expectedContentLength: 0, textEncodingName: nil)
@@ -390,6 +390,41 @@ extension HTTPClientAndOAuthTests {
             Issue.record("Accepted a non-HTTP response")
         } catch HTTPClientError.nonHTTPResponse {
             // Both transports must reject responses that cannot supply an HTTP status.
+        }
+    }
+}
+
+extension HTTPClientAndOAuthTests {
+    @Test("Cancelling a pending sign-in ends its wait before the callback timeout", .timeLimit(.minutes(1)))
+    func cancelPendingSignIn() async throws {
+        let server = try LoopbackOAuthServer()
+        _ = try await server.start()
+        defer { server.stop() }
+        let pending = Task { try await server.waitForCallback(timeoutSeconds: 4) }
+        try await Task.sleep(for: .milliseconds(50))
+        let start = ContinuousClock.now
+        pending.cancel()
+        await #expect(throws: GoogleOAuthError.cancelledOrTimedOut) { try await pending.value }
+        #expect(start.duration(to: .now) < .seconds(2))
+    }
+
+    @Test("An irrelevant request returns 404 and a repeated callback cannot replace the first", .timeLimit(.minutes(1)))
+    func firstBufferedCallbackWins() async throws {
+        let server = try LoopbackOAuthServer()
+        let port = try await server.start()
+        defer { server.stop() }
+        for path in ["/favicon.ico", "/oauth2callback?state=first&empty", "/oauth2callback?state=second"] {
+            let client = connect(port: port)
+            defer { client.cancel() }
+            try await sendPart("GET \(path) HTTP/1.1\r\n\r\n", to: client)
+            let reply = try await readReply(client)
+            let status = path == "/favicon.ico" ? "404 Not Found" : "200 OK"
+            #expect(String(decoding: reply, as: UTF8.self).hasPrefix("HTTP/1.1 " + status))
+        }
+        let query = try await server.waitForCallback(timeoutSeconds: 2)
+        #expect(query == ["state": "first", "empty": ""])
+        await #expect(throws: GoogleOAuthError.cancelledOrTimedOut) {
+            _ = try await server.waitForCallback(timeoutSeconds: 1)
         }
     }
 }
