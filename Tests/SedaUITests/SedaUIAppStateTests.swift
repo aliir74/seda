@@ -750,9 +750,9 @@ extension SedaUIAppStateTests {
 }
 
 private struct DelayedCalendar: CalendarEventsProviding {
-    let fetch: @Sendable () async throws -> [CalendarEventContext]
+    let fetch: @Sendable (SedaConfig) async throws -> [CalendarEventContext]
     func fetchEvents(from start: Date, to end: Date, config: SedaConfig) async throws -> [CalendarEventContext] {
-        try await fetch()
+        try await fetch(config)
     }
 }
 
@@ -770,7 +770,11 @@ extension SedaUIAppStateTests {
             title: "Other", startDate: event.startDate, endDate: event.endDate)
         let started = AsyncStream<Void>.makeStream()
         let resume = AsyncStream<Void>.makeStream()
-        let calendar = DelayedCalendar {
+        let fresh = CalendarEventContext(
+            eventId: "fresh", accountEmail: retained.email, calendarId: "primary", calendarName: "Other",
+            title: "New appointment", startDate: event.startDate, endDate: event.endDate)
+        let calendar = DelayedCalendar { config in
+            if config.googleAccounts == [retained] { return [fresh] }
             started.continuation.finish()
             for await _ in resume.stream {}
             if rejected { throw GoogleOAuthError.invalidGrant(accountEmail: removed.email) }
@@ -790,10 +794,16 @@ extension SedaUIAppStateTests {
         #expect(state.upcomingEvents == [other])
         #expect(state.scheduledPromptEvent == nil)
         #expect(state.meetingReminder.panel == nil)
+        // The remaining calendar should refresh without waiting for the old request.
+        for _ in 0..<100 {
+            if state.upcomingEvents == [fresh] { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(state.upcomingEvents == [fresh])
         resume.continuation.finish()
         await refresh.value
         #expect(state.statusBannerMessage == nil)
-        #expect(state.upcomingEvents == [other])
+        #expect(state.upcomingEvents == [fresh])
         #expect(state.config.googleAccounts == [retained])
         try await expectSavedConfig(state.config, at: tmp.appendingPathComponent("config.json"))
         await state.pollCalls(now: Date(), activeProcesses: [])
@@ -807,7 +817,7 @@ extension SedaUIAppStateTests {
     func offlineCalendarDisconnect() async throws {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: tmp) }
-        let calendar = DelayedCalendar { throw URLError(.notConnectedToInternet) }
+        let calendar = DelayedCalendar { _ in throw URLError(.notConnectedToInternet) }
         let detector = MeetingDetector()
         let (state, _, _, _, _, _) = recordingFixture(in: tmp, calendar: calendar, detector: detector)
         let event = AppState.demoLiveEvent(endingIn: 300)
@@ -833,5 +843,69 @@ extension SedaUIAppStateTests {
         #expect(state.meetingReminder.panel == nil)
         #expect(state.upcomingEvents.isEmpty)
         try await expectSavedConfig(state.config, at: tmp.appendingPathComponent("config.json"))
+    }
+}
+
+extension SedaUIAppStateTests {
+    @MainActor @Test("Disconnect leaves a running capture intact until the call hangs up")
+    func disconnectDuringRecording() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let detector = MeetingDetector()
+        let (state, _, audio, _, _, _) = recordingFixture(in: tmp, detector: detector)
+        let now = Date()
+        let event = AppState.demoLiveEvent(endingIn: 300, now: now)
+        let account = GoogleAccountConfig(email: event.accountEmail)
+        state.config.googleAccounts = [account]
+        state.upcomingEvents = [event]
+        state.config.scheduledMeetingStart = .autoStart
+        let active = [ActiveCallProcess(pid: 42, bundleId: "fixture")]
+        await state.pollCalls(now: now, activeProcesses: active)
+        let id = try #require(state.activeMeetingRecord?.id)
+        state.disconnectGoogleAccount(account)
+        await state.pollCalls(now: now.addingTimeInterval(1), activeProcesses: active)
+        #expect(state.upcomingEvents.isEmpty)
+        #expect(state.activeMeetingRecord?.id == id)
+        #expect(await audio.isRecording)
+        #expect(await detector.state == .recordingScheduled(event: event))
+        await state.pollCalls(now: now.addingTimeInterval(2), activeProcesses: [])
+        #expect(state.isRecording)
+        await state.pollCalls(
+            now: now.addingTimeInterval(3 + state.config.hangupSilenceTimeoutSeconds), activeProcesses: [])
+        #expect(!state.isRecording)
+        #expect(await !audio.isRecording)
+        #expect(await detector.state == .idle)
+        for _ in 0..<200 {
+            if state.meetings.first?.status != .transcribing { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(state.meetings.first?.id == id)
+        #expect(state.meetings.first?.status == .synced)
+        try await expectSavedConfig(state.config, at: tmp.appendingPathComponent("config.json"))
+    }
+
+    @MainActor @Test("A failed config save reports the error without dropping the remaining calendar")
+    func disconnectSaveFailure() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(
+            at: tmp.appendingPathComponent("config.json"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let calendar = DelayedCalendar { _ in throw URLError(.notConnectedToInternet) }
+        let (state, _, _, _, _, _) = recordingFixture(in: tmp, calendar: calendar)
+        let removed = GoogleAccountConfig(email: "removed@example.com")
+        let event = AppState.demoLiveEvent(endingIn: 300)
+        let retained = GoogleAccountConfig(email: event.accountEmail)
+        state.config.googleAccounts = [removed, retained]
+        state.upcomingEvents = [event]
+        state.scheduledPromptEvent = event
+        state.disconnectGoogleAccount(removed)
+        for _ in 0..<100 {
+            if state.statusBannerMessage != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(state.statusBannerMessage?.hasPrefix("Failed to save config:") == true)
+        #expect(state.config.googleAccounts == [retained])
+        #expect(state.upcomingEvents == [event])
+        #expect(state.scheduledPromptEvent == event)
     }
 }

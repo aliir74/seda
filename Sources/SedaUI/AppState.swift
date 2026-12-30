@@ -282,6 +282,14 @@ public final class AppState {
         config.googleAccounts.removeAll { $0.id == account.id }
         saveSecret("", for: .googleRefreshToken(accountEmail: account.email))
         saveConfig()
+
+        // The invalidated fetch also covered the remaining calendars. Replace it
+        // unless another refresh or disconnect has already superseded this one.
+        guard !config.googleAccounts.isEmpty else { return }
+        Task { [calendarRefresh] in
+            guard self.calendarRefresh == calendarRefresh else { return }
+            await refreshCalendarEvents()
+        }
     }
 
     public func startManualRecording(event: CalendarEventContext? = nil) {
