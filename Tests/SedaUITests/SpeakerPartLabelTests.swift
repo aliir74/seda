@@ -94,6 +94,12 @@ extension SpeakerPartLabelTests {
         state.meetings[0].notices = []
         let clean = try #require(SedaSnapshotRenderer.renderBitmap(review, size: size))
         #expect(warnings.tiffRepresentation != clean.tiffRepresentation)
+        state.reportSpeakerEdit(UUID())
+        let unrelated = try #require(SedaSnapshotRenderer.renderBitmap(review, size: size))
+        #expect(unrelated.tiffRepresentation == clean.tiffRepresentation)
+        state.reportSpeakerEdit(meeting.id)
+        let conflict = try #require(SedaSnapshotRenderer.renderBitmap(review, size: size))
+        #expect(conflict.tiffRepresentation != clean.tiffRepresentation)
         // Keep the hint and title line count identical so only the scope picker adds height.
         var single = meeting
         single.speakerMappings.remove(at: 1)

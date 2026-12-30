@@ -275,6 +275,8 @@ public final class AppState {
     private var disconnectedCalendars: Set<String> = []
 
     func disconnectGoogleAccount(_ account: GoogleAccountConfig) {
+        // A queued Disconnect can outlive the row that requested it.
+        guard config.googleAccounts.contains(account) else { return }
         calendarRefresh = UUID()
         disconnectedCalendars.insert(account.id)
         upcomingEvents.removeAll { $0.accountEmail.lowercased() == account.id }
@@ -410,6 +412,8 @@ public final class AppState {
                 replaceMeetingInList(stale.current)
                 reportSpeakerEdit(meetingId)
             } catch let failure as MeetingPipeline.SpeakerNoteExportError {
+                Self.log.error(
+                    "Speaker note export failed: \(failure.underlying.localizedDescription, privacy: .private)")
                 replaceMeetingInList(failure.saved)
                 reportSpeakerEdit(
                     meetingId, message: "Name saved, but the note could not be updated. Save the name again to retry.")

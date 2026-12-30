@@ -36,7 +36,8 @@ public struct SettingsView: View {
         _ draft: Binding<RoutingDraft>, choose: @escaping @MainActor () -> String? = { pickFolder() }
     ) -> @MainActor () -> Void {
         {
-            guard let path = choose() else { return }
+            let original = draft.wrappedValue
+            guard let path = choose(), draft.wrappedValue == original else { return }
             draft.wrappedValue.folder = path
         }
     }
@@ -166,19 +167,16 @@ public struct SettingsView: View {
                                 }
                             }
                             Spacer()
-                            Button("Disconnect", role: .destructive) {
-                                appState.disconnectGoogleAccount(account)
-                            }
-                            .controlSize(.small)
+                            Button("Disconnect", role: .destructive, action: disconnectAction(account))
+                                .controlSize(.small)
                         }
                     }
                 }
 
-                Button("+ Connect Google Account") {
-                    appState.connectGoogleAccount()
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(appState.config.googleClientId.isEmpty || (credentials[.googleClientSecret] ?? "").isEmpty)
+                Button("+ Connect Google Account", action: appState.connectGoogleAccount)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(
+                        appState.config.googleClientId.isEmpty || (credentials[.googleClientSecret] ?? "").isEmpty)
             }
         }
         .formStyle(.grouped)
@@ -193,12 +191,9 @@ public struct SettingsView: View {
                         Text("Output folder")
                             .fontWeight(.medium)
                         Spacer()
-                        Button("Reveal") {
-                            let expanded = (appState.config.defaultOutputFolder as NSString).expandingTildeInPath
-                            NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: expanded)
-                        }
-                        .controlSize(.small)
-                        .disabled(appState.config.defaultOutputFolder.isEmpty)
+                        Button("Reveal", action: revealFolderAction())
+                            .controlSize(.small)
+                            .disabled(appState.config.defaultOutputFolder.isEmpty)
 
                         Button("Choose…", action: folderAction(\.defaultOutputFolder))
                             .controlSize(.small)
@@ -438,12 +433,29 @@ public struct SettingsView: View {
         return path
     }
 
+    func disconnectAction(_ account: GoogleAccountConfig) -> @MainActor () -> Void {
+        { [appState] in appState.disconnectGoogleAccount(account) }
+    }
+
+    func revealFolderAction(
+        reveal: @escaping @MainActor (String) -> Void = {
+            NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: $0)
+        }
+    ) -> @MainActor () -> Void {
+        { [appState] in
+            let path = appState.config.defaultOutputFolder
+            guard !path.isEmpty else { return }
+            reveal((path as NSString).expandingTildeInPath)
+        }
+    }
+
     func folderAction(
         _ key: WritableKeyPath<SedaConfig, String>,
         choose: @escaping @MainActor () -> String? = { SettingsView.pickFolder() }
     ) -> @MainActor () -> Void {
         { [appState] in
-            guard let path = choose() else { return }
+            let original = appState.config[keyPath: key]
+            guard let path = choose(), appState.config[keyPath: key] == original else { return }
             appState.config[keyPath: key] = path
             appState.saveConfig()
         }

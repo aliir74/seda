@@ -1133,3 +1133,51 @@ extension SedaUIAppStateTests {
         #expect(try secrets.get(.llmAPIKey(.gemini)) == "updated")
     }
 }
+
+extension SedaUIAppStateTests {
+    @MainActor @Test
+    func delayedSettingsActions() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let (state, _, _, secrets, _, _) = recordingFixture(in: tmp)
+        let view = SettingsView(appState: state)
+        let account = GoogleAccountConfig(email: "demo@example.invalid", needsReauth: true)
+        var refreshed = account
+        refreshed.needsReauth = false
+        let key = SecretKey.googleRefreshToken(accountEmail: account.email)
+        try secrets.set("new", for: key)
+        state.config.googleAccounts = [account]
+        let delayed = view.disconnectAction(account)
+        state.config.googleAccounts = [refreshed]
+        delayed()
+        #expect(state.config.googleAccounts == [refreshed])
+        #expect(try secrets.get(key) == "new")
+        let latest = tmp.appendingPathComponent("latest").path
+        view.folderAction(\.defaultOutputFolder) {
+            state.config.defaultOutputFolder = latest
+            return "outdated"
+        }()
+        #expect(state.config.defaultOutputFolder == latest)
+        var draft = SettingsView.RoutingDraft()
+        draft.name = "First"
+        let binding = Binding(get: { draft }, set: { draft = $0 })
+        SettingsView.chooseRuleFolder(binding) {
+            draft = SettingsView.RoutingDraft()
+            draft.name = "Replacement"
+            return "outdated"
+        }()
+        var revealed: [String] = []
+        let reveal = view.revealFolderAction { revealed.append($0) }
+        state.config.defaultOutputFolder = ""
+        reveal()
+        state.config.defaultOutputFolder = "~/Notes"
+        reveal()
+        #expect(revealed == [NSHomeDirectory() + "/Notes"])
+        view.disconnectAction(refreshed)()
+        #expect(state.config.googleAccounts.isEmpty)
+        #expect(try secrets.get(key) == nil)
+        try await expectSavedConfig(state.config, at: tmp.appendingPathComponent("config.json"))
+        #expect(draft.name == "Replacement")
+        #expect(draft.folder.isEmpty)
+    }
+}
