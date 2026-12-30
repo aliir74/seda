@@ -51,9 +51,20 @@ public final class AppState {
     public var activeMeetingRecord: MeetingRecord?
     public var levelSnapshot: AudioLevelSnapshot = AudioLevelSnapshot()
     // Two successive calls can use the same app. Each prompt needs its own identity.
-    @ObservationIgnored private(set) var adHocPromptID: String?
+    private struct AdHocPrompt {
+        let bundleId: String
+        let id: String
+
+        init(bundleId: String) {
+            self.bundleId = bundleId
+            id = UUID().uuidString
+        }
+    }
+    private var adHocPrompt: AdHocPrompt?
+    var adHocPromptID: String? { adHocPrompt?.id }
     public var adHocPromptBundleId: String? {
-        didSet { adHocPromptID = adHocPromptBundleId == nil ? nil : UUID().uuidString }
+        get { adHocPrompt?.bundleId }
+        set { adHocPrompt = newValue.map(AdHocPrompt.init) }
     }
     let meetingReminder = MeetingReminder()
     public var scheduledPromptEvent: CalendarEventContext? {
@@ -661,8 +672,7 @@ public final class AppState {
         case .promptAdHocCall(let bundleId):
             Self.log.notice("Posting ad-hoc recording prompt")
             scheduledPromptEvent = nil
-            adHocPromptBundleId = bundleId
-            postAdHocNotificationIfBundled(bundleId: bundleId)
+            SedaNotifications.post(beginAdHocPrompt(bundleId: bundleId))
         case .expireScheduledPrompt:
             guard let event = scheduledPromptEvent else { return }
             scheduledPromptEvent = nil
@@ -725,15 +735,19 @@ public final class AppState {
         SedaNotifications.configure()
     }
 
-    private func postAdHocNotificationIfBundled(bundleId: String) {
-        guard let promptID = adHocPromptID else { return }
-        SedaNotifications.post(
-            identifier: "seda-adhoc",
-            title: "Call detected",
-            body: "Start recording this ad-hoc call in Seda? (\(bundleId))",
-            categoryIdentifier: SedaNotifications.adHocCallCategory,
-            eventId: promptID,
-            stillRelevant: { [weak self] in self?.adHocPromptID == promptID }
-        )
+    func beginAdHocPrompt(bundleId: String) -> SedaNotifications.RequestBuilder {
+        let prompt = AdHocPrompt(bundleId: bundleId)
+        adHocPrompt = prompt
+        return { [weak self] authorized in
+            await SedaNotifications.makeRequest(
+                identifier: "seda-adhoc",
+                title: "Call detected",
+                body: "Start recording this ad-hoc call in Seda? (\(bundleId))",
+                categoryIdentifier: SedaNotifications.adHocCallCategory,
+                eventId: prompt.id,
+                authorized: authorized,
+                stillRelevant: { [weak self] in self?.adHocPromptID == prompt.id }
+            )
+        }
     }
 }

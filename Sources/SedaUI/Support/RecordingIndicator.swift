@@ -410,14 +410,20 @@ public enum SedaNotifications {
         threadURL: URL? = nil,
         stillRelevant: (@MainActor @Sendable () -> Bool)? = nil
     ) {
+        post { authorized in
+            await makeRequest(
+                identifier: identifier, title: title, body: body, categoryIdentifier: categoryIdentifier,
+                recordingId: recordingId, eventId: eventId, threadURL: threadURL,
+                authorized: authorized, stillRelevant: stillRelevant)
+        }
+    }
+
+    typealias RequestBuilder = @Sendable (Bool) async -> UNNotificationRequest?
+
+    static func post(_ build: @escaping RequestBuilder) {
         guard isRunningInsideAppBundle else { return }
         Task.detached {
-            guard
-                let request = await makeRequest(
-                    identifier: identifier, title: title, body: body, categoryIdentifier: categoryIdentifier,
-                    recordingId: recordingId, eventId: eventId, threadURL: threadURL,
-                    authorized: await requestAuthorization(), stillRelevant: stillRelevant)
-            else { return }
+            guard let request = await build(await requestAuthorization()) else { return }
             try? await UNUserNotificationCenter.current().add(request)
         }
     }

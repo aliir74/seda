@@ -219,3 +219,25 @@ extension MeetingStartPromptTests {
         #expect(!state.isRecording)
     }
 }
+
+extension MeetingStartPromptTests {
+    @MainActor
+    @Test("A delayed authorization only builds the banner for the current call")
+    func delayedCallBanner() async throws {
+        let state = AppState(isDemoMode: true)
+        let first = state.beginAdHocPrompt(bundleId: "test.fixture")
+        let firstID = try #require(state.adHocPromptID)
+        let second = state.beginAdHocPrompt(bundleId: "test.fixture")
+        let secondID = try #require(state.adHocPromptID)
+        #expect(secondID != firstID)
+        #expect(await first(true) == nil)
+        #expect(await second(false) == nil)
+        let result = await second(true)
+        let request = try #require(result)
+        #expect(request.content.categoryIdentifier == SedaNotifications.adHocCallCategory)
+        #expect(request.content.userInfo[SedaNotifications.eventIdKey] as? String == secondID)
+        #expect(request.content.body.contains("test.fixture"))
+        await state.handleDetectorAction(.clearPrompt)
+        #expect(await second(true) == nil)
+    }
+}
