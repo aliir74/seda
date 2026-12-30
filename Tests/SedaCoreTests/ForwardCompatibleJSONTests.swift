@@ -145,7 +145,8 @@ extension ForwardCompatibleJSONTests {
         let bytes = try JSONSerialization.data(withJSONObject: newer)
         try bytes.write(to: url)
         if loadFirst { await #expect(throws: DecodingError.self) { try await manager.load() } }
-        await #expect(throws: (any Error).self) { try await manager.save(SedaConfig()) }
+        let error = await #expect(throws: CocoaError.self) { try await manager.save(SedaConfig()) }
+        #expect(error?.filePath == url.path)
         #expect(try Data(contentsOf: url) == bytes)
         if !loadFirst { #expect(try await manager.load() == known) }
     }
@@ -165,5 +166,53 @@ extension ForwardCompatibleJSONTests {
         let error = await #expect(throws: CocoaError.self) { try await store.save(meeting) }
         #expect(error?.filePath == url.path)
         #expect(try Data(contentsOf: url) == bytes)
+    }
+}
+
+extension ForwardCompatibleJSONTests {
+    @Test(
+        "Loading with a fallback must not authorize replacing a newer setting",
+        arguments: ["audioRetentionMode", "meetingAutomation"])
+    func preservesUnknownSettingAfterTolerantLoad(section: String) async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("config.json")
+        let config = SedaConfig(userDisplayName: "Original")
+        var newer = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(config)) as? [String: Any])
+        let key = section == "audioRetentionMode" ? "kind" : "target"
+        newer[section] = [key: "future", "futureOption": "keep"]
+        let original = try JSONSerialization.data(withJSONObject: newer)
+        try original.write(to: url)
+
+        let manager = ConfigManager(configURL: url)
+        var edit = try await manager.load()
+        #expect(edit.audioRetentionMode == .nextToTranscript)
+        if section == "meetingAutomation" { #expect(edit.meetingAutomation?.target == .t3Code) }
+        edit.userDisplayName = "Edited"
+        let error = await #expect(throws: CocoaError.self) { try await manager.save(edit) }
+        #expect(error?.filePath == url.path)
+        #expect(try Data(contentsOf: url) == original)
+        #expect(try await manager.load().userDisplayName == "Original")
+    }
+}
+
+extension ForwardCompatibleJSONTests {
+    @Test("An older automation section without a target remains editable")
+    func savesLegacyAutomation() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("config.json")
+        let manager = ConfigManager(configURL: url)
+        try await manager.save(SedaConfig())
+        var legacy = try object(at: url)
+        legacy["meetingAutomation"] = ["enabled": false]
+        try JSONSerialization.data(withJSONObject: legacy).write(to: url)
+        let editor = ConfigManager(configURL: url)
+        var edit = try await editor.load()
+        edit.userDisplayName = "Updated"
+        try await editor.save(edit)
+        let saved = try await ConfigManager(configURL: url).load()
+        #expect(saved.meetingAutomation?.target == .t3Code)
+        #expect(saved.userDisplayName == "Updated")
     }
 }

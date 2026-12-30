@@ -54,6 +54,11 @@ public struct RoutingRule: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+extension CodingUserInfoKey {
+    // A fallback is safe for reading older settings, but saving it would erase the original value.
+    static let validatingConfigSave = CodingUserInfoKey(rawValue: "Seda.validatingConfigSave")!
+}
+
 public enum AudioRetentionMode: Codable, Sendable, Equatable {
     case nextToTranscript
     case appSupport(retentionDays: Int?)
@@ -76,6 +81,10 @@ public enum AudioRetentionMode: Codable, Sendable, Equatable {
         case "deleteAfterTranscription":
             self = .deleteAfterTranscription
         default:
+            if decoder.userInfo[.validatingConfigSave] != nil {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .kind, in: container, debugDescription: "Unknown audio retention mode")
+            }
             self = .nextToTranscript
         }
     }
@@ -306,7 +315,9 @@ public actor ConfigManager {
             existingFileAt: configURL,
             knownKeys: SedaConfig.knownKeys
         ) { existing in
-            _ = try JSONDecoder().decode(SedaConfig.self, from: existing)
+            let decoder = JSONDecoder()
+            decoder.userInfo[.validatingConfigSave] = true
+            _ = try decoder.decode(SedaConfig.self, from: existing)
         }
         try data.write(to: configURL, options: .atomic)
         cached = config

@@ -62,8 +62,12 @@ public struct MeetingAutomationSettings: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
-        let rawTarget = try c.decodeIfPresent(String.self, forKey: .target)
-        target = rawTarget.flatMap(MeetingAutomationTarget.init(rawValue:)) ?? .t3Code
+        if decoder.userInfo[.validatingConfigSave] != nil {
+            target = try c.decodeIfPresent(MeetingAutomationTarget.self, forKey: .target) ?? .t3Code
+        } else {
+            let rawTarget = try c.decodeIfPresent(String.self, forKey: .target)
+            target = rawTarget.flatMap(MeetingAutomationTarget.init(rawValue:)) ?? .t3Code
+        }
         prompt = try c.decodeIfPresent(String.self, forKey: .prompt) ?? Self.defaultPrompt
         workingDirectory = try c.decodeIfPresent(String.self, forKey: .workingDirectory) ?? ""
         launchCommand = try c.decodeIfPresent(String.self, forKey: .launchCommand)
