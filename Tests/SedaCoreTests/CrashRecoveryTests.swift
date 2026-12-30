@@ -151,8 +151,9 @@ extension CrashRecoveryTests {
         #expect(try Data(contentsOf: journal) == pcm)
     }
 
-    @Test("A converter leaves an unrelated journal beside its output untouched")
-    func converterLeavesOtherJournalAlone() async throws {
+    // A partial final frame can share a read with complete frames or arrive alone after six full reads.
+    @Test("A converter leaves an unrelated journal beside its output untouched", arguments: [96_001, 98_305])
+    func converterLeavesOtherJournalAlone(byteCount: Int) async throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? fm.removeItem(at: root) }
@@ -160,7 +161,7 @@ extension CrashRecoveryTests {
         let input = root.appendingPathComponent("input.seda-pcm")
         let output = root.appendingPathComponent("output.m4a")
         let other = DualChannelWriter.journalURL(for: output)
-        try Data(repeating: 1, count: 96_001).write(to: input)
+        try Data(repeating: 1, count: byteCount).write(to: input)
         let sentinel = Data("other recording".utf8)
         try sentinel.write(to: other)
         try await RecordingRecovery.convertJournalToM4A(journalURL: input, outputM4AURL: output)
@@ -315,8 +316,9 @@ extension CrashRecoveryTests {
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? fm.removeItem(at: root) }
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
-        let journal = root.appendingPathComponent("session.seda-pcm")
-        let original = root.appendingPathComponent("session.m4a")
+        let id = UUID()
+        let journal = root.appendingPathComponent(id.uuidString + ".seda-pcm")
+        let original = root.appendingPathComponent(id.uuidString + ".m4a")
         let pcm = Data(repeating: 1, count: 96_000)
         let unfinished = Data("unfinished".utf8)
         try pcm.write(to: journal)
@@ -331,18 +333,21 @@ extension CrashRecoveryTests {
             #expect(try Data(contentsOf: journal) == pcm)
             #expect(try Data(contentsOf: original) == unfinished)
         }
+        let start = Date(timeIntervalSince1970: 1_765_200_000)
+        try await store.save(MeetingRecord(id: id, title: "Interrupted", startedAt: start, status: .recording))
         let verified = 0.512
         let retry = await RecordingRecovery.recoverInterruptedRecordings(
             stagingDirectory: root, store: store, readDuration: { _ in verified })
         let item = try #require(retry.first)
+        #expect(item.meeting.id == id)
+        #expect(item.meeting.startedAt == start)
         #expect(item.durationSeconds == verified)
-        let saved = try #require(try await store.load(id: item.meeting.id))
+        let saved = try #require(try await store.load(id: id))
         #expect(saved.durationSeconds == verified)
         let end = item.meeting.startedAt.addingTimeInterval(verified)
         #expect(item.meeting.endedAt == end)
         // MeetingStore serializes ISO 8601 timestamps to whole seconds.
-        let storedEnd = try #require(saved.endedAt)
-        #expect(storedEnd.timeIntervalSince1970 == floor(end.timeIntervalSince1970))
+        #expect(saved.endedAt == start)
         #expect(!fm.fileExists(atPath: journal.path))
         #expect(!fm.fileExists(atPath: original.path))
     }
