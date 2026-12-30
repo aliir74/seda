@@ -181,6 +181,12 @@ public actor GoogleOAuthClient {
         return refreshed.accessToken
     }
 
+    // A late 401 for an earlier request must not evict a newer token.
+    func invalidateCachedToken(for accountEmail: String, matching rejected: String) {
+        guard accessTokenCache[accountEmail.lowercased()]?.token == rejected else { return }
+        invalidateCachedToken(for: accountEmail)
+    }
+
     public func invalidateCachedToken(for accountEmail: String) {
         accessTokenCache.removeValue(forKey: accountEmail.lowercased())
     }

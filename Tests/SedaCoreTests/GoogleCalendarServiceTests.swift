@@ -146,3 +146,85 @@ struct GoogleCalendarServiceTests {
         }
     }
 }
+
+extension GoogleCalendarServiceTests {
+    @Test("Only a 401 forces the next calendar request to refresh", arguments: [401, 503], [true, false])
+    func calendarErrors(status: Int, listing: Bool) async throws {
+        let email = "test@example.com"
+        let secrets = InMemorySecretStore(initial: [
+            .googleClientSecret: "secret", .googleRefreshToken(accountEmail: email): "refresh",
+        ])
+        let client = MockHTTPClient { request in
+            if request.url?.host == "oauth2.googleapis.com" {
+                return (Data(#"{"access_token":"cached","expires_in":3600}"#.utf8), 200)
+            }
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer cached")
+            return (Data("failure".utf8), status)
+        }
+        let oauth = GoogleOAuthClient(http: client, secrets: secrets)
+        let service = GoogleCalendarService(http: client, oauth: oauth, secrets: secrets)
+        let config = SedaConfig(googleClientId: "client", googleAccounts: [GoogleAccountConfig(email: email)])
+        for _ in 0..<2 {
+            do {
+                if listing {
+                    _ = try await service.listCalendars(for: email, clientId: "client")
+                } else {
+                    _ = try await service.fetchEvents(from: .now, to: .now, config: config)
+                }
+                Issue.record("Expected an HTTP failure")
+            } catch HTTPClientError.statusCode(let code, let message) {
+                #expect(code == status)
+                #expect(message == (listing || status != 401 ? "failure" : "Unauthorized"))
+            }
+        }
+        await oauth.invalidateCachedToken(for: email, matching: "obsolete")
+        if status == 503 {
+            _ = try await oauth.validAccessToken(for: email, clientId: "client", clientSecret: "secret")
+        }
+        let refreshes = client.requests.filter { $0.url?.host == "oauth2.googleapis.com" }
+        #expect(refreshes.count == (status == 401 ? 2 : 1))
+    }
+
+    @Test("Calendar fallback skips cancelled and malformed entries and selects the video link")
+    func eventFallbacks() async throws {
+        let email = "test@example.com"
+        let secrets = InMemorySecretStore(initial: [
+            .googleClientSecret: "secret", .googleRefreshToken(accountEmail: email): "refresh",
+        ])
+        let client = MockHTTPClient { request in
+            if request.url?.host == "oauth2.googleapis.com" {
+                return (Data(#"{"access_token":"cached","expires_in":3600}"#.utf8), 200)
+            }
+            if request.url?.lastPathComponent == "calendarList" { return (Data("{}".utf8), 200) }
+            #expect(request.url?.path.hasSuffix("/primary/events") == true)
+            let json = """
+                {"items":[
+                    {"id":"cancelled","status":"cancelled"},
+                    {"id":"broken","start":{"dateTime":"invalid"},"end":{"dateTime":"invalid"}},
+                    {"id":"valid","start":{"dateTime":"2026-12-08T18:00:00.100Z"},
+                    "end":{"dateTime":"2026-12-08T18:45:00.100Z"},
+                    "attendees":[{},{"email":"TEST@example.com"}],
+                    "conferenceData":{"entryPoints":[{"entryPointType":"phone","uri":"tel:123"},
+                    {"entryPointType":"video","uri":"https://example.com/video"}]}}
+                ]}
+                """
+            return (Data(json.utf8), 200)
+        }
+        let oauth = GoogleOAuthClient(http: client, secrets: secrets)
+        let service = GoogleCalendarService(http: client, oauth: oauth, secrets: secrets)
+        let accounts = [
+            GoogleAccountConfig(email: "skip@example.com", needsReauth: true),
+            GoogleAccountConfig(email: email, selectedCalendarIds: []),
+        ]
+        let config = SedaConfig(googleClientId: "client", googleAccounts: accounts)
+        let calendars = try await service.listCalendars(for: email, clientId: "client")
+        #expect(calendars.isEmpty)
+        let events = try await service.fetchEvents(from: .now, to: .now, config: config)
+        #expect(events.map(\.eventId) == ["valid"])
+        let event = try #require(events.first)
+        #expect(event.title == "Untitled Meeting")
+        #expect(event.calendarName == email)
+        #expect(event.attendees.map(\.isSelf) == [true])
+        #expect(event.conferenceURL == "https://example.com/video")
+    }
+}
