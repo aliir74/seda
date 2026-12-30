@@ -118,6 +118,10 @@ struct CoreEdgeBranchesTests {
         let saved = try await store.load(id: retained.id)
         #expect(saved?.notices == retained.notices)
         #expect(saved?.audioPath == directory.path)
+        #expect(saved?.pendingAudioDeletion != nil)
+        let again = try await p1.retranscribe(meetingId: retained.id, config: cfgDelete)
+        #expect(again.notices?.last?.contains("could not be deleted") == true)
+        #expect(again.pendingAudioDeletion == saved?.pendingAudioDeletion)
         for folder in [directory, metadata] {
             #expect(try Data(contentsOf: folder.appendingPathComponent("marker")) == Data("keep".utf8))
         }
@@ -241,5 +245,65 @@ struct CoreEdgeBranchesTests {
 
         #expect(KeychainError.unexpectedStatus(-25300).errorDescription?.contains("-25300") == true)
         #expect(KeychainError.invalidData.errorDescription?.isEmpty == false)
+    }
+}
+
+extension CoreEdgeBranchesTests {
+    @Test(
+        "Re-transcription only deletes the original pending recording",
+        arguments: ["retry", "pinned", "legacy", "replaced", "keep"])
+    func pendingCleanup(scenario: String) async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let store = MeetingStore(baseDirectory: root.appendingPathComponent("store"))
+        let pipe = MeetingPipeline(store: store, sttProvider: SimpleSTT(), llmProviderFactory: { _ in nil })
+        let audio = root.appendingPathComponent("meeting.m4a")
+        let note = root.appendingPathComponent("note.md")
+        try Data("original".utf8).write(to: audio)
+        try Data("Note".utf8).write(to: note)
+        var record = MeetingRecord(
+            title: "Fixture", startedAt: Date(), status: .synced,
+            audioPath: audio.path, markdownPath: note.path, pinAudio: scenario == "pinned")
+        if scenario != "legacy" {
+            record.pendingAudioDeletion = MeetingPipeline.audioIdentity(audio)
+            try #require(record.pendingAudioDeletion != nil)
+        }
+        try await store.save(record)
+        if scenario == "replaced" {
+            try Data("different recording".utf8).write(to: audio, options: .atomic)
+        }
+        let config = SedaConfig(
+            userDisplayName: "Ali", defaultOutputFolder: root.path,
+            audioRetentionMode: scenario == "keep" ? .nextToTranscript : .deleteAfterTranscription)
+        let result = try await pipe.retranscribe(meetingId: record.id, config: config)
+        let saved = try #require(try await store.load(id: record.id))
+        #expect(result.status == .synced)
+        #expect(saved.audioPath == (scenario == "retry" ? nil : audio.path))
+        #expect(fm.fileExists(atPath: audio.path) == (scenario != "retry"))
+        if scenario == "replaced" {
+            #expect(try Data(contentsOf: audio) == Data("different recording".utf8))
+            #expect(saved.notices?.last?.contains("could not be deleted") == true)
+            #expect(saved.pendingAudioDeletion == record.pendingAudioDeletion)
+        } else {
+            #expect(saved.pendingAudioDeletion == nil)
+        }
+    }
+
+    @Test("Cleanup metadata failure keeps the completed export and prior notices")
+    func cleanupSaveFailure() async throws {
+        let fm = FileManager.default
+        let blocked = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: blocked) }
+        try Data().write(to: blocked)
+        let meeting = MeetingRecord(
+            title: "Saved", startedAt: Date(), status: .synced,
+            markdownPath: "/fixture.md", notices: ["Existing"])
+        let result = await MeetingPipeline.saveCleanup(meeting, store: MeetingStore(baseDirectory: blocked))
+        #expect(result.status == .synced)
+        #expect(result.markdownPath == meeting.markdownPath)
+        #expect(result.notices?.first == "Existing")
+        #expect(result.notices?.last?.contains("cleanup status") == true)
     }
 }

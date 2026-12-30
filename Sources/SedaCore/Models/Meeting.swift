@@ -212,6 +212,8 @@ public struct MeetingRecord: Codable, Sendable, Equatable, Identifiable {
     public var transcript: TranscriptResult?
     public var speakerMappings: [SpeakerMapping]
     public var summaryMarkdown: String?
+    // Absent for legacy records and audio deliberately retained on an earlier export.
+    var pendingAudioDeletion: String?
     public var pinAudio: Bool
     public var lastError: String?
     /// Non-fatal problems found while processing (silent mic, failed speaker attribution).
@@ -224,7 +226,7 @@ public struct MeetingRecord: Codable, Sendable, Equatable, Identifiable {
     public static let knownKeys: Set<String> = [
         "id", "title", "startedAt", "endedAt", "durationSeconds", "status", "calendarEvent",
         "audioPath", "markdownPath", "transcript", "speakerMappings", "summaryMarkdown",
-        "pinAudio", "lastError", "notices", "updatedAt",
+        "pinAudio", "pendingAudioDeletion", "lastError", "notices", "updatedAt",
     ]
 
     public init(
