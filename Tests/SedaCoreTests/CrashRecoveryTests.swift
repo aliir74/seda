@@ -174,6 +174,10 @@ extension CrashRecoveryTests {
     func rejectsShortRecovery() {
         let frames: UInt64 = 24 * 48_000
         #expect(RecordingRecovery.matchesJournal(duration: 24.01, frames: frames))
+        for count: UInt64 in [48_123, 96_001, 144_037] {
+            let padded = Double(count + 1025) / DualChannelWriter.sampleRate
+            #expect(RecordingRecovery.matchesJournal(duration: padded, frames: count))
+        }
         #expect(!RecordingRecovery.matchesJournal(duration: 17, frames: frames))
         #expect(!RecordingRecovery.matchesJournal(duration: .nan, frames: frames))
     }
@@ -207,6 +211,34 @@ extension CrashRecoveryTests {
             let channels = try #require(buffer.floatChannelData)
             #expect((0..<4096).contains { abs(channels[active][$0]) > 0.25 })
             #expect((0..<4096).allSatisfy { abs(channels[1 - active][$0]) < 0.02 })
+        }
+    }
+}
+
+extension CrashRecoveryTests {
+    @Test("A missing encoder output can only be rebuilt from a full journal", arguments: [true, false])
+    func fallbackChecksFrameCount(truncated: Bool) async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let output = root.appendingPathComponent("capture.m4a")
+        let writer = try DualChannelWriter(outputURL: output)
+        let samples = [Float](repeating: 0.15, count: 48_123)
+        writer.appendLeft(samples)
+        writer.appendRight(samples)
+        writer.flushJournalSync()
+        // Remove only the temporary encoder output. finish must verify it and fall back to PCM.
+        try fm.removeItem(at: output)
+        if truncated {
+            let handle = try FileHandle(forWritingTo: writer.journalURL)
+            try handle.truncate(atOffset: 24_000 * 4)
+            try handle.close()
+            await #expect(throws: AudioCaptureError.self) { try await writer.finish() }
+            #expect(fm.fileExists(atPath: writer.journalURL.path))
+        } else {
+            let result = try await writer.finish()
+            #expect(await DualChannelWriter.verifyPlayableAudio(at: result))
+            #expect(!fm.fileExists(atPath: writer.journalURL.path))
         }
     }
 }

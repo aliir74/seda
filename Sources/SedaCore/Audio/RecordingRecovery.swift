@@ -135,7 +135,7 @@ public struct RecordingRecovery: Sendable {
 
     static func matchesJournal(duration: Double, frames: UInt64) -> Bool {
         let expected = Double(frames) / DualChannelWriter.sampleRate
-        // Allow a single AAC packet of rounding at the end of the stream.
-        return duration.isFinite && abs(duration - expected) <= 1024 / DualChannelWriter.sampleRate
+        // Allow AAC packet padding plus container time rounding.
+        return duration.isFinite && abs(duration - expected) <= 2048 / DualChannelWriter.sampleRate
     }
 }

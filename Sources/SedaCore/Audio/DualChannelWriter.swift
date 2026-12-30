@@ -79,6 +79,7 @@ public final class DualChannelWriter: @unchecked Sendable {
     private let pcmFormat: AVAudioFormat
     private let journalHandle: FileHandle?
     private var encodingFailed = false
+    private var journalFailed = false
     private var sessionStarted = false
     private var chunksSinceSync = 0
 
@@ -215,7 +216,7 @@ public final class DualChannelWriter: @unchecked Sendable {
     public func flushJournalSync() {
         writerQueue.sync {
             self.drainLocked(flushAll: true)
-            try? self.journalHandle?.synchronize()
+            self.syncJournal()
         }
     }
 
@@ -227,8 +228,12 @@ public final class DualChannelWriter: @unchecked Sendable {
         let writerSucceeded: Bool = await withCheckedContinuation { continuation in
             writerQueue.async {
                 self.drainLocked(flushAll: true)
-                try? self.journalHandle?.synchronize()
-                try? self.journalHandle?.close()
+                self.syncJournal()
+                do {
+                    try self.journalHandle?.close()
+                } catch {
+                    self.journalFailed = true
+                }
                 guard self.assetWriter.status == .writing, !self.encodingFailed else {
                     if self.assetWriter.status == .writing { self.assetWriter.cancelWriting() }
                     continuation.resume(returning: false)
@@ -248,6 +253,11 @@ public final class DualChannelWriter: @unchecked Sendable {
         }
 
         if journalHandle != nil, FileManager.default.fileExists(atPath: journalURL.path) {
+            let frames = state.withLock { $0.totalFramesWritten }
+            let size = try journalURL.resourceValues(forKeys: [.fileSizeKey]).fileSize
+            guard !journalFailed, size == Int(frames) * 4 else {
+                throw AudioCaptureError.assetWriterFailed("Incomplete audio journal retained for recovery")
+            }
             try await RecordingRecovery.convertJournalToM4A(journalURL: journalURL, outputM4AURL: outputURL)
             if await Self.verifyPlayableAudio(at: outputURL) {
                 try? FileManager.default.removeItem(at: journalURL)
@@ -340,6 +350,14 @@ public final class DualChannelWriter: @unchecked Sendable {
         }
     }
 
+    private func syncJournal() {
+        do {
+            try journalHandle?.synchronize()
+        } catch {
+            journalFailed = true
+        }
+    }
+
     private func writeToJournal(left: [Float], right: [Float]) {
         guard let journalHandle else { return }
         let frameCount = left.count
@@ -350,13 +368,17 @@ public final class DualChannelWriter: @unchecked Sendable {
             pcm16[i * 2] = Int16(lClamped * Float(Int16.max))
             pcm16[i * 2 + 1] = Int16(rClamped * Float(Int16.max))
         }
-        pcm16.withUnsafeBytes { raw in
-            try? journalHandle.write(contentsOf: Data(bytes: raw.baseAddress!, count: raw.count))
+        do {
+            try pcm16.withUnsafeBytes { raw in
+                try journalHandle.write(contentsOf: Data(raw))
+            }
+        } catch {
+            journalFailed = true
         }
         chunksSinceSync += 1
         if chunksSinceSync >= Self.fsyncIntervalChunks {
             chunksSinceSync = 0
-            try? journalHandle.synchronize()
+            syncJournal()
         }
     }
 
