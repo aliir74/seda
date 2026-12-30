@@ -100,3 +100,71 @@ struct CrashRecoveryTests {
         #expect(try await store.listAll().count == 1)
     }
 }
+
+extension CrashRecoveryTests {
+    @Test("A failed metadata save preserves both originals for a later recovery")
+    func retriesAfterStoreFailure() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let staging = root.appendingPathComponent("staging")
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        let audio = staging.appendingPathComponent("orphan.m4a")
+        let journal = DualChannelWriter.journalURL(for: audio)
+        let pcm = Data(repeating: 1, count: 96_000)
+        try pcm.write(to: journal)
+        let original = Data("unfinished".utf8)
+        try original.write(to: audio)
+        let blocked = root.appendingPathComponent("blocked")
+        try Data().write(to: blocked)
+        let failed = await RecordingRecovery.recoverInterruptedRecordings(
+            stagingDirectory: staging, store: MeetingStore(baseDirectory: blocked))
+        #expect(failed.isEmpty)
+        #expect(try Data(contentsOf: journal) == pcm)
+        #expect(try Data(contentsOf: audio) == original)
+
+        let store = MeetingStore(baseDirectory: root.appendingPathComponent("store"))
+        let retry = await RecordingRecovery.recoverInterruptedRecordings(stagingDirectory: staging, store: store)
+        let item = try #require(retry.first)
+        #expect(try await store.load(id: item.meeting.id)?.audioPath == item.recoveredAudioURL.path)
+        #expect(!fm.fileExists(atPath: journal.path))
+        #expect(!fm.fileExists(atPath: audio.path))
+    }
+
+    @Test("Unreadable meeting metadata remains untouched and the journal is available for retry")
+    func preservesUnreadableRecord() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let id = UUID().uuidString
+        let metadata = root.appendingPathComponent("\(id).json")
+        let journal = root.appendingPathComponent("\(id).seda-pcm")
+        let invalid = Data("{".utf8)
+        try invalid.write(to: metadata)
+        let pcm = Data(repeating: 2, count: 96_000)
+        try pcm.write(to: journal)
+        let recovered = await RecordingRecovery.recoverInterruptedRecordings(
+            stagingDirectory: root, store: MeetingStore(baseDirectory: root))
+        #expect(recovered.isEmpty)
+        #expect(try Data(contentsOf: metadata) == invalid)
+        #expect(try Data(contentsOf: journal) == pcm)
+    }
+
+    @Test("A converter leaves an unrelated journal beside its output untouched")
+    func converterLeavesOtherJournalAlone() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let input = root.appendingPathComponent("input.seda-pcm")
+        let output = root.appendingPathComponent("output.m4a")
+        let other = DualChannelWriter.journalURL(for: output)
+        try Data(repeating: 1, count: 96_001).write(to: input)
+        let sentinel = Data("other recording".utf8)
+        try sentinel.write(to: other)
+        try await RecordingRecovery.convertJournalToM4A(journalURL: input, outputM4AURL: output)
+        #expect(await DualChannelWriter.verifyPlayableAudio(at: output))
+        #expect(try Data(contentsOf: other) == sentinel)
+    }
+}

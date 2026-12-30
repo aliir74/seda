@@ -237,11 +237,11 @@ public final class DualChannelWriter: @unchecked Sendable {
 
         // Verify the finalized .m4a is actually readable; if AVAssetWriter failed, rebuild from crash journal!
         if writerSucceeded, await Self.verifyPlayableAudio(at: outputURL) {
-            try? FileManager.default.removeItem(at: journalURL)
+            if journalHandle != nil { try? FileManager.default.removeItem(at: journalURL) }
             return outputURL
         }
 
-        if FileManager.default.fileExists(atPath: journalURL.path) {
+        if journalHandle != nil, FileManager.default.fileExists(atPath: journalURL.path) {
             try await RecordingRecovery.convertJournalToM4A(journalURL: journalURL, outputM4AURL: outputURL)
             if await Self.verifyPlayableAudio(at: outputURL) {
                 try? FileManager.default.removeItem(at: journalURL)

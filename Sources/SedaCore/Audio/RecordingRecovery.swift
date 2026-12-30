@@ -50,15 +50,8 @@ public struct RecordingRecovery: Sendable {
                 let asset = AVURLAsset(url: recoveredM4A)
                 let duration = (try? await asset.load(.duration).seconds) ?? 0
 
-                // Remove corrupt unfinalized .m4a (if any) and the now-verified journal
-                let corruptM4A = stagingDirectory.appendingPathComponent("\(stem).m4a")
-                if fm.fileExists(atPath: corruptM4A.path) {
-                    try? fm.removeItem(at: corruptM4A)
-                }
-                try? fm.removeItem(at: journalURL)
-
                 var record: MeetingRecord
-                if let uuid = UUID(uuidString: stem), let existing = try? await store.load(id: uuid) {
+                if let uuid = UUID(uuidString: stem), let existing = try await store.load(id: uuid) {
                     record = existing
                 } else {
                     let created = (try? journalURL.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
@@ -75,7 +68,14 @@ public struct RecordingRecovery: Sendable {
                 record.endedAt = record.startedAt.addingTimeInterval(duration)
                 record.status = .failed
                 record.lastError = "Recovered audio after unexpected quit — click Re-transcribe to process."
-                try? await store.save(record)
+                try await store.save(record)
+
+                // Keep both originals until the recovered recording can be found in the store.
+                let corruptM4A = stagingDirectory.appendingPathComponent("\(stem).m4a")
+                if fm.fileExists(atPath: corruptM4A.path) {
+                    try? fm.removeItem(at: corruptM4A)
+                }
+                try? fm.removeItem(at: journalURL)
 
                 recovered.append(
                     RecoveredRecording(
