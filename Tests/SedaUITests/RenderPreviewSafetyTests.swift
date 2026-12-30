@@ -71,12 +71,28 @@ extension RenderPreviewSafetyTests {
     @MainActor @Test("A preview cannot report success when an image path is a directory")
     func blockedPreviewOutput() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let collision = root.appendingPathComponent("popover.png")
+        let collision = root.appendingPathComponent("settings-light.png")
         try FileManager.default.createDirectory(at: collision, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let state = AppState(isDemoMode: true)
+        let first = try #require(state.meetings.first)
+        state.renameSpeaker(meetingId: first.id, speakerId: "ch1_speaker_2", newName: "Original speaker")
+        let meetings = state.meetings
+        let prompt = AppState.demoLiveEvent(endingIn: 60)
+        let levels = AudioLevelSnapshot(micRMS: 0.3, systemRMS: 0.2, durationSeconds: 42)
+        state.isRecording = true
+        state.scheduledEndPassed = true
+        state.scheduledPromptEvent = prompt
+        state.activeMeetingTitle = "Original"
+        state.levelSnapshot = levels
         #expect(!SedaSnapshotRenderer.renderAll(appState: state, to: root))
-        #expect(!state.isRecording)
+        #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("review-light.png").path))
+        #expect(state.meetings == meetings)
+        #expect(state.isRecording)
+        #expect(state.scheduledEndPassed)
+        #expect(state.scheduledPromptEvent == prompt)
+        #expect(state.activeMeetingTitle == "Original")
+        #expect(state.levelSnapshot == levels)
         let swatch = Color.clear
         let size = NSSize(width: 8, height: 8)
         #expect(!SedaSnapshotRenderer.renderView(swatch, size: size, to: collision))

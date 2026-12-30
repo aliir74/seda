@@ -35,9 +35,18 @@ class GateTests(unittest.TestCase):
                 gate.preview_profile(app, home, tests)
             raw = Path(env["LLVM_PROFILE_FILE"])
             raw.write_bytes(b"profile")
+            launch.return_value.returncode = 1
+            launch.return_value.stderr = b"--render-preview requires demo data and a writable output directory"
             with patch.object(gate, "run") as merge:
                 result = gate.preview_profile(app, home, tests)
-                self.assertEqual(merge.call_args.args[-4:], (str(tests), str(raw), "-o", str(result)))
+                missing, blocked = launch.call_args_list[-2:]
+                self.assertEqual(missing.args[0], [str(app), "--render-preview", "--demo"])
+                self.assertEqual(blocked.args[0], [str(app), "--render-preview", str(home / "blocked"), "--demo"])
+                for call, name in ((missing, "missing"), (blocked, "blocked")):
+                    self.assertEqual(call.kwargs["env"]["LLVM_PROFILE_FILE"], str(home / f"{name}.profraw"))
+                self.assertEqual(merge.call_args.args[-6:], (
+                    str(tests), str(raw), str(home / "missing.profraw"), str(home / "blocked.profraw"), "-o", str(result)
+                ))
             (screens / "settings.png").write_bytes(b"truncated")
             with self.assertRaisesRegex(SystemExit, "Invalid preview: settings"):
                 gate.preview_profile(app, home, tests)

@@ -62,8 +62,23 @@ def preview_profile(app: Path, home: Path, tests: Path) -> Path:
             sys.exit(f"Invalid preview: {name}")
     if not raw.is_file() or not raw.stat().st_size:
         sys.exit("No coverage profile from the demo app")
+    collision = home / "blocked" / "popover.png"
+    collision.mkdir(parents=True)
+    profiles = [raw]
+    for name, args in (("missing", []), ("blocked", [str(collision.parent)])):
+        profile = home / f"{name}.profraw"
+        result = subprocess.run(
+            [str(app), "--render-preview", *args, "--demo"],
+            cwd=home, env=dict(env, LLVM_PROFILE_FILE=str(profile)),
+            capture_output=True, timeout=45,
+        )
+        if result.returncode != 1 or b"--render-preview requires" not in result.stderr:
+            sys.exit(f"Unexpected {name} preview result: {result.returncode} {result.stderr!r}")
+        if (home / "--demo").exists() or not collision.is_dir():
+            sys.exit(f"Invalid preview modified the output path: {name}")
+        profiles.append(profile)
     merged = home / "combined.profdata"
-    run("xcrun", "llvm-profdata", "merge", "-sparse", str(tests), str(raw), "-o", str(merged))
+    run("xcrun", "llvm-profdata", "merge", "-sparse", str(tests), *map(str, profiles), "-o", str(merged))
     return merged
 
 
