@@ -597,3 +597,67 @@ extension SedaUIAppStateTests {
         #expect(state.statusBannerMessage == nil)
     }
 }
+
+extension SedaUIAppStateTests {
+    @MainActor @Test
+    func routingDraftAppliesAndRemovesOnlyTheSelectedRule() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let (state, _, _, _, _, _) = recordingFixture(in: tmp)
+        let settings = SettingsView(appState: state)
+        let file = tmp.appendingPathComponent("config.json")
+        func savedRules() async throws -> [RoutingRule] {
+            for _ in 0..<200 {
+                if let data = try? Data(contentsOf: file) {
+                    let rules = try JSONDecoder().decode(SedaConfig.self, from: data).routingRules
+                    if rules == state.config.routingRules { return rules }
+                }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            throw CocoaError(.fileReadUnknown)
+        }
+        var draft = SettingsView.RoutingDraft()
+        draft.folder = tmp.appendingPathComponent("general").path
+        draft.add(to: state)
+        #expect(state.config.routingRules.isEmpty)
+        draft.name = "Demo"
+        draft.add(to: state)
+        let first = try #require(try await savedRules().first)
+        #expect(first.titleRegex == nil && first.accountEmail == nil)
+        #expect(draft == SettingsView.RoutingDraft())
+
+        draft.name = "Demo"
+        draft.regex = "^Planning"
+        draft.account = "demo@example.org"
+        draft.add(to: state)
+        #expect(state.config.routingRules == [first])
+        draft.folder = tmp.appendingPathComponent("planning").path
+        draft.add(to: state)
+        let rules = try await savedRules()
+        try #require(rules.count == 2)
+        #expect(draft == SettingsView.RoutingDraft())
+        let start = Date()
+        let event = CalendarEventContext(
+            eventId: "example", accountEmail: "demo@example.org", calendarId: "primary",
+            calendarName: "Example", title: "Planning", startDate: start, endDate: start.addingTimeInterval(600))
+        let meeting = MeetingRecord(title: event.title, startedAt: start, calendarEvent: event)
+        let router = VaultRouter(appSupportRecordingsDir: tmp)
+        let target = router.resolve(meeting: meeting, config: state.config)
+        #expect(target.markdownURL.deletingLastPathComponent().path == rules[1].outputFolder)
+        var unrelated = meeting
+        unrelated.calendarEvent = nil
+        #expect(
+            router.resolve(meeting: unrelated, config: state.config).markdownURL.deletingLastPathComponent().path
+                == first.outputFolder)
+        unrelated = meeting
+        unrelated.title = "Retrospective"
+        #expect(
+            router.resolve(meeting: unrelated, config: state.config).markdownURL.deletingLastPathComponent().path
+                == first.outputFolder)
+        settings.removeRule(rules[1].id)
+        let remaining = try await savedRules()
+        #expect(remaining == [first])
+        let fallback = router.resolve(meeting: meeting, config: state.config)
+        #expect(fallback.markdownURL.deletingLastPathComponent().path == first.outputFolder)
+    }
+}

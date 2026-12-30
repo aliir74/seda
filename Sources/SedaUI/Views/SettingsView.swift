@@ -12,10 +12,32 @@ public struct SettingsView: View {
     @State private var googleClientSecret: String = ""
     @State private var launchAtLogin: Bool = false
 
-    @State private var newRuleName: String = ""
-    @State private var newRuleAccount: String = ""
-    @State private var newRuleRegex: String = ""
-    @State private var newRuleFolder: String = ""
+    @State private var draft = RoutingDraft()
+
+    struct RoutingDraft: Equatable {
+        var name = ""
+        var account = ""
+        var regex = ""
+        var folder = ""
+
+        var canAdd: Bool { !name.isEmpty && !folder.isEmpty }
+
+        @MainActor
+        mutating func add(to state: AppState) {
+            guard canAdd else { return }
+            state.config.routingRules.append(
+                RoutingRule(
+                    name: name, accountEmail: account.isEmpty ? nil : account,
+                    titleRegex: regex.isEmpty ? nil : regex, outputFolder: folder))
+            self = RoutingDraft()
+            state.saveConfig()
+        }
+    }
+
+    func removeRule(_ id: UUID) {
+        appState.config.routingRules.removeAll { $0.id == id }
+        appState.saveConfig()
+    }
 
     public init(appState: AppState, initialTab: Int = 0) {
         self.appState = appState
@@ -213,8 +235,7 @@ public struct SettingsView: View {
                         }
                         Spacer()
                         Button(role: .destructive) {
-                            appState.config.routingRules.removeAll { $0.id == rule.id }
-                            appState.saveConfig()
+                            removeRule(rule.id)
                         } label: {
                             Image(systemName: "trash")
                         }
@@ -225,24 +246,24 @@ public struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
                         GridRow {
-                            TextField("", text: $newRuleName, prompt: Text("Rule name (e.g. OVOU)"))
+                            TextField("", text: $draft.name, prompt: Text("Rule name (e.g. OVOU)"))
                                 .labelsHidden()
                                 .textFieldStyle(.roundedBorder)
-                            TextField("", text: $newRuleAccount, prompt: Text("Account email (optional)"))
+                            TextField("", text: $draft.account, prompt: Text("Account email (optional)"))
                                 .labelsHidden()
                                 .textFieldStyle(.roundedBorder)
                         }
                         GridRow {
-                            TextField("", text: $newRuleRegex, prompt: Text("Title regex (optional)"))
+                            TextField("", text: $draft.regex, prompt: Text("Title regex (optional)"))
                                 .labelsHidden()
                                 .textFieldStyle(.roundedBorder)
                             HStack(spacing: 6) {
-                                TextField("", text: $newRuleFolder, prompt: Text("Target folder"))
+                                TextField("", text: $draft.folder, prompt: Text("Target folder"))
                                     .labelsHidden()
                                     .textFieldStyle(.roundedBorder)
                                 Button("Choose…") {
                                     if let path = pickFolder() {
-                                        newRuleFolder = path
+                                        draft.folder = path
                                     }
                                 }
                                 .controlSize(.small)
@@ -253,24 +274,11 @@ public struct SettingsView: View {
                     HStack {
                         Spacer()
                         Button("Add Rule") {
-                            guard !newRuleName.isEmpty, !newRuleFolder.isEmpty else { return }
-                            appState.config.routingRules.append(
-                                RoutingRule(
-                                    name: newRuleName,
-                                    accountEmail: newRuleAccount.isEmpty ? nil : newRuleAccount,
-                                    titleRegex: newRuleRegex.isEmpty ? nil : newRuleRegex,
-                                    outputFolder: newRuleFolder
-                                )
-                            )
-                            newRuleName = ""
-                            newRuleAccount = ""
-                            newRuleRegex = ""
-                            newRuleFolder = ""
-                            appState.saveConfig()
+                            draft.add(to: appState)
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
-                        .disabled(newRuleName.isEmpty || newRuleFolder.isEmpty)
+                        .disabled(!draft.canAdd)
                     }
                 }
                 .padding(.top, 4)
