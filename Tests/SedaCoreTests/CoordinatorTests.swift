@@ -6,7 +6,7 @@ import os
 @testable import SedaCore
 
 struct CoordinatorTests {
-    private final class Mic: NSObject, MicrophoneInput {
+    private final class Mic: NSObject, MicrophoneInput, @unchecked Sendable {
         var micFormat = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
         var receive: (@Sendable (AVAudioPCMBuffer) -> Void)?
         var starts = 0
@@ -29,10 +29,17 @@ struct CoordinatorTests {
         func reconnect() {
             NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: self)
         }
+
+        func reconnectAndWait(_ session: AudioCaptureCoordinator) {
+            reconnect()
+            // The synchronous snapshot runs behind the queued configuration change.
+            _ = session.levelSnapshot()
+        }
     }
 
     private struct SystemTap: SystemAudioTap {
         let fail: Bool
+        var onStop: @Sendable () -> Void = {}
         let starts = OSAllocatedUnfairLock(initialState: 0)
         let stops = OSAllocatedUnfairLock(initialState: 0)
         func start(onMonoSamples: @escaping @Sendable ([Float]) -> Void) throws {
@@ -40,7 +47,10 @@ struct CoordinatorTests {
             if fail { throw AudioCaptureError.tapCreationFailed(-1) }
             onMonoSamples(Array(repeating: 0.125, count: 48000))
         }
-        func stop() { stops.withLock { $0 += 1 } }
+        func stop() {
+            onStop()
+            stops.withLock { $0 += 1 }
+        }
     }
 
     @Test("Startup errors detach the mic and leave the session idle", arguments: [true, false])
@@ -51,11 +61,43 @@ struct CoordinatorTests {
         mic.fail = micFails
         let session = AudioCaptureCoordinator(audioEngine: mic, systemTap: SystemTap(fail: !micFails))
         #expect(throws: AudioCaptureError.self) { try session.start(outputURL: dir.appendingPathComponent("test.m4a")) }
-        mic.reconnect()
+        mic.reconnectAndWait(session)
         #expect(mic.starts == 1)
         #expect(mic.stops == 1)
         #expect(mic.receive == nil)
         await #expect(throws: AudioCaptureError.self) { try await session.stop() }
+    }
+
+    @Test("A configuration change during shutdown cannot restart the mic or leak into the next recording")
+    func shutdownReconnect() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let mic = Mic()
+        let tap = SystemTap(fail: false, onStop: { mic.reconnect() })
+        let session = AudioCaptureCoordinator(audioEngine: mic, systemTap: tap)
+        let first = dir.appendingPathComponent("first.m4a")
+        let second = dir.appendingPathComponent("second.m4a")
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: mic.micFormat, frameCapacity: 4800))
+        buffer.frameLength = 4800
+        let samples = try #require(buffer.floatChannelData)
+        samples[0].update(repeating: 0.25, count: 4800)
+        try session.start(outputURL: first)
+        let old = try #require(mic.receive)
+        #expect(try await session.stop() == first)
+        #expect(session.levelSnapshot() == AudioLevelSnapshot())
+        #expect(mic.starts == 1)
+        #expect(mic.receive == nil)
+        try session.start(outputURL: second)
+        old(buffer)
+        #expect(session.levelSnapshot().micRMS == 0)
+        mic.receive?(buffer)
+        #expect(session.levelSnapshot().micRMS > 0)
+        #expect(try await session.stop() == second)
+        #expect(session.levelSnapshot() == AudioLevelSnapshot())
+        #expect(mic.starts == 2)
+        #expect(mic.stops == 2)
+        #expect(mic.receive == nil)
+        #expect(await DualChannelWriter.verifyPlayableAudio(at: second))
     }
 
     @Test("A disconnected mic retries at the same rate without accepting old tap buffers")
@@ -89,11 +131,11 @@ struct CoordinatorTests {
         try session.start(outputURL: output)
         let old = try #require(mic.receive)
         mic.micFormat = disconnected
-        mic.reconnect()
+        mic.reconnectAndWait(session)
         #expect(mic.receive == nil)
         #expect(mic.starts == 1)
         mic.micFormat = good
-        mic.reconnect()
+        mic.reconnectAndWait(session)
         old(buffer)
         #expect(session.levelSnapshot().micRMS == 0)
         mic.receive?(buffer)
@@ -126,10 +168,10 @@ struct CoordinatorTests {
         #expect(session.levelSnapshot().micRMS == 0)
         session.setPaused(false)
         mic.fail = true
-        mic.reconnect()
+        mic.reconnectAndWait(session)
         #expect(mic.receive == nil)
         mic.fail = false
-        mic.reconnect()
+        mic.reconnectAndWait(session)
         let deliver = try #require(mic.receive)
         deliver(buffer)
         #expect(session.levelSnapshot().micRMS == 0)
@@ -137,7 +179,7 @@ struct CoordinatorTests {
         #expect(session.levelSnapshot().micRMS > 0)
         #expect(try await session.stop() == output)
         #expect(await DualChannelWriter.verifyPlayableAudio(at: output))
-        mic.reconnect()
+        mic.reconnectAndWait(session)
         deliver(buffer)
         #expect(session.levelSnapshot() == AudioLevelSnapshot())
         #expect(mic.starts == 3)

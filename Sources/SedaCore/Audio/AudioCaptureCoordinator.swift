@@ -39,11 +39,17 @@ final class AudioCaptureCoordinator: AudioCaptureSession, @unchecked Sendable {
         self.systemTap = systemTap
     }
 
+    // Serialize engine changes with session state. Audio callbacks use their own writer directly.
+    private let control = DispatchQueue(label: "Seda.AudioCaptureCoordinator.control")
     private var writer: DualChannelWriter?
     private var micDownmixer: MicDownmixer?
     private var configObserver: NSObjectProtocol?
 
     func start(outputURL: URL) throws {
+        try control.sync { try startSession(outputURL: outputURL) }
+    }
+
+    private func startSession(outputURL: URL) throws {
         guard writer == nil else { throw AudioCaptureError.engineAlreadyRunning }
         let writer = try DualChannelWriter(outputURL: outputURL)
         self.writer = writer
@@ -60,10 +66,14 @@ final class AudioCaptureCoordinator: AudioCaptureSession, @unchecked Sendable {
             forName: .AVAudioEngineConfigurationChange,
             object: audioEngine,
             queue: nil
-        ) { [weak self] _ in
-            guard let self, let writer = self.writer else { return }
-            self.stopMic()
-            try? self.configureAndStartMicEngine(writer: writer)
+        ) { [weak self, weak writer] _ in
+            // Hardware can post synchronously during teardown. Never wait on the posting thread
+            // or let a delayed notification restart a different recording.
+            self?.control.async { [weak self, weak writer] in
+                guard let self, let writer, self.writer === writer else { return }
+                self.stopMic()
+                try? self.configureAndStartMicEngine(writer: writer)
+            }
         }
 
         do {
@@ -121,19 +131,22 @@ final class AudioCaptureCoordinator: AudioCaptureSession, @unchecked Sendable {
         micDownmixer = nil
     }
 
-    func setPaused(_ paused: Bool) { writer?.setPaused(paused, discardBoundaryBuffers: true) }
+    func setPaused(_ paused: Bool) {
+        control.sync { writer?.setPaused(paused, discardBoundaryBuffers: true) }
+    }
 
     func levelSnapshot() -> AudioLevelSnapshot {
-        writer?.levelSnapshot() ?? AudioLevelSnapshot()
+        control.sync { writer?.levelSnapshot() ?? AudioLevelSnapshot() }
     }
 
     func stop() async throws -> URL {
-        guard let writer else {
-            throw AudioCaptureError.notRecording
+        let closing = try control.sync {
+            guard let writer else { throw AudioCaptureError.notRecording }
+            systemTap.stop()
+            teardownMicEngine()
+            self.writer = nil
+            return writer
         }
-        systemTap.stop()
-        teardownMicEngine()
-        self.writer = nil
-        return try await writer.finish()
+        return try await closing.finish()
     }
 }
