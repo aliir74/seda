@@ -339,6 +339,14 @@ extension PermissionsAndBannerTests {
         let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try manager.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? manager.removeItem(at: root) }
+        let readOnly = root.appendingPathComponent("read-only", isDirectory: true)
+        try manager.createDirectory(at: readOnly, withIntermediateDirectories: false)
+        try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: readOnly.path)
+        defer { try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: readOnly.path) }
+        let restricted = PermissionFolder(name: "Read only", url: readOnly)
+        try #require(manager.isReadableFile(atPath: readOnly.path))
+        #expect(restricted.check() == .inaccessible)
+
         let alias = root.appendingPathComponent("alias")
         try manager.createSymbolicLink(at: alias, withDestinationURL: root)
         let folder = PermissionFolder(name: "Vault", url: alias)
