@@ -68,6 +68,14 @@ struct EncoderBackpressure: Sendable {
     }
 }
 
+/// Fallible AVFoundation operations shared by capture and mono export.
+struct AACEncoder: Sendable {
+    var canAdd: @Sendable (AVAssetWriter, AVAssetWriterInput) -> Bool = { $0.canAdd($1) }
+    var start: @Sendable (AVAssetWriter) -> Bool = { $0.startWriting() }
+    var append: @Sendable (AVAssetWriterInput, CMSampleBuffer) -> Bool = { $0.append($1) }
+    var finish: @Sendable (AVAssetWriter) async -> Void = { await $0.finishWriting() }
+}
+
 /// Real-time-safe stereo `.m4a` (48kHz AAC) writer that interleaves Left (local mic) and Right (system audio)
 /// mono 48kHz Float32 sample streams with lock-guarded ring buffers, serial drain queue, AND a crash-safe
 /// raw Int16 stereo PCM journal (`.seda-pcm`) synced periodically so `kill -9` or power loss never loses audio.
@@ -117,6 +125,7 @@ public final class DualChannelWriter: @unchecked Sendable {
     }
 
     private let backpressure: EncoderBackpressure
+    private let encoder: AACEncoder
 
     public convenience init(outputURL: URL, bitRate: Int = 128_000, enableCrashJournal: Bool = true) throws {
         try self.init(
@@ -124,10 +133,14 @@ public final class DualChannelWriter: @unchecked Sendable {
             backpressure: EncoderBackpressure())
     }
 
-    init(outputURL: URL, bitRate: Int = 128_000, enableCrashJournal: Bool = true, backpressure: EncoderBackpressure)
+    init(
+        outputURL: URL, bitRate: Int = 128_000, enableCrashJournal: Bool = true, backpressure: EncoderBackpressure,
+        encoder: AACEncoder = AACEncoder()
+    )
         throws
     {
         self.backpressure = backpressure
+        self.encoder = encoder
         self.outputURL = outputURL
         self.journalURL = Self.journalURL(for: outputURL)
         let dir = outputURL.deletingLastPathComponent()
@@ -158,7 +171,7 @@ public final class DualChannelWriter: @unchecked Sendable {
         let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings)
         input.expectsMediaDataInRealTime = false
 
-        guard writer.canAdd(input) else {
+        guard encoder.canAdd(writer, input) else {
             throw AudioCaptureError.writerInitializationFailed("Cannot add AAC audio input to AVAssetWriter")
         }
         writer.add(input)
@@ -178,7 +191,7 @@ public final class DualChannelWriter: @unchecked Sendable {
         self.audioInput = input
         self.pcmFormat = fmt
 
-        guard writer.startWriting() else {
+        guard encoder.start(writer) else {
             throw AudioCaptureError.assetWriterFailed(
                 writer.error?.localizedDescription ?? "Unknown startWriting error")
         }
@@ -407,7 +420,7 @@ public final class DualChannelWriter: @unchecked Sendable {
                     }
                     Thread.sleep(forTimeInterval: 0.002)
                 }
-                if !encodingFailed { encodingFailed = !audioInput.append(sampleBuffer) }
+                if !encodingFailed { encodingFailed = !encoder.append(audioInput, sampleBuffer) }
             } catch {
                 encodingFailed = true
             }

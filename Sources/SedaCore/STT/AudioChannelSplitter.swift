@@ -24,14 +24,16 @@ public struct AudioChannelSplitter: AudioSplitting {
 
     private let backpressure: EncoderBackpressure
     private let temporaryRoot: URL
+    private let encoder: AACEncoder
 
     public init() {
         self.init(backpressure: EncoderBackpressure(), temporaryRoot: FileManager.default.temporaryDirectory)
     }
 
-    init(backpressure: EncoderBackpressure, temporaryRoot: URL) {
+    init(backpressure: EncoderBackpressure, temporaryRoot: URL, encoder: AACEncoder = AACEncoder()) {
         self.backpressure = backpressure
         self.temporaryRoot = temporaryRoot
+        self.encoder = encoder
     }
 
     // A Core Media block can span multiple allocations, even within a frame.
@@ -132,11 +134,11 @@ public struct AudioChannelSplitter: AudioSplitting {
         ]
         let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings)
         input.expectsMediaDataInRealTime = false
-        guard writer.canAdd(input) else {
+        guard encoder.canAdd(writer, input) else {
             throw AudioCaptureError.writerInitializationFailed("Cannot add mono AAC input")
         }
         writer.add(input)
-        guard writer.startWriting() else {
+        guard encoder.start(writer) else {
             throw writer.error ?? AudioCaptureError.assetWriterFailed("Cannot start mono encoder")
         }
         defer { if writer.status == .writing { writer.cancelWriting() } }
@@ -157,13 +159,13 @@ public struct AudioChannelSplitter: AudioSplitting {
             while try backpressure.shouldWait(writer, input, until: deadline) {
                 try await Task.sleep(for: .milliseconds(2))
             }
-            guard input.append(sb) else {
+            guard encoder.append(input, sb) else {
                 throw writer.error ?? AudioCaptureError.assetWriterFailed("Cannot append mono audio")
             }
         }
 
         input.markAsFinished()
-        await writer.finishWriting()
+        await encoder.finish(writer)
         guard writer.status == .completed else {
             throw writer.error ?? AudioCaptureError.assetWriterFailed("Cannot finish mono audio")
         }

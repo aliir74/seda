@@ -5,7 +5,8 @@ import os
 
 @testable import SedaCore
 
-@Suite("AudioChannelSplitter real stereo .m4a splitting")
+// Concurrent AVAssetReader decodes can stall waiting for the same system codec resources.
+@Suite("AudioChannelSplitter real stereo .m4a splitting", .serialized)
 struct AudioChannelSplitterTests {
     @Test("Splits stereo .m4a with audible L and R into two valid mono tracks and cleans up")
     func splitsAudibleStereoTracks() async throws {
@@ -289,5 +290,92 @@ extension AudioChannelSplitterTests {
         #expect(PCMFrames.buffer([1], format: stereo, startFrame: 0) == nil)
         #expect(PCMFrames.buffer([1, 2], format: planar, startFrame: 0) == nil)
         #expect(PCMFrames.buffer([1, 2], format: integer, startFrame: 0) == nil)
+    }
+}
+
+extension AudioChannelSplitterTests {
+    enum Failure: CaseIterable, Sendable {
+        case input, start, append, finish
+
+        var encoder: AACEncoder {
+            var encoder = AACEncoder()
+            switch self {
+            case .input: encoder.canAdd = { _, _ in false }
+            case .start: encoder.start = { _ in false }
+            case .append: encoder.append = { _, _ in false }
+            case .finish: encoder.finish = { $0.cancelWriting() }
+            }
+            return encoder
+        }
+    }
+
+    @Test("A rejected mono export removes temporary files and keeps the recording", arguments: Failure.allCases)
+    func rejectedMonoExport(failure: Failure) async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appendingPathComponent("source.m4a")
+        let writer = try DualChannelWriter(outputURL: source, enableCrashJournal: false)
+        let samples = (0..<12000).map { Float(sin(Double($0) * 0.05) * 0.3) }
+        writer.appendLeft(samples)
+        writer.appendRight(samples)
+        _ = try await writer.finish()
+        let original = try Data(contentsOf: source)
+        let splitter = AudioChannelSplitter(
+            backpressure: EncoderBackpressure(), temporaryRoot: dir, encoder: failure.encoder)
+        do {
+            _ = try await splitter.splitStereoToMonoTracks(audioURL: source)
+            Issue.record("Failed mono export returned tracks")
+        } catch AudioCaptureError.writerInitializationFailed(let message) {
+            #expect(failure == .input)
+            #expect(message == "Cannot add mono AAC input")
+        } catch AudioCaptureError.assetWriterFailed(let message) {
+            switch failure {
+            case .start: #expect(message == "Cannot start mono encoder")
+            case .append: #expect(message == "Cannot append mono audio")
+            case .finish: #expect(message == "Cannot finish mono audio")
+            case .input: Issue.record("Expected an input initialization failure")
+            }
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == ["source.m4a"])
+        #expect(try Data(contentsOf: source) == original)
+    }
+
+    @Test("Capture reports rejected input and failed startup", arguments: [Failure.input, .start])
+    func rejectedCapture(failure: Failure) throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        do {
+            _ = try DualChannelWriter(
+                outputURL: dir.appendingPathComponent("test.m4a"), enableCrashJournal: false,
+                backpressure: EncoderBackpressure(), encoder: failure.encoder)
+            Issue.record("Failed capture returned a writer")
+        } catch AudioCaptureError.writerInitializationFailed(let message) {
+            #expect(failure == .input)
+            #expect(message == "Cannot add AAC audio input to AVAssetWriter")
+        } catch AudioCaptureError.assetWriterFailed(let message) {
+            #expect(failure == .start)
+            #expect(message == "Unknown startWriting error")
+        }
+    }
+
+    @Test("A rejected live append recovers playable audio from the journal")
+    func rejectedCaptureAppend() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("capture.m4a")
+        let rejected = OSAllocatedUnfairLock(initialState: false)
+        var encoder = AACEncoder()
+        encoder.append = { _, _ in
+            rejected.withLock { $0 = true }
+            return false
+        }
+        let writer = try DualChannelWriter(outputURL: url, backpressure: EncoderBackpressure(), encoder: encoder)
+        let tone = (0..<24000).map { Float(sin(Double($0) * 0.05) * 0.3) }
+        writer.appendLeft(tone)
+        writer.appendRight(tone)
+        let output = try await writer.finish()
+        #expect(rejected.withLock { $0 })
+        let duration = try #require(await DualChannelWriter.playableDuration(at: output))
+        #expect(abs(duration - 0.5) < 0.05)
     }
 }
