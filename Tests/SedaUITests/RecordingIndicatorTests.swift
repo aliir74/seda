@@ -85,6 +85,17 @@ struct RecordingIndicatorTests {
         )
     }
 
+    // Older SDKs do not mark UNNotificationRequest as Sendable. Read it where it was created.
+    private static func bannerBody(
+        identifier: String, title: String, recordingID: UUID? = nil,
+        stillRelevant: @escaping @MainActor @Sendable () -> Bool
+    ) async -> String? {
+        let request = await SedaNotifications.makeRequest(
+            identifier: identifier, title: title, body: "Standup",
+            recordingId: recordingID?.uuidString, authorized: true, stillRelevant: stillRelevant)
+        return request?.content.body
+    }
+
     @MainActor
     @Test("Delayed notification permission cannot release a previous meeting's banner")
     func delayedBannerBelongsToOneRecording() async throws {
@@ -109,15 +120,13 @@ struct RecordingIndicatorTests {
         #expect(firstID != secondID)
         #expect(!idle())
         #expect(!first())
-        let stale = await SedaNotifications.makeRequest(
-            identifier: "seda-meeting-over", title: "Meeting is over", body: "Standup",
-            recordingId: firstID.uuidString, authorized: true, stillRelevant: first)
+        let stale = await Self.bannerBody(
+            identifier: "seda-meeting-over", title: "Meeting is over", recordingID: firstID, stillRelevant: first)
         #expect(stale == nil)
         let second = RecordingIndicatorController.recordingIsCurrent(state)
-        let current = await SedaNotifications.makeRequest(
-            identifier: "seda-recording-started", title: "Recording started", body: "Standup",
-            authorized: true, stillRelevant: second)
-        #expect(current?.content.body == "Standup")
+        let current = await Self.bannerBody(
+            identifier: "seda-recording-started", title: "Recording started", stillRelevant: second)
+        #expect(current == "Standup")
         await state.endCaptureAndProcess()
         #expect(!second())
     }
