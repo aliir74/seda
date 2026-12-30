@@ -148,7 +148,8 @@ struct ThemeAppearanceTests {
         #expect(SedaAppearance.appearanceName(for: .dark) == .darkAqua)
 
         let app = NSApplication.shared
-        defer { app.appearance = nil }
+        let previous = app.appearance
+        defer { app.appearance = previous }
         let state = AppState(isDemoMode: true)
         state.config.appearance = .light
         #expect(app.appearance?.name == .aqua)

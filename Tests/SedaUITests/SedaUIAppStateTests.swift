@@ -531,7 +531,7 @@ extension SedaUIAppStateTests {
 
     @MainActor @Test
     func settingsEditsPersist() async throws {
-        _ = NSApplication.shared
+        let app = NSApplication.shared
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: tmp) }
         let (state, _, _, secrets, _, _) = recordingFixture(in: tmp)
@@ -556,7 +556,10 @@ extension SedaUIAppStateTests {
             async throws
         {
             let previous = state.config
+            // Restore process-wide appearance before yielding to another test.
+            let appearance = app.appearance
             edit(&state.config)
+            if previous.appearance != state.config.appearance { app.appearance = appearance }
             #expect(previous != state.config, sourceLocation: sourceLocation)
             window.contentView?.layoutSubtreeIfNeeded()
             window.displayIfNeeded()
