@@ -34,9 +34,27 @@ public struct SettingsView: View {
         }
     }
 
-    func removeRule(_ id: UUID) {
-        appState.config.routingRules.removeAll { $0.id == id }
-        appState.saveConfig()
+    static func chooseRuleFolder(
+        _ draft: Binding<RoutingDraft>, choose: @escaping @MainActor () -> String? = { pickFolder() }
+    ) -> @MainActor () -> Void {
+        {
+            guard let path = choose() else { return }
+            draft.wrappedValue.folder = path
+        }
+    }
+
+    func addRuleAction(_ draft: Binding<RoutingDraft>) -> @MainActor () -> Void {
+        { [appState] in draft.wrappedValue.add(to: appState) }
+    }
+
+    func removeRuleAction(_ id: UUID) -> @MainActor () -> Void {
+        { [appState] in
+            var rules = appState.config.routingRules
+            rules.removeAll { $0.id == id }
+            guard rules.count != appState.config.routingRules.count else { return }
+            appState.config.routingRules = rules
+            appState.saveConfig()
+        }
     }
 
     public init(appState: AppState, initialTab: Int = 0) {
@@ -229,9 +247,7 @@ public struct SettingsView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer()
-                        Button(role: .destructive) {
-                            removeRule(rule.id)
-                        } label: {
+                        Button(role: .destructive, action: removeRuleAction(rule.id)) {
                             Image(systemName: "trash")
                         }
                         .buttonStyle(.plain)
@@ -256,24 +272,18 @@ public struct SettingsView: View {
                                 TextField("", text: $draft.folder, prompt: Text("Target folder"))
                                     .labelsHidden()
                                     .textFieldStyle(.roundedBorder)
-                                Button("Choose…") {
-                                    if let path = Self.pickFolder() {
-                                        draft.folder = path
-                                    }
-                                }
-                                .controlSize(.small)
+                                Button("Choose…", action: Self.chooseRuleFolder($draft))
+                                    .controlSize(.small)
                             }
                         }
                     }
 
                     HStack {
                         Spacer()
-                        Button("Add Rule") {
-                            draft.add(to: appState)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                        .disabled(!draft.canAdd)
+                        Button("Add Rule", action: addRuleAction($draft))
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(!draft.canAdd)
                     }
                 }
                 .padding(.top, 4)

@@ -693,11 +693,17 @@ extension SedaUIAppStateTests {
             throw CocoaError(.fileReadUnknown)
         }
         var draft = SettingsView.RoutingDraft()
-        draft.folder = tmp.appendingPathComponent("general").path
-        draft.add(to: state)
+        let binding = Binding(get: { draft }, set: { draft = $0 })
+        let add = settings.addRuleAction(binding)
+        let general = tmp.appendingPathComponent("general").path
+        SettingsView.chooseRuleFolder(binding, choose: { general })()
+        #expect(draft.folder == general)
+        SettingsView.chooseRuleFolder(binding, choose: { nil })()
+        #expect(draft.folder == general)
+        add()
         #expect(state.config.routingRules.isEmpty)
         draft.name = "Demo"
-        draft.add(to: state)
+        add()
         let first = try #require(try await savedRules().first)
         #expect(first.titleRegex == nil && first.accountEmail == nil)
         #expect(draft == SettingsView.RoutingDraft())
@@ -705,10 +711,13 @@ extension SedaUIAppStateTests {
         draft.name = "Demo"
         draft.regex = "^Planning"
         draft.account = "demo@example.org"
-        draft.add(to: state)
+        add()
         #expect(state.config.routingRules == [first])
-        draft.folder = tmp.appendingPathComponent("planning").path
-        draft.add(to: state)
+        SettingsView.chooseRuleFolder(binding, choose: { tmp.appendingPathComponent("planning").path })()
+        #expect(draft.name == "Demo")
+        #expect(draft.regex == "^Planning")
+        #expect(draft.account == "demo@example.org")
+        add()
         let rules = try await savedRules()
         try #require(rules.count == 2)
         #expect(draft == SettingsView.RoutingDraft())
@@ -730,7 +739,9 @@ extension SedaUIAppStateTests {
         #expect(
             router.resolve(meeting: unrelated, config: state.config).markdownURL.deletingLastPathComponent().path
                 == first.outputFolder)
-        settings.removeRule(rules[1].id)
+        let remove = settings.removeRuleAction(rules[1].id)
+        remove()
+        remove()
         let remaining = try await savedRules()
         #expect(remaining == [first])
         let fallback = router.resolve(meeting: meeting, config: state.config)
@@ -1027,5 +1038,23 @@ extension SedaUIAppStateTests {
         #expect(state.statusBannerMessage?.hasPrefix("Keychain error:") == true)
         #expect(state.statusBannerMessage?.contains("test-value") == false)
         #expect(try Data(contentsOf: file) == original)
+    }
+}
+
+extension SedaUIAppStateTests {
+    @MainActor @Test("A stale delete cannot remove a replacement rule with the same name and folder")
+    func ruleActionKeepsReplacement() {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let state = isolatedMeetingState(in: root, store: MeetingStore(baseDirectory: root), demo: true)
+        let settings = SettingsView(appState: state)
+        let original = RoutingRule(name: "Planning", outputFolder: root.path)
+        let replacement = RoutingRule(name: "Planning", outputFolder: root.path)
+        state.config.routingRules = [original]
+        let remove = settings.removeRuleAction(original.id)
+        state.config.routingRules = [replacement, original]
+        remove()
+        #expect(state.config.routingRules == [replacement])
+        remove()
+        #expect(state.config.routingRules == [replacement])
     }
 }
