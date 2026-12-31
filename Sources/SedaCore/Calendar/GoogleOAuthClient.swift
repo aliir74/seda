@@ -70,17 +70,13 @@ public actor GoogleOAuthClient {
 
     private let http: HTTPClient
     private let secrets: SecretStore
-    private let openBrowser: @Sendable (URL) async -> Void
+    private let openBrowser: (@Sendable (URL) async -> Void)?
     private var accessTokenCache: [String: (token: String, expiresAt: Date)] = [:]
 
     public init(
         http: HTTPClient = URLSessionHTTPClient(),
         secrets: SecretStore,
-        openBrowser: @escaping @Sendable (URL) async -> Void = { url in
-            await MainActor.run {
-                _ = NSWorkspace.shared.open(url)
-            }
-        }
+        openBrowser: (@Sendable (URL) async -> Void)? = nil
     ) {
         self.http = http
         self.secrets = secrets
@@ -108,6 +104,18 @@ public actor GoogleOAuthClient {
         return components.url!
     }
 
+    // Check cancellation after the main actor hop, immediately before launching the browser.
+    @MainActor static func launchBrowser(
+        _ url: URL, override: (@Sendable (URL) async -> Void)?, open: (URL) -> Bool = NSWorkspace.shared.open
+    ) async throws {
+        guard !Task.isCancelled else { throw GoogleOAuthError.cancelledOrTimedOut }
+        if let override {
+            await override(url)
+        } else {
+            _ = open(url)
+        }
+    }
+
     /// Runs RFC 8252 loopback OAuth 2.0 PKCE sign-in on IPv4 `127.0.0.1` ephemeral port.
     public func signInInteractively(clientId: String, clientSecret: String) async throws -> GoogleAccountConfig {
         guard !clientId.isEmpty, !clientSecret.isEmpty else {
@@ -119,12 +127,11 @@ public actor GoogleOAuthClient {
         let server = try LoopbackOAuthServer()
         defer { server.stop() }
         let port = try await server.start()
-        guard !Task.isCancelled else { throw GoogleOAuthError.cancelledOrTimedOut }
 
         let redirectURI = "http://127.0.0.1:\(port)/oauth2callback"
         let authURL = buildAuthorizationURL(clientId: clientId, redirectURI: redirectURI, state: state, pkce: pkce)
 
-        await openBrowser(authURL)
+        try await Self.launchBrowser(authURL, override: openBrowser)
 
         let callbackQuery = try await server.waitForCallback(timeoutSeconds: 180)
         guard callbackQuery["state"] == state else {
@@ -285,9 +292,11 @@ enum OAuthRequestLine: Equatable {
 
     static let limit = 8192
 
-    static func parse(_ data: Data) -> Self {
+    /// Reject oversized lines even at EOF. Close shorter truncated lines without a reply.
+    static func parse(_ data: Data, complete: Bool = false) -> Self? {
         guard let end = data.range(of: Data([13, 10])) else {
-            return data.count < limit ? .incomplete : .rejected
+            guard data.count < limit else { return .rejected }
+            return complete ? nil : .incomplete
         }
         let parts = String(decoding: data[..<end.lowerBound], as: UTF8.self).split(separator: " ")
         guard parts.count == 3, parts[0] == "GET", parts[2].hasPrefix("HTTP/"),
@@ -413,15 +422,18 @@ final class LoopbackOAuthServer: @unchecked Sendable {
     private func readRequest(_ connection: NWConnection, buffer: Data) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: OAuthRequestLine.limit - buffer.count) {
             [weak self] data, _, complete, error in
-            guard let self, let data, error == nil else {
+            // Network may deliver EOF with the final bytes or as a separate empty receive.
+            let bytes = buffer + (data ?? Data())
+            guard let self, error == nil,
+                let request = OAuthRequestLine.parse(bytes, complete: data == nil || complete)
+            else {
                 connection.cancel()
                 return
             }
-            let bytes = buffer + data
             let queryMap: [String: String]
-            switch OAuthRequestLine.parse(bytes) {
+            switch request {
             case .incomplete:
-                if complete { connection.cancel() } else { self.readRequest(connection, buffer: bytes) }
+                self.readRequest(connection, buffer: bytes)
                 return
             case .rejected:
                 let reply = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"

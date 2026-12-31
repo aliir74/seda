@@ -16,11 +16,21 @@ enum PermissionAction {
         }
     }
 
-    @MainActor func settings(live: Bool, bundleID: String, open: @escaping (URL) -> Void) -> () -> Void {
+    @MainActor func settings(live: Bool, bundleID: String, open: @escaping (URL) -> Bool) -> () -> Void {
         {
             guard live, let url = URL(string: "x-apple.systempreferences:" + pane(bundleID: bundleID)) else { return }
-            open(url)
+            _ = open(url)
         }
+    }
+
+    func isEnabled(live: Bool, status: AccessStatus, recording: Bool) -> Bool {
+        guard live, status != .checking else { return false }
+        if case .audio = self { return !recording }
+        return true
+    }
+
+    @MainActor func buttonAction(in state: AppState, checks: PermissionChecks) -> () -> Void {
+        { Task { await perform(in: state, checks: checks) } }
     }
 
     @MainActor func perform(in state: AppState, checks: PermissionChecks) async {
@@ -49,6 +59,10 @@ struct PermissionsView: View {
         self.center = center
     }
 
+    static func shouldTestAudio(testing: Bool, recording: Bool) -> Bool {
+        testing && !recording
+    }
+
     private var isLive: Bool { !appState.isDemoMode && SedaNotifications.isRunningInsideAppBundle }
 
     var body: some View {
@@ -62,7 +76,7 @@ struct PermissionsView: View {
                 row(
                     "System audio", checks.audioHint(recording: appState.isRecording),
                     icon: "waveform", status: checks.audio, permission: .audio,
-                    action: "Test", disabled: appState.isRecording
+                    action: "Test"
                 )
                 row(
                     "Notifications", "Call reminders and meeting updates", icon: "bell", status: checks.notifications,
@@ -98,7 +112,7 @@ struct PermissionsView: View {
         .onReceive(center.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { await refresh() }
         }
-        .task(id: checks.testingAudio && !appState.isRecording) {
+        .task(id: Self.shouldTestAudio(testing: checks.testingAudio, recording: appState.isRecording)) {
             await checks.runSystemAudioTest(recording: appState.isRecording)
         }
     }
@@ -109,7 +123,7 @@ struct PermissionsView: View {
 
     private func row(
         _ name: String, _ detail: String, icon: String, status: AccessStatus,
-        permission: PermissionAction, action: String?, disabled: Bool = false
+        permission: PermissionAction, action: String?
     ) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
@@ -130,14 +144,13 @@ struct PermissionsView: View {
                 .font(.callout)
                 .fixedSize()
             if let action {
-                Button(action) { Task { await permission.perform(in: appState, checks: checks) } }
+                Button(action, action: permission.buttonAction(in: appState, checks: checks))
                     .accessibilityLabel(action + " " + name)
-                    .disabled(!isLive || status == .checking || disabled)
+                    .disabled(!permission.isEnabled(live: isLive, status: status, recording: appState.isRecording))
             }
             Button(
-                action: permission.settings(live: isLive, bundleID: Bundle.main.bundleIdentifier ?? "") {
-                    NSWorkspace.shared.open($0)
-                }
+                action: permission.settings(
+                    live: isLive, bundleID: Bundle.main.bundleIdentifier ?? "", open: NSWorkspace.shared.open)
             ) {
                 Label("Settings", systemImage: "arrow.up.forward.square")
             }

@@ -302,11 +302,15 @@ extension HTTPClientAndOAuthTests {
 extension HTTPClientAndOAuthTests {
     @Test func callbackNeedsCompleteRequestLine() {
         let line = Data("GET /oauth2callback?state=abc&code=x%2By HTTP/1.1\r\n".utf8)
+        #expect(OAuthRequestLine.parse(line, complete: true) == .callback(["state": "abc", "code": "x+y"]))
         for length in 0..<line.count {
             #expect(OAuthRequestLine.parse(line.prefix(length)) == .incomplete)
+            #expect(OAuthRequestLine.parse(line.prefix(length), complete: true) == nil)
         }
         #expect(OAuthRequestLine.parse(line) == .callback(["state": "abc", "code": "x+y"]))
-        #expect(OAuthRequestLine.parse(Data(repeating: 65, count: OAuthRequestLine.limit)) == .rejected)
+        let oversized = Data(repeating: 65, count: OAuthRequestLine.limit)
+        #expect(OAuthRequestLine.parse(oversized) == .rejected)
+        #expect(OAuthRequestLine.parse(oversized, complete: true) == .rejected)
         for request in [
             "GET /favicon.ico", "GET /oauth2callback?", "POST /oauth2callback?code=x",
             "GET /oauth2callback-extra?state=x",
@@ -598,5 +602,25 @@ extension HTTPClientAndOAuthTests {
             return try await client.signInInteractively(clientId: "fixture", clientSecret: "fixture")
         }
         await #expect(throws: GoogleOAuthError.cancelledOrTimedOut) { try await signIn.value }
+    }
+}
+
+extension HTTPClientAndOAuthTests {
+    @MainActor @Test("Browser handoff checks cancellation on the main actor")
+    func browserHandoff() async throws {
+        let url = try #require(URL(string: "https://example.invalid/authorize?state=fixture"))
+        var opened: [URL] = []
+        func capture(_ url: URL) -> Bool {
+            opened.append(url)
+            return true
+        }
+        let cancelled = Task { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await GoogleOAuthClient.launchBrowser(url, override: nil, open: capture)
+        }
+        await #expect(throws: GoogleOAuthError.cancelledOrTimedOut) { try await cancelled.value }
+        #expect(opened.isEmpty)
+        try await GoogleOAuthClient.launchBrowser(url, override: nil, open: capture)
+        #expect(opened == [url])
     }
 }

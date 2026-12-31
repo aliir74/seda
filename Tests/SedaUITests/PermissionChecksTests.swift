@@ -337,7 +337,10 @@ extension PermissionChecksTests {
         var opened: [String] = []
         for live in [false, true] {
             for action in actions {
-                action.settings(live: live, bundleID: "org.example.Seda") { opened.append($0.absoluteString) }()
+                action.settings(live: live, bundleID: "org.example.Seda") {
+                    opened.append($0.absoluteString)
+                    return true
+                }()
             }
             if !live { #expect(opened.isEmpty) }
         }
@@ -371,7 +374,11 @@ extension PermissionChecksTests {
         await PermissionAction.audio.perform(in: state, checks: checks)
         #expect(!checks.testingAudio)
         state.isRecording = false
-        await PermissionAction.audio.perform(in: state, checks: checks)
+        PermissionAction.audio.buttonAction(in: state, checks: checks)()
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !checks.testingAudio && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         #expect(checks.testingAudio)
         await checks.runAudioTest(recording: false) { .silent }
         #expect(checks.audio == .silent)
@@ -382,5 +389,35 @@ extension PermissionChecksTests {
         let demo = isolatedMeetingState(in: root, store: MeetingStore(baseDirectory: root), demo: true)
         await PermissionAction.audio.perform(in: demo, checks: checks)
         #expect(!checks.testingAudio)
+    }
+}
+
+extension PermissionChecksTests {
+    @Test("Permission buttons require live mode and an idle check, and recording interrupts audio tests")
+    func permissionControls() {
+        let action = PermissionAction.audio
+        #expect(!action.isEnabled(live: false, status: .unknown, recording: false))
+        #expect(!action.isEnabled(live: true, status: .checking, recording: false))
+        #expect(!action.isEnabled(live: true, status: .unknown, recording: true))
+        #expect(action.isEnabled(live: true, status: .unknown, recording: false))
+        #expect(PermissionAction.notifications.isEnabled(live: true, status: .unrequested, recording: true))
+        #expect(!PermissionsView.shouldTestAudio(testing: false, recording: false))
+        #expect(!PermissionsView.shouldTestAudio(testing: true, recording: true))
+        #expect(PermissionsView.shouldTestAudio(testing: true, recording: false))
+    }
+}
+
+extension PermissionChecksTests {
+    @Test("An unrequested microphone renders without starting an authorization request")
+    func unrequestedMicrophone() async {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let state = isolatedMeetingState(in: root, store: MeetingStore(baseDirectory: root), demo: false)
+        let checks = PermissionChecks(microphoneStatus: { .notDetermined }, notificationStatus: { .allowed })
+        await checks.refresh(demo: false, live: true)
+        let host = NSHostingView(rootView: PermissionsView(appState: state, checks: checks))
+        #expect(host.fittingSize.height > 0)
+        #expect(checks.microphone == .unrequested)
+        #expect(host.window == nil)
     }
 }
