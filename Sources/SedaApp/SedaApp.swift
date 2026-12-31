@@ -13,9 +13,8 @@ final class SedaAppDelegate: NSObject, NSApplicationDelegate {
         // including when the saved config finishes loading.
         if let appState { SedaAppearance.apply(appState.config.appearance) }
 
-        let args = CommandLine.arguments
-        if args.contains("--render-preview") {
-            guard let appState, let outDir = SedaLaunchMode.previewDirectory(arguments: args),
+        demoWindow = SedaLaunchMode.launch(arguments: CommandLine.arguments, appState: appState) { state, output in
+            guard let appState = state, let outDir = output,
                 SedaSnapshotRenderer.renderAll(appState: appState, to: outDir)
             else {
                 FileHandle.standardError.write(
@@ -23,13 +22,6 @@ final class SedaAppDelegate: NSObject, NSApplicationDelegate {
                 exit(1)
             }
             NSApp.terminate(nil)
-            return
-        }
-
-        demoWindow = SedaLaunchMode.launchDemo(arguments: args, appState: appState) { state, window in
-            state.activateAppForWindow()
-            window.makeKeyAndOrderFront(nil)
-            window.orderFrontRegardless()
         }
     }
 }

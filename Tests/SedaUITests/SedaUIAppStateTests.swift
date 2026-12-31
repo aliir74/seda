@@ -1323,3 +1323,77 @@ extension SedaUIAppStateTests {
         #expect(!first.isVisible && !second.isVisible)
     }
 }
+
+extension SedaUIAppStateTests {
+    @MainActor @Test("The pipeline resolves the current provider and its own credential on each request")
+    func providerFollowsConfiguration() throws {
+        let secrets = InMemorySecretStore()
+        let provider = AppState.providerFactory(secrets: secrets)
+        var config = SedaConfig()
+        config.llm = LLMSettings(provider: .gemini)
+        #expect(try provider(config) == nil)
+        try secrets.set("fixture", for: .llmAPIKey(.gemini))
+        #expect(try provider(config) is GeminiLLMProvider)
+        config.llm = LLMSettings(provider: .anthropic)
+        #expect(try provider(config) == nil)
+        try secrets.set("fixture", for: .llmAPIKey(.anthropic))
+        #expect(try provider(config) is AnthropicLLMProvider)
+    }
+
+    @MainActor @Test("A pending detector poll and an old stop cannot end a replacement recording")
+    func staleDetectorActions() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (state, _, engine, _, _, _) = recordingFixture(in: root)
+        state.isRecording = true
+        state.stopRecording()
+        state.isRecording = false
+        let old = MeetingRecord(title: "Previous", startedAt: Date())
+        state.activeMeetingRecord = old
+        await state.pollCalls { _ in
+            await state.pollCalls { _ in
+                Issue.record("Started an overlapping poll")
+                return []
+            }
+            state.activeMeetingRecord = nil
+            await state.beginCapture(title: "Replacement", event: nil)
+            return [.stopRecording]
+        }
+        let replacement = try #require(state.activeMeetingRecord)
+        #expect(replacement.id != old.id)
+        await state.stopCapture(recordingId: old.id)
+        #expect(state.activeMeetingRecord?.id == replacement.id)
+        #expect(await engine.isRecording)
+        await state.endCaptureAndProcess()
+        #expect(await !engine.isRecording)
+    }
+
+    @MainActor @Test("Disconnecting two accounts in one turn refreshes only the final selection")
+    func supersededDisconnect() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = GoogleAccountConfig(email: "one@example.invalid")
+        let second = GoogleAccountConfig(email: "two@example.invalid")
+        let kept = GoogleAccountConfig(email: "demo@example.com")
+        let event = AppState.demoLiveEvent(endingIn: 300)
+        let requests = AsyncStream<[GoogleAccountConfig]>.makeStream()
+        let calendar = DelayedCalendar { config in
+            requests.continuation.yield(config.googleAccounts)
+            return [event]
+        }
+        let (state, _, _, _, _, _) = recordingFixture(in: root, calendar: calendar)
+        state.config.googleAccounts = [first, second, kept]
+        state.disconnectGoogleAccount(first)
+        state.disconnectGoogleAccount(second)
+        try await expectSavedConfig(state.config, at: root.appendingPathComponent("config.json"))
+        let deadline = ContinuousClock.now + .seconds(3)
+        while state.upcomingEvents.isEmpty && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        requests.continuation.finish()
+        var fetched: [[GoogleAccountConfig]] = []
+        for await accounts in requests.stream { fetched.append(accounts) }
+        #expect(fetched == [[kept]])
+        #expect(state.upcomingEvents == [event])
+    }
+}

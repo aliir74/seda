@@ -171,7 +171,12 @@ public struct RecordingPanelView: View {
 
 private struct RecordingDot: View {
     let animatesPulse: Bool
-    @State private var pulse = false
+    @State private var pulse: Bool
+
+    init(animatesPulse: Bool) {
+        self.animatesPulse = animatesPulse
+        _pulse = State(initialValue: false)
+    }
 
     var body: some View {
         ZStack {

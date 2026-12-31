@@ -66,9 +66,8 @@ struct ThemeAppearanceTests {
     @MainActor
     @Test("MenuBarPopoverView follows the theme in every state")
     func popoverFollowsTheme() throws {
-        try Self.expectFollowsTheme(
-            MeetingReminderView(title: "Design Review", record: {}, dismiss: {}), size: NSSize(width: 340, height: 132),
-            name: "meeting-reminder")
+        let reminder = SedaSnapshotRenderer.reminderPreview
+        try Self.expectFollowsTheme(reminder, size: NSSize(width: 340, height: 132), name: "meeting-reminder")
         try Self.expectFollowsTheme(
             MeetingReminderView(title: "Design Review", expired: true, record: {}, dismiss: {}),
             size: NSSize(width: 340, height: 132), name: "expired-reminder")

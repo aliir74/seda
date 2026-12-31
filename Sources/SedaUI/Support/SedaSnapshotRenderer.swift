@@ -18,6 +18,9 @@ public enum SedaSnapshotRenderer {
         }
     }
 
+    // The snapshot and theme checks share a reminder with no connection to the recording controls.
+    static let reminderPreview = MeetingReminderView(title: "Design Review", record: {}, dismiss: {})
+
     private static func writePreviews(appState: AppState, to dir: URL) throws {
         let meetings = appState.meetings
         let recording = appState.isRecording
@@ -59,7 +62,7 @@ public enum SedaSnapshotRenderer {
         try writeView(
             MenuBarPopoverView(appState: appState), size: NSSize(width: 296, height: 356),
             to: dir.appendingPathComponent("popover-meeting-prompt.png"))
-        let reminder = MeetingReminderView(title: "Design Review", record: {}, dismiss: {})
+        let reminder = reminderPreview
         try writeView(
             reminder, size: NSSize(width: 340, height: 132), to: dir.appendingPathComponent("meeting-reminder.png"))
         try writeView(

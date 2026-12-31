@@ -291,3 +291,106 @@ extension RenderPreviewSafetyTests {
         #expect(!FileManager.default.fileExists(atPath: root.path))
     }
 }
+
+@MainActor private final class ApplicationSpy: WindowApplication {
+    var windows: [NSWindow] = []
+    var policies: [NSApplication.ActivationPolicy] = []
+    var activations: [Bool] = []
+
+    func setActivationPolicy(_ policy: NSApplication.ActivationPolicy) -> Bool {
+        policies.append(policy)
+        return true
+    }
+
+    func activate(ignoringOtherApps flag: Bool) {
+        activations.append(flag)
+    }
+}
+
+@MainActor private final class DemoWindowSpy: NSWindow {
+    var presented = false
+    var calls: [String] = []
+    override var isVisible: Bool { presented }
+    override func makeKeyAndOrderFront(_ sender: Any?) { calls.append("key") }
+    override func orderFrontRegardless() { calls.append("front") }
+}
+
+extension RenderPreviewSafetyTests {
+    @MainActor @Test("Preview takes precedence over demo and a plain launch opens no extra window")
+    func launchRouting() {
+        let state = AppState(isDemoMode: true)
+        let app = ApplicationSpy()
+        state.windowApplication = app
+        var outputs: [URL?] = []
+        for args in [[], ["--demo", "--render-preview", "/tmp/fixture"], ["--render-preview"]] {
+            let window = SedaLaunchMode.launch(arguments: args, appState: state) { current, output in
+                #expect(current === state)
+                outputs.append(output)
+            }
+            #expect(window == nil)
+        }
+        #expect(outputs.map { $0?.path } == ["/tmp/fixture", nil])
+        #expect(app.activations.isEmpty)
+    }
+
+    @MainActor @Test("Demo presentation activates once and only visible titled normal windows keep Dock presence")
+    func windowPolicy() {
+        _ = NSApplication.shared
+        let state = AppState(isDemoMode: true)
+        let app = ApplicationSpy()
+        state.windowApplication = app
+        let window = DemoWindowSpy(
+            contentRect: NSRect(x: 0, y: 0, width: 100, height: 80),
+            styleMask: [.titled], backing: .buffered, defer: false)
+        app.windows = [window]
+        SedaLaunchMode.presentDemo(state, window)
+        #expect(app.policies == [.regular])
+        #expect(app.activations == [true])
+        #expect(window.calls == ["key", "front"])
+        #expect(!window.isKeyWindow)
+        window.title = "Inspector"
+        window.presented = true
+        state.restoreAccessoryPolicyIfNoWindows()
+        #expect(app.policies == [.regular])
+        window.level = .floating
+        state.restoreAccessoryPolicyIfNoWindows()
+        window.level = .normal
+        window.title = ""
+        state.restoreAccessoryPolicyIfNoWindows()
+        window.title = "Hidden"
+        window.presented = false
+        state.restoreAccessoryPolicyIfNoWindows()
+        #expect(app.policies == [.regular, .accessory, .accessory, .accessory])
+    }
+
+    @MainActor @Test("A demo level tick cannot update a recording that disappeared before the task ran")
+    func interruptedDemoLevels() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let state = isolatedMeetingState(in: root, store: MeetingStore(baseDirectory: root), demo: true)
+        state.beginDemoRecording(title: "Fixture", event: nil)
+        state.activeMeetingRecord = nil
+        let before = state.levelSnapshot
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(state.levelSnapshot == before)
+        #expect(!FileManager.default.fileExists(atPath: root.path))
+    }
+}
+
+extension RenderPreviewSafetyTests {
+    @MainActor @Test("Preview reminder buttons cannot answer an active demo prompt")
+    func previewReminderDoesNotRecord() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let state = isolatedMeetingState(in: root, store: MeetingStore(baseDirectory: root), demo: true)
+        await state.showDemoMeetingPrompt()
+        defer { state.scheduledPromptEvent = nil }
+        let event = try #require(state.scheduledPromptEvent)
+        let preview = SedaSnapshotRenderer.reminderPreview
+        #expect(preview.title == event.title)
+        preview.record()
+        preview.dismiss()
+        #expect(!state.isRecording)
+        #expect(state.scheduledPromptEvent == event)
+        #expect(state.meetingReminder.panel != nil)
+        #expect(!FileManager.default.fileExists(atPath: root.path))
+    }
+}

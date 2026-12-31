@@ -24,6 +24,23 @@ public enum SedaLaunchMode {
         name ?? ProcessInfo.processInfo.hostName
     }
 
+    /// Preview always takes precedence, including when both flags are present.
+    @MainActor package static func launch(
+        arguments: [String], appState: AppState?, preview: (AppState?, URL?) -> Void
+    ) -> NSWindow? {
+        if arguments.contains("--render-preview") {
+            preview(appState, previewDirectory(arguments: arguments))
+            return nil
+        }
+        return launchDemo(arguments: arguments, appState: appState, present: presentDemo)
+    }
+
+    @MainActor static let presentDemo: @MainActor (AppState, NSWindow) -> Void = { state, window in
+        state.activateAppForWindow()
+        window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
+    }
+
     /// Keep the interactive demo separate from preview rendering and live data.
     @MainActor package static func launchDemo(
         arguments: [String], appState: AppState?,

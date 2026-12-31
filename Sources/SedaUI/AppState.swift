@@ -14,6 +14,15 @@ protocol MeetingNoteWorkspace {
 extension NSWorkspace: MeetingNoteWorkspace {}
 
 @MainActor
+protocol WindowApplication {
+    var windows: [NSWindow] { get }
+    @discardableResult func setActivationPolicy(_ policy: NSApplication.ActivationPolicy) -> Bool
+    func activate(ignoringOtherApps flag: Bool)
+}
+
+extension NSApplication: WindowApplication {}
+
+@MainActor
 @Observable
 public final class AppState {
     public var config: SedaConfig = SedaConfig() {
@@ -95,6 +104,10 @@ public final class AppState {
     private var changingCapture = false
     private static let log = Logger(subsystem: "com.aliirani.seda", category: "Recording")
 
+    static func providerFactory(secrets: any SecretStore) -> @Sendable (SedaConfig) throws -> LLMProvider? {
+        { config in try LLMProviderFactory.make(settings: config.llm, secrets: secrets) }
+    }
+
     public convenience init(isDemoMode: Bool = false) {
         let secrets = FileSecretStore()
         let store = MeetingStore()
@@ -104,9 +117,7 @@ public final class AppState {
         let pipeline = MeetingPipeline(
             store: store,
             sttProvider: stt,
-            llmProviderFactory: { cfg in
-                try LLMProviderFactory.make(settings: cfg.llm, secrets: secrets)
-            }
+            llmProviderFactory: Self.providerFactory(secrets: secrets)
         )
         self.init(
             isDemoMode: isDemoMode,
@@ -319,16 +330,18 @@ public final class AppState {
             return
         }
         // Pin the recording now: the stop is async, and a new recording may start before it runs.
-        let recordingId = activeMeetingRecord?.id
-        Task {
-            guard activeMeetingRecord?.id == recordingId, !changingCapture else { return }
-            // A tick between manualStop and clearing the UI could silently consume the next prompt.
-            changingCapture = true
-            Self.log.notice("Stop requested by user")
-            await detector.manualStop()
-            changingCapture = false
-            await endCaptureAndProcess(expectedRecordingId: recordingId)
-        }
+        guard let id = activeMeetingRecord?.id else { return }
+        Task { await stopCapture(recordingId: id) }
+    }
+
+    func stopCapture(recordingId: UUID) async {
+        guard activeMeetingRecord?.id == recordingId, !changingCapture else { return }
+        // A tick between manualStop and clearing the UI could silently consume the next prompt.
+        changingCapture = true
+        Self.log.notice("Stop requested by user")
+        await detector.manualStop()
+        changingCapture = false
+        await endCaptureAndProcess(expectedRecordingId: recordingId)
     }
 
     /// "Start recording" on the meeting-starting prompt. `eventId` comes from a notification banner:
@@ -449,15 +462,17 @@ public final class AppState {
         workspace.activateFileViewerSelecting([URL(fileURLWithPath: path)])
     }
 
+    @ObservationIgnored lazy var windowApplication: any WindowApplication = NSApplication.shared
+
     public func activateAppForWindow() {
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
+        windowApplication.setActivationPolicy(.regular)
+        windowApplication.activate(ignoringOtherApps: true)
     }
 
     func restoreAccessoryPolicyIfNoWindows() {
-        let visibleTitled = NSApp.windows.filter { $0.isVisible && !$0.title.isEmpty && $0.level == .normal }
-        if visibleTitled.isEmpty {
-            NSApp.setActivationPolicy(.accessory)
+        let hasWindow = windowApplication.windows.contains { $0.isVisible && !$0.title.isEmpty && $0.level == .normal }
+        if !hasWindow {
+            windowApplication.setActivationPolicy(.accessory)
         }
     }
 
@@ -469,10 +484,9 @@ public final class AppState {
     static func obsidianOpenURL(for markdownPath: String) -> URL? {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
-        guard let encoded = markdownPath.addingPercentEncoding(withAllowedCharacters: allowed) else {
-            return nil
+        return markdownPath.addingPercentEncoding(withAllowedCharacters: allowed).flatMap {
+            URL(string: "obsidian://open?path=\($0)")
         }
-        return URL(string: "obsidian://open?path=\(encoded)")
     }
 
     enum CaptureSource { case manual, adHocPrompt, autoStart }
@@ -707,15 +721,21 @@ public final class AppState {
     private var pollingCalls = false
 
     func pollCalls(now: Date, activeProcesses: [ActiveCallProcess]) async {
+        await pollCalls { disconnected in
+            await detector.tick(
+                now: now, activeProcesses: activeProcesses, calendarEvents: upcomingEvents, config: config,
+                disconnectedAccounts: disconnected)
+        }
+    }
+
+    func pollCalls(tick: (Set<String>) async -> [MeetingDetectorAction]) async {
         guard !changingCapture, !pollingCalls else { return }
         pollingCalls = true
         defer { pollingCalls = false }
         let recordingId = activeMeetingRecord?.id
         let disconnected = disconnectedCalendars
         disconnectedCalendars.removeAll()
-        let actions = await detector.tick(
-            now: now, activeProcesses: activeProcesses, calendarEvents: upcomingEvents, config: config,
-            disconnectedAccounts: disconnected)
+        let actions = await tick(disconnected)
         guard !changingCapture, recordingId == activeMeetingRecord?.id else { return }
         for action in actions {
             await handleDetectorAction(action)
