@@ -13,20 +13,43 @@ public enum ForwardCompatibleJSON {
     public static func preservingUnknownKeys(
         encoded: Data,
         existingFileAt url: URL,
-        knownKeys: Set<String>
+        knownKeys: Set<String>,
+        validateExisting: (Data) throws -> Void = { _ in }
     ) throws -> Data {
-        guard let existingData = try? Data(contentsOf: url),
-              let existing = try? JSONSerialization.jsonObject(with: existingData) as? [String: Any]
-        else { return encoded }
-
+        // Only a missing file is a first save. Never overwrite data we could not read or parse.
+        let existingData: Data
+        do {
+            existingData = try Data(contentsOf: url)
+        } catch CocoaError.fileReadNoSuchFile {
+            return encoded
+        }
+        // A known key may have a value only a newer build understands.
+        // Validate the same bytes we merge, even when the caller has a cached record.
+        let existing: [String: Any]
+        do {
+            existing = try object(existingData)
+            try validateExisting(existingData)
+        } catch {
+            throw CocoaError(
+                .fileReadCorruptFile,
+                userInfo: [
+                    NSFilePathErrorKey: url.path, NSUnderlyingErrorKey: error,
+                ])
+        }
         let unknown = existing.filter { !knownKeys.contains($0.key) }
-        guard !unknown.isEmpty,
-              var merged = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
-        else { return encoded }
+        guard !unknown.isEmpty else { return encoded }
+        var merged = try object(encoded)
 
         for (key, value) in unknown where merged[key] == nil {
             merged[key] = value
         }
         return try JSONSerialization.data(withJSONObject: merged, options: [.prettyPrinted, .sortedKeys])
+    }
+
+    private static func object(_ data: Data) throws -> [String: Any] {
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return object
     }
 }

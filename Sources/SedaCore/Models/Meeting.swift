@@ -102,8 +102,10 @@ public struct SpeakerMapping: Codable, Sendable, Equatable, Identifiable {
 public struct SpeakerGroup: Sendable, Equatable, Identifiable {
     public let mappings: [SpeakerMapping]
 
+    /// The first mapping supplies the stable group ID and display name.
+    /// - Precondition: A speaker group needs at least one mapping.
     public init(mappings: [SpeakerMapping]) {
-        precondition(!mappings.isEmpty, "SpeakerGroup needs at least one mapping")
+        precondition(!mappings.isEmpty)
         self.mappings = mappings
     }
 
@@ -113,11 +115,16 @@ public struct SpeakerGroup: Sendable, Equatable, Identifiable {
     public var isLocal: Bool { speakerIds.contains("ch0_local") }
     /// Unconfirmed while any ID in the group is still a guess, so a shaky merge stays visible.
     public var needsConfirmation: Bool { mappings.contains(where: \.needsConfirmation) }
-    public var confidence: Double { mappings.map(\.confidence).min() ?? 0 }
+    private var weakest: SpeakerMapping {
+        mappings.dropFirst().reduce(primary) { current, next in
+            next.confidence < current.confidence ? next : current
+        }
+    }
+    public var confidence: Double { weakest.confidence }
     /// The hint of the shakiest member only, so it explains why the group is flagged
     /// (nil when that member gave no reason, rather than borrowing a confident member's evidence).
     public var reason: String? {
-        mappings.min { $0.confidence < $1.confidence }?.reason
+        weakest.reason
     }
 
     /// The mapping that represents the group (first appearance).
@@ -212,6 +219,8 @@ public struct MeetingRecord: Codable, Sendable, Equatable, Identifiable {
     public var transcript: TranscriptResult?
     public var speakerMappings: [SpeakerMapping]
     public var summaryMarkdown: String?
+    // Absent for legacy records and audio deliberately retained on an earlier export.
+    var pendingAudioDeletion: String?
     public var pinAudio: Bool
     public var lastError: String?
     /// Non-fatal problems found while processing (silent mic, failed speaker attribution).
@@ -224,7 +233,7 @@ public struct MeetingRecord: Codable, Sendable, Equatable, Identifiable {
     public static let knownKeys: Set<String> = [
         "id", "title", "startedAt", "endedAt", "durationSeconds", "status", "calendarEvent",
         "audioPath", "markdownPath", "transcript", "speakerMappings", "summaryMarkdown",
-        "pinAudio", "lastError", "notices", "updatedAt"
+        "pinAudio", "pendingAudioDeletion", "lastError", "notices", "updatedAt",
     ]
 
     public init(
@@ -265,11 +274,11 @@ public struct MeetingRecord: Codable, Sendable, Equatable, Identifiable {
 
     /// The group's name, so every ID of one person prints the same spelling everywhere.
     public func resolvedSpeakerName(for speakerId: String) -> String {
-        if let mapping = speakerMappings.first(where: { $0.speakerId == speakerId }) {
-            let key = SpeakerGroup.key(for: mapping)
-            return speakerMappings.first { SpeakerGroup.key(for: $0) == key }?.displayName ?? mapping.displayName
-        }
-        return speakerId
+        guard let index = speakerMappings.firstIndex(where: { $0.speakerId == speakerId }) else { return speakerId }
+        let mapping = speakerMappings[index]
+        let key = SpeakerGroup.key(for: mapping)
+        let earlier = speakerMappings[..<index].first { SpeakerGroup.key(for: $0) == key }
+        return earlier?.displayName ?? mapping.displayName
     }
 
     /// Unconfirmed people (not raw speaker IDs), so one person split across two IDs counts once.
@@ -293,14 +302,18 @@ public struct MeetingRecord: Codable, Sendable, Equatable, Identifiable {
 
     /// Confirms `newName` for `speakerId` and, unless `onlyThisId`, every ID already grouped with it.
     /// `onlyThisId` splits one ID out of a wrong merge.
-    public mutating func renameSpeakerGroup(containing speakerId: String, to newName: String, onlyThisId: Bool = false) {
+    public mutating func renameSpeakerGroup(containing speakerId: String, to newName: String, onlyThisId: Bool = false)
+    {
         let ids = onlyThisId ? [speakerId] : Set(speakerIdsInGroup(of: speakerId))
         // Merging into an existing person keeps that person's spelling ("zahra", not "Zahra").
         let isLocal = speakerId == "ch0_local"
-        let newKey = SpeakerGroup.key(for: SpeakerMapping(speakerId: speakerId, displayName: newName, confidence: 1, source: .manual))
-        let newName = speakerMappings.first {
-            !ids.contains($0.speakerId) && ($0.speakerId == "ch0_local") == isLocal && SpeakerGroup.key(for: $0) == newKey
-        }?.displayName ?? newName
+        let newKey = SpeakerGroup.key(
+            for: SpeakerMapping(speakerId: speakerId, displayName: newName, confidence: 1, source: .manual))
+        let newName =
+            speakerMappings.first {
+                !ids.contains($0.speakerId) && ($0.speakerId == "ch0_local") == isLocal
+                    && SpeakerGroup.key(for: $0) == newKey
+            }?.displayName ?? newName
         var found = false
         for idx in speakerMappings.indices where ids.contains(speakerMappings[idx].speakerId) {
             found = true
@@ -319,6 +332,26 @@ public struct MeetingRecord: Codable, Sendable, Equatable, Identifiable {
         }
     }
 
+    /// Compare the edit target independently of ordering and attribution metadata.
+    public struct SpeakerEditTarget: Equatable, Sendable {
+        public let names: [String: String]
+        // A fresh transcription can reuse speaker IDs and fallback names.
+        private let utterances: [Utterance]?
+        fileprivate init(names: [String: String], utterances: [Utterance]?) {
+            self.names = names
+            self.utterances = utterances
+        }
+    }
+
+    public func speakerEditTarget(containing speakerId: String) -> SpeakerEditTarget {
+        let ids = Set(speakerIdsInGroup(of: speakerId))
+        var names: [String: String] = [:]
+        for mapping in speakerMappings where ids.contains(mapping.speakerId) {
+            names[mapping.speakerId] = mapping.displayName
+        }
+        return SpeakerEditTarget(names: names, utterances: transcript?.utterances)
+    }
+
     /// All speaker IDs that share a display name with `speakerId` (including itself).
     public func speakerIdsInGroup(of speakerId: String) -> [String] {
         guard let mapping = speakerMappings.first(where: { $0.speakerId == speakerId }) else {
@@ -330,5 +363,29 @@ public struct MeetingRecord: Codable, Sendable, Equatable, Identifiable {
 
     public var resolvedSpeakerNames: [String] {
         speakerGroups.map(\.displayName)
+    }
+}
+
+/// Audio metadata can be indefinite or too large to convert directly to Int.
+public enum MeetingTime {
+    case minutes, elapsed, timestamp
+
+    private static func whole(_ value: Double) -> Int {
+        guard value > 0 else { return 0 }
+        return Int(exactly: value.rounded(.down)) ?? 0
+    }
+
+    public static func roundedMinutes(_ seconds: TimeInterval) -> Int {
+        whole((seconds / 60).rounded())
+    }
+
+    public func label(_ seconds: TimeInterval) -> String {
+        let total = Self.whole(seconds)
+        let hours = total / 3600
+        let minutes = self == .minutes ? total / 60 : total / 60 % 60
+        let clock = String(format: "%02lld:%02lld", Int64(minutes), Int64(total % 60))
+        guard hours > 0, self != .minutes else { return clock }
+        let prefix = self == .elapsed ? String(hours) : String(format: "%02lld", Int64(hours))
+        return prefix + ":" + clock
     }
 }

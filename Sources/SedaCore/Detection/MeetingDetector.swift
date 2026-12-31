@@ -57,8 +57,12 @@ public actor MeetingDetector {
         now: Date,
         activeProcesses: [ActiveCallProcess],
         calendarEvents: [CalendarEventContext],
-        config: SedaConfig
+        config: SedaConfig,
+        disconnectedAccounts: Set<String> = []
     ) -> [MeetingDetectorAction] {
+        if case .promptingScheduled(let event) = state, disconnectedAccounts.contains(event.accountEmail.lowercased()) {
+            state = .idle
+        }
         let isCallAudioActive = !activeProcesses.isEmpty
         // Drop stopped events before picking, so a stopped event in its grace window cannot hide the next one.
         let matchingEvent = GoogleCalendarService.activeEvent(
@@ -70,7 +74,7 @@ public actor MeetingDetector {
         switch state {
         case .idle:
             micInactiveSince = nil
-            guard isCallAudioActive else {
+            guard let activeCall = activeProcesses.first else {
                 adHocMicStartedAt = nil
                 clearSuppressionIfCallEnded(now: now, config: config)
                 return []
@@ -94,7 +98,7 @@ public actor MeetingDetector {
                     return []
                 }
                 if let started = adHocMicStartedAt, now.timeIntervalSince(started) >= adHocPromptDelaySeconds {
-                    let bundle = activeProcesses.first?.bundleId ?? "Call"
+                    let bundle = activeCall.bundleId
                     state = .promptingAdHoc(bundleId: bundle)
                     return [.promptAdHocCall(bundleId: bundle)]
                 }
@@ -122,7 +126,8 @@ public actor MeetingDetector {
             }
             if matchingEvent?.eventId != event.eventId, now > event.endDate.addingTimeInterval(eventGraceSeconds) {
                 state = .idle
-                return [.expireScheduledPrompt] + tick(now: now, activeProcesses: activeProcesses, calendarEvents: calendarEvents, config: config)
+                return [.expireScheduledPrompt]
+                    + tick(now: now, activeProcesses: activeProcesses, calendarEvents: calendarEvents, config: config)
             }
             guard isCallAudioActive, let current = matchingEvent else { return [] }
             if current.eventId != event.eventId, let action = scheduledAction(for: current, config: config) {
@@ -145,7 +150,9 @@ public actor MeetingDetector {
                 micInactiveSince = now
                 return []
             }
-            if let inactiveAt = micInactiveSince, now.timeIntervalSince(inactiveAt) >= config.hangupSilenceTimeoutSeconds {
+            if let inactiveAt = micInactiveSince,
+                now.timeIntervalSince(inactiveAt) >= config.hangupSilenceTimeoutSeconds
+            {
                 // The call hung up, so any earlier manual-stop suppression is over too.
                 suppressedUntilCallEnds = false
                 suppressedEventIds.removeAll()
@@ -172,6 +179,11 @@ public actor MeetingDetector {
         case .off:
             return nil
         }
+    }
+
+    // The account disconnected after tick chose auto-start but before capture began.
+    public func cancelPendingStart(for event: CalendarEventContext) {
+        if state == .recordingScheduled(event: event) { state = .idle }
     }
 
     /// "Don't record": no prompt for this event, and no ad-hoc prompt, until the call ends.

@@ -1,6 +1,7 @@
 import AppKit
-@testable import SedaUI
 import Testing
+
+@testable import SedaUI
 
 @Suite("Menu bar icon")
 struct SedaMenuBarIconTests {

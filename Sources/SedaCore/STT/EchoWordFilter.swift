@@ -38,7 +38,8 @@ enum EchoWordFilter {
         var firstUnusedSystem = 0
         while index < mic.count {
             while firstUnusedSystem < system.count,
-                  system[firstUnusedSystem].start < mic[index].start - maxLagSeconds {
+                system[firstUnusedSystem].start < mic[index].start - maxLagSeconds
+            {
                 firstUnusedSystem += 1
             }
             if firstUnusedSystem >= system.count { break }
@@ -86,7 +87,9 @@ enum EchoWordFilter {
         let systemKeys: [String]
 
         func matches(_ m: Int, _ s: Int) -> Bool {
-            guard m < mic.count, s < system.count, !micKeys[m].isEmpty, micKeys[m] == systemKeys[s] else { return false }
+            guard m < mic.count, s < system.count, !micKeys[m].isEmpty, micKeys[m] == systemKeys[s] else {
+                return false
+            }
             let lag = mic[m].start - system[s].start
             return lag >= -maxLeadSeconds && lag <= maxLagSeconds
         }
@@ -124,8 +127,12 @@ enum EchoWordFilter {
             last = next
         }
         // "I don't think we should ship it": words around the run that the system track has no counterpart for.
-        if tracks.isAddedWord(start.mic - 1, besideMic: start.mic, system: start.system - 1) { run.added.append(start.mic - 1) }
-        if tracks.isAddedWord(last.mic + 1, besideMic: last.mic, system: last.system + 1) { run.added.append(last.mic + 1) }
+        if tracks.isAddedWord(start.mic - 1, besideMic: start.mic, system: start.system - 1) {
+            run.added.append(start.mic - 1)
+        }
+        if tracks.isAddedWord(last.mic + 1, besideMic: last.mic, system: last.system + 1) {
+            run.added.append(last.mic + 1)
+        }
         return run
     }
 
@@ -150,8 +157,9 @@ enum EchoWordFilter {
         let folded = text.lowercased().precomposedStringWithCompatibilityMapping
             .replacingOccurrences(of: "\u{064A}", with: "\u{06CC}")
             .replacingOccurrences(of: "\u{0643}", with: "\u{06A9}")
-        return String(folded.unicodeScalars.filter {
-            CharacterSet.alphanumerics.contains($0) && !CharacterSet.nonBaseCharacters.contains($0)
-        })
+        return String(
+            folded.unicodeScalars.filter {
+                CharacterSet.alphanumerics.contains($0) && !CharacterSet.nonBaseCharacters.contains($0)
+            })
     }
 }

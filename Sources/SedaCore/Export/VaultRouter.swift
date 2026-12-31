@@ -24,7 +24,6 @@ public struct ResolvedExportTarget: Sendable, Equatable {
     /// Allocate the note and audio together. A second start can have the exact same title and date.
     /// Call immediately before moving the audio, with no suspension until the note is written.
     func availableForRecording(_ record: MeetingRecord) throws -> Self {
-        let fm = FileManager.default
         if let path = record.markdownPath {
             let note = URL(fileURLWithPath: path)
             let audio = record.audioPath.map { URL(fileURLWithPath: $0) }
@@ -32,35 +31,39 @@ public struct ResolvedExportTarget: Sendable, Equatable {
             let link = audio.flatMap { url in
                 url.path.hasPrefix(prefix) ? String(url.path.dropFirst(prefix.count)) : nil
             }
-            return Self(markdownURL: note, audioTargetURL: audio, audioWikilink: link,
-                        generateSummary: generateSummary, matchedRuleName: matchedRuleName)
+            return Self(
+                markdownURL: note, audioTargetURL: audio, audioWikilink: link,
+                generateSummary: generateSummary, matchedRuleName: matchedRuleName)
         }
         var candidate = self
         var take = 1
-        while true {
-            let audioTaken = candidate.audioTargetURL.map {
-                $0.path != record.audioPath && fm.fileExists(atPath: $0.path)
-            } ?? false
-            let note = candidate.markdownURL
-            if !audioTaken {
-                if !fm.fileExists(atPath: note.path) { return candidate }
-                // A user's prep note without a Seda transcript still gets updated in place.
-                let text = try String(contentsOf: note, encoding: .utf8)
-                if !text.contains(MarkdownExporter.transcriptStart) && !text.contains("seda_id:") { return candidate }
-            }
+        let stem = markdownURL.deletingPathExtension().lastPathComponent
+        while try candidate.isTaken(byAnotherRecordingThan: record) {
             take += 1
-            let stem = markdownURL.deletingPathExtension().lastPathComponent
             candidate = usingNote(markdownURL.deletingLastPathComponent().appendingPathComponent("\(stem)-\(take).md"))
         }
+        return candidate
+    }
+
+    private func isTaken(byAnotherRecordingThan record: MeetingRecord) throws -> Bool {
+        let fm = FileManager.default
+        if let audioTargetURL, audioTargetURL.path != record.audioPath, fm.fileExists(atPath: audioTargetURL.path) {
+            return true
+        }
+        guard fm.fileExists(atPath: markdownURL.path) else { return false }
+        // A prep note without a Seda transcript can still be updated in place.
+        let text = try String(contentsOf: markdownURL, encoding: .utf8)
+        return text.contains(MarkdownExporter.transcriptStart) || text.contains("seda_id:")
     }
 
     private func usingNote(_ note: URL) -> Self {
         let audioName = note.deletingPathExtension().lastPathComponent + ".m4a"
         let audio = audioTargetURL?.deletingLastPathComponent().appendingPathComponent(audioName)
         let link = audioWikilink.map { ($0 as NSString).deletingLastPathComponent }
-        return Self(markdownURL: note, audioTargetURL: audio,
-                    audioWikilink: (link as NSString?)?.appendingPathComponent(audioName),
-                    generateSummary: generateSummary, matchedRuleName: matchedRuleName)
+        return Self(
+            markdownURL: note, audioTargetURL: audio,
+            audioWikilink: (link as NSString?)?.appendingPathComponent(audioName),
+            generateSummary: generateSummary, matchedRuleName: matchedRuleName)
     }
 }
 
@@ -76,9 +79,12 @@ public struct VaultRouter: Sendable {
         }
     }
 
-    public func resolve(meeting: MeetingRecord, config: SedaConfig, timeZone: TimeZone = .current) -> ResolvedExportTarget {
+    public func resolve(meeting: MeetingRecord, config: SedaConfig, timeZone: TimeZone = .current)
+        -> ResolvedExportTarget
+    {
         let matchedRule = matchRule(meeting: meeting, rules: config.routingRules)
-        let folderPath = matchedRule?.outputFolder.nilIfBlank ?? config.defaultOutputFolder.nilIfBlank ?? NSTemporaryDirectory()
+        let folderPath =
+            matchedRule?.outputFolder.nilIfBlank ?? config.defaultOutputFolder.nilIfBlank ?? NSTemporaryDirectory()
         let folderURL = URL(fileURLWithPath: (folderPath as NSString).expandingTildeInPath, isDirectory: true)
         let template = matchedRule?.filenameTemplate.nilIfBlank ?? config.defaultFilenameTemplate
         let filename = renderFilename(template: template, meeting: meeting, timeZone: timeZone)
@@ -133,13 +139,15 @@ public struct VaultRouter: Sendable {
     private func ruleMatches(_ rule: RoutingRule, meeting: MeetingRecord) -> Bool {
         if let account = rule.accountEmail?.nilIfBlank {
             guard let eventAccount = meeting.calendarEvent?.accountEmail,
-                  eventAccount.caseInsensitiveCompare(account) == .orderedSame else {
+                eventAccount.caseInsensitiveCompare(account) == .orderedSame
+            else {
                 return false
             }
         }
         if let calId = rule.calendarId?.nilIfBlank {
             guard let eventCal = meeting.calendarEvent?.calendarId,
-                  eventCal.caseInsensitiveCompare(calId) == .orderedSame else {
+                eventCal.caseInsensitiveCompare(calId) == .orderedSame
+            else {
                 return false
             }
         }
@@ -165,10 +173,9 @@ public struct VaultRouter: Sendable {
         let slug = Self.slugify(meeting.title)
         let safeTitle = Self.sanitizeFilename(meeting.title)
 
-        var rendered = template
-            .replacingOccurrences(of: "{{date}}", with: dateStr)
-            .replacingOccurrences(of: "{{slug}}", with: slug)
-            .replacingOccurrences(of: "{{title}}", with: safeTitle)
+        var rendered = template.fillingPlaceholders([
+            "{{date}}": dateStr, "{{slug}}": slug, "{{title}}": safeTitle,
+        ])
         if !rendered.lowercased().hasSuffix(".md") {
             rendered += ".md"
         }
@@ -201,8 +208,8 @@ public struct VaultRouter: Sendable {
     }
 }
 
-private extension String {
-    var nilIfBlank: String? {
+extension String {
+    fileprivate var nilIfBlank: String? {
         let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }

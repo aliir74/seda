@@ -62,8 +62,12 @@ public struct MeetingAutomationSettings: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
-        let rawTarget = try c.decodeIfPresent(String.self, forKey: .target)
-        target = rawTarget.flatMap(MeetingAutomationTarget.init(rawValue:)) ?? .t3Code
+        if decoder.userInfo[.validatingConfigSave] != nil {
+            target = try c.decodeIfPresent(MeetingAutomationTarget.self, forKey: .target) ?? .t3Code
+        } else {
+            let rawTarget = try c.decodeIfPresent(String.self, forKey: .target)
+            target = rawTarget.flatMap(MeetingAutomationTarget.init(rawValue:)) ?? .t3Code
+        }
         prompt = try c.decodeIfPresent(String.self, forKey: .prompt) ?? Self.defaultPrompt
         workingDirectory = try c.decodeIfPresent(String.self, forKey: .workingDirectory) ?? ""
         launchCommand = try c.decodeIfPresent(String.self, forKey: .launchCommand)
@@ -105,13 +109,19 @@ public protocol MeetingAutomationLaunching: Sendable {
     func launch(meeting: MeetingRecord, settings: MeetingAutomationSettings) async throws -> MeetingAutomationResult
 }
 
+extension String {
+    /// Scan the original template once. Values can themselves contain literal braces.
+    func fillingPlaceholders(_ values: [String: String]) -> String {
+        // A following half-space can share a grapheme with the closing brace.
+        replacing(/\{\{[a-z_]+\}\}/.matchingSemantics(.unicodeScalar)) { match in
+            let key = String(match.output)
+            return values[key] ?? key
+        }
+    }
+}
+
 /// Builds the agent prompt and the shell command; pure, so the rules are unit tested.
 public enum MeetingAutomationBuilder {
-    static let placeholders = [
-        "{{transcript_path}}", "{{audio_path}}", "{{title}}", "{{date}}",
-        "{{attendees}}", "{{calendar}}", "{{meeting_id}}"
-    ]
-
     /// The custom prompt stays first and verbatim (a slash command only works at the start).
     /// Placeholders are filled in; a prompt with none gets a meeting context block appended.
     public static func prompt(
@@ -120,20 +130,17 @@ public enum MeetingAutomationBuilder {
         timeZone: TimeZone = .current
     ) -> String {
         let values = values(for: meeting, timeZone: timeZone)
-        let usesPlaceholder = placeholders.contains { template.contains($0) }
-        var text = template.trimmingCharacters(in: .whitespacesAndNewlines)
-        for (key, value) in values {
-            text = text.replacingOccurrences(of: key, with: value)
+        let text = template.trimmingCharacters(in: .whitespacesAndNewlines)
+        if values.keys.contains(where: { text.unicodeScalars.contains($0.unicodeScalars) }) {
+            return text.fillingPlaceholders(values)
         }
-        guard !usesPlaceholder else { return text }
-
-        let block = [
-            "Meeting: \(values["{{title}}"] ?? "")",
-            "Date: \(values["{{date}}"] ?? "")",
-            "Transcript note: \(values["{{transcript_path}}"] ?? "")",
-            "Audio: \(values["{{audio_path}}"] ?? "")",
-            "Attendees: \(values["{{attendees}}"] ?? "")"
-        ].joined(separator: "\n")
+        let block = """
+            Meeting: {{title}}
+            Date: {{date}}
+            Transcript note: {{transcript_path}}
+            Audio: {{audio_path}}
+            Attendees: {{attendees}}
+            """.fillingPlaceholders(values)
         return text.isEmpty ? block : text + "\n\n" + block
     }
 
@@ -158,15 +165,16 @@ public enum MeetingAutomationBuilder {
             "{{date}}": formatter.string(from: meeting.startedAt),
             "{{attendees}}": names.joined(separator: ", "),
             "{{calendar}}": meeting.calendarEvent?.calendarName ?? "",
-            "{{meeting_id}}": meeting.id.uuidString
+            "{{meeting_id}}": meeting.id.uuidString,
         ]
     }
 
     /// Fills `{{cwd}}` and `{{prompt_file}}` with single-quoted paths.
     public static func command(template: String, workingDirectory: String, promptFile: String) -> String {
-        template
-            .replacingOccurrences(of: "{{cwd}}", with: shellQuote(workingDirectory))
-            .replacingOccurrences(of: "{{prompt_file}}", with: shellQuote(promptFile))
+        template.fillingPlaceholders([
+            "{{cwd}}": shellQuote(workingDirectory),
+            "{{prompt_file}}": shellQuote(promptFile),
+        ])
     }
 
     /// The `.command` script Terminal runs for the interactive CLIs.
@@ -210,12 +218,15 @@ public struct MeetingAutomationLauncher: MeetingAutomationLaunching {
         self.timeZone = timeZone
     }
 
-    public func launch(meeting: MeetingRecord, settings: MeetingAutomationSettings) async throws -> MeetingAutomationResult {
+    public func launch(meeting: MeetingRecord, settings: MeetingAutomationSettings) async throws
+        -> MeetingAutomationResult
+    {
         guard let markdownPath = meeting.markdownPath, !markdownPath.isEmpty else {
             throw MeetingAutomationError.noExportedNote
         }
         let configured = settings.workingDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cwd = configured.isEmpty
+        let cwd =
+            configured.isEmpty
             ? URL(fileURLWithPath: markdownPath).deletingLastPathComponent().path
             : MeetingAutomationBuilder.expandedPath(configured)
 
@@ -234,12 +245,13 @@ public struct MeetingAutomationLauncher: MeetingAutomationLaunching {
             "SEDA_MARKDOWN_PATH": markdownPath,
             "SEDA_AUDIO_PATH": meeting.audioPath ?? "",
             "SEDA_MEETING_ID": meeting.id.uuidString,
-            "SEDA_TITLE": meeting.title
+            "SEDA_TITLE": meeting.title,
         ]
 
         let shellCommand: String
         if settings.target.opensTerminal {
-            let scriptURL = workDirectory.appendingPathComponent("\(meeting.id.uuidString)-\(settings.target.rawValue).command")
+            let scriptURL = workDirectory.appendingPathComponent(
+                "\(meeting.id.uuidString)-\(settings.target.rawValue).command")
             let script = MeetingAutomationBuilder.terminalScript(command: command, workingDirectory: cwd)
             try Data(script.utf8).write(to: scriptURL, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scriptURL.path)

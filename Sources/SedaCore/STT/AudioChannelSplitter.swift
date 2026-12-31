@@ -22,10 +22,49 @@ public protocol AudioSplitting: Sendable {
 public struct AudioChannelSplitter: AudioSplitting {
     private static let silenceThresholdRMS: Float = 0.0002
 
-    public init() {}
+    private let backpressure: EncoderBackpressure
+    private let temporaryRoot: URL
+    private let encoder: AACEncoder
+    private let pcm: PCMEncoding
+
+    public init() {
+        self.init(backpressure: EncoderBackpressure(), temporaryRoot: FileManager.default.temporaryDirectory)
+    }
+
+    init(
+        backpressure: EncoderBackpressure, temporaryRoot: URL, encoder: AACEncoder = AACEncoder(),
+        pcm: PCMEncoding = PCMEncoding()
+    ) {
+        self.backpressure = backpressure
+        self.temporaryRoot = temporaryRoot
+        self.encoder = encoder
+        self.pcm = pcm
+    }
+
+    // A Core Media block can span multiple allocations, even within a frame.
+    // Copy into aligned storage instead of assuming the first pointer spans it all.
+    static func stereoSamples(_ block: CMBlockBuffer?) throws -> [Float] {
+        guard let block else { return [] }
+        let length = CMBlockBufferGetDataLength(block)
+        guard length > 0 else { return [] }
+        guard length.isMultiple(of: 2 * MemoryLayout<Float>.size) else {
+            throw STTError.decodingFailed("Incomplete stereo audio frame")
+        }
+        var samples = [Float](repeating: 0, count: length / MemoryLayout<Float>.size)
+        let status = samples.withUnsafeMutableBytes { bytes in
+            CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: bytes.baseAddress!)
+        }
+        guard status == kCMBlockBufferNoErr else {
+            throw STTError.decodingFailed("Cannot read stereo audio (\(status))")
+        }
+        return samples
+    }
 
     public func splitStereoToMonoTracks(audioURL: URL) async throws -> SplitAudioTracks {
-        let asset = AVURLAsset(url: audioURL)
+        try await split(asset: AVURLAsset(url: audioURL))
+    }
+
+    func split(asset: AVAsset) async throws -> SplitAudioTracks {
         let duration = try await asset.load(.duration).seconds
         let tracks = try await asset.loadTracks(withMediaType: .audio)
         guard let track = tracks.first else {
@@ -40,45 +79,19 @@ public struct AudioChannelSplitter: AudioSplitting {
             AVLinearPCMIsFloatKey: true,
             AVLinearPCMIsNonInterleaved: false,
             AVNumberOfChannelsKey: 2,
-            AVSampleRateKey: sampleRate
+            AVSampleRateKey: sampleRate,
         ]
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: outputSettings)
         reader.add(output)
-        guard reader.startReading() else {
-            throw STTError.emptyAudio
-        }
-
-        var leftSamples: [Float] = []
-        var rightSamples: [Float] = []
-        var leftEnergy: Double = 0
-        var rightEnergy: Double = 0
-
-        while let sb = output.copyNextSampleBuffer() {
-            guard let block = CMSampleBufferGetDataBuffer(sb) else { continue }
-            var length = 0
-            var dataPtr: UnsafeMutablePointer<Int8>?
-            guard CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &length, dataPointerOut: &dataPtr) == kCMBlockBufferNoErr,
-                  let dataPtr else { continue }
-            let count = length / MemoryLayout<Float>.size
-            let floats = dataPtr.withMemoryRebound(to: Float.self, capacity: count) {
-                Array(UnsafeBufferPointer(start: $0, count: count))
-            }
-            for i in stride(from: 0, to: floats.count - 1, by: 2) {
-                let l = floats[i]
-                let r = floats[i + 1]
-                leftSamples.append(l)
-                rightSamples.append(r)
-                leftEnergy += Double(l * l)
-                rightEnergy += Double(r * r)
-            }
-        }
-
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("seda-split-\(UUID().uuidString)", isDirectory: true)
+        let (leftSamples, rightSamples, leftRMS, rightRMS) = try Self.decode(
+            started: reader.startReading(), next: { output.copyNextSampleBuffer() },
+            finalState: { (reader.status == .completed, reader.error) })
+        let tempDir = temporaryRoot.appendingPathComponent(
+            "seda-split-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
 
-        let leftRMS = leftSamples.isEmpty ? 0 : Float(sqrt(leftEnergy / Double(leftSamples.count)))
-        let rightRMS = rightSamples.isEmpty ? 0 : Float(sqrt(rightEnergy / Double(rightSamples.count)))
-
+        var completed = false
+        defer { if !completed { try? FileManager.default.removeItem(at: tempDir) } }
         var leftURL: URL?
         var rightURL: URL?
 
@@ -93,7 +106,42 @@ public struct AudioChannelSplitter: AudioSplitting {
             rightURL = url
         }
 
+        completed = true
         return SplitAudioTracks(leftURL: leftURL, rightURL: rightURL, durationSeconds: duration, tempDirectory: tempDir)
+    }
+
+    // A nil sample marks both EOF and a failed read. Check the final state before exporting either channel.
+    static func decode(
+        started: Bool, next: () -> CMSampleBuffer?,
+        finalState: () -> (completed: Bool, error: Error?)
+    ) throws -> (left: [Float], right: [Float], leftRMS: Float, rightRMS: Float) {
+        guard started else {
+            throw STTError.emptyAudio
+        }
+
+        var leftSamples: [Float] = []
+        var rightSamples: [Float] = []
+        var leftEnergy: Double = 0
+        var rightEnergy: Double = 0
+
+        while let sb = next() {
+            let floats = try AudioChannelSplitter.stereoSamples(CMSampleBufferGetDataBuffer(sb))
+            for i in stride(from: 0, to: floats.count - 1, by: 2) {
+                let l = floats[i]
+                let r = floats[i + 1]
+                leftSamples.append(l)
+                rightSamples.append(r)
+                leftEnergy += Double(l * l)
+                rightEnergy += Double(r * r)
+            }
+        }
+
+        let state = finalState()
+        guard state.completed else { throw state.error ?? STTError.emptyAudio }
+        let leftRMS = leftSamples.isEmpty ? 0 : Float(sqrt(leftEnergy / Double(leftSamples.count)))
+        let rightRMS = rightSamples.isEmpty ? 0 : Float(sqrt(rightEnergy / Double(rightSamples.count)))
+
+        return (leftSamples, rightSamples, leftRMS, rightRMS)
     }
 
     private func writeMonoM4A(samples: [Float], sampleRate: Double, to url: URL) async throws {
@@ -102,65 +150,42 @@ public struct AudioChannelSplitter: AudioSplitting {
             AVFormatIDKey: kAudioFormatMPEG4AAC,
             AVSampleRateKey: sampleRate,
             AVNumberOfChannelsKey: 1,
-            AVEncoderBitRateKey: 64_000
+            AVEncoderBitRateKey: 64_000,
         ]
         let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings)
         input.expectsMediaDataInRealTime = false
+        guard encoder.canAdd(writer, input) else {
+            throw AudioCaptureError.writerInitializationFailed("Cannot add mono AAC input")
+        }
         writer.add(input)
-        writer.startWriting()
+        guard encoder.start(writer) else {
+            throw writer.error ?? AudioCaptureError.assetWriterFailed("Cannot start mono encoder")
+        }
+        defer { if writer.status == .writing { writer.cancelWriting() } }
         writer.startSession(atSourceTime: .zero)
 
-        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false)!
-        var asbd = format.streamDescription.pointee
-        var fmtDesc: CMAudioFormatDescription?
-        CMAudioFormatDescriptionCreate(allocator: kCFAllocatorDefault, asbd: &asbd, layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &fmtDesc)
-        guard let fmtDesc else { throw STTError.emptyAudio }
+        guard let format = pcm.format(sampleRate, 1, false)
+        else { throw STTError.emptyAudio }
 
         let chunkSize = 4096
-        var frameOffset: Int64 = 0
         for start in stride(from: 0, to: samples.count, by: chunkSize) {
             let end = min(start + chunkSize, samples.count)
-            let slice = Array(samples[start..<end])
-            let byteCount = slice.count * MemoryLayout<Float>.size
-
-            var blockBuffer: CMBlockBuffer?
-            CMBlockBufferCreateWithMemoryBlock(
-                allocator: kCFAllocatorDefault,
-                memoryBlock: nil,
-                blockLength: byteCount,
-                blockAllocator: kCFAllocatorDefault,
-                customBlockSource: nil,
-                offsetToData: 0,
-                dataLength: byteCount,
-                flags: 0,
-                blockBufferOut: &blockBuffer
-            )
-            guard let blockBuffer else { continue }
-            slice.withUnsafeBytes { raw in
-                _ = CMBlockBufferReplaceDataBytes(with: raw.baseAddress!, blockBuffer: blockBuffer, offsetIntoDestination: 0, dataLength: byteCount)
+            guard let sb = pcm.buffer(samples[start..<end], format, Int64(start))
+            else { throw STTError.emptyAudio }
+            try Task.checkCancellation()
+            let deadline = ContinuousClock.now + backpressure.timeout
+            while try backpressure.shouldWait(writer, input, until: deadline) {
+                try await Task.sleep(for: .milliseconds(2))
             }
-
-            var sb: CMSampleBuffer?
-            let pts = CMTime(value: frameOffset, timescale: CMTimeScale(sampleRate))
-            CMAudioSampleBufferCreateReadyWithPacketDescriptions(
-                allocator: kCFAllocatorDefault,
-                dataBuffer: blockBuffer,
-                formatDescription: fmtDesc,
-                sampleCount: slice.count,
-                presentationTimeStamp: pts,
-                packetDescriptions: nil,
-                sampleBufferOut: &sb
-            )
-            frameOffset += Int64(slice.count)
-            if let sb {
-                while !input.isReadyForMoreMediaData {
-                    try await Task.sleep(nanoseconds: 2_000_000)
-                }
-                input.append(sb)
+            guard encoder.append(input, sb) else {
+                throw writer.error ?? AudioCaptureError.assetWriterFailed("Cannot append mono audio")
             }
         }
 
         input.markAsFinished()
-        await writer.finishWriting()
+        await encoder.finish(writer)
+        guard writer.status == .completed else {
+            throw writer.error ?? AudioCaptureError.assetWriterFailed("Cannot finish mono audio")
+        }
     }
 }

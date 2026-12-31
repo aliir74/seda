@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import SedaCore
 
 @Suite("VaultRouter and surgical MarkdownExporter")
@@ -22,7 +23,7 @@ struct MarkdownExporterTests {
                     filenameTemplate: "{{date}}-{{slug}}.md",
                     audioSubfolder: nil,
                     generateSummary: false
-                )
+                ),
             ],
             audioRetentionMode: .nextToTranscript
         )
@@ -60,26 +61,33 @@ struct MarkdownExporterTests {
                 engineName: "elevenlabs-scribe-v2",
                 languageCode: "fas",
                 utterances: [
-                    Utterance(speakerId: "ch0_local", startTime: 724, endTime: 735, text: "برای k8s-deployment باید اول تگ deploy رو بزنیم.", channel: 0),
-                    Utterance(speakerId: "ch1_speaker_0", startTime: 738, endTime: 745, text: "آره موافقم، staging رو هم چک کنیم.", channel: 1)
+                    Utterance(
+                        speakerId: "ch0_local", startTime: 724, endTime: 735,
+                        text: "برای k8s-deployment باید اول تگ deploy رو بزنیم.", channel: 0),
+                    Utterance(
+                        speakerId: "ch1_speaker_0", startTime: 738, endTime: 745,
+                        text: "آره موافقم، staging رو هم چک کنیم.", channel: 1),
                 ],
                 durationSeconds: 3480
             ),
             speakerMappings: [
                 SpeakerMapping(speakerId: "ch0_local", displayName: "Ali", confidence: 1.0, source: .deterministic),
-                SpeakerMapping(speakerId: "ch1_speaker_0", displayName: "Speaker 1", confidence: 0.5, source: .llm)
+                SpeakerMapping(speakerId: "ch1_speaker_0", displayName: "Speaker 1", confidence: 0.5, source: .llm),
             ],
             updatedAt: start
         )
 
-        let md = exporter.renderFullDocument(meeting: meeting, audioWikilink: "2025-12-08-sprint.m4a", timeZone: TimeZone(secondsFromGMT: 0)!)
+        let md = exporter.renderFullDocument(
+            meeting: meeting, audioWikilink: "2025-12-08-sprint.m4a", timeZone: TimeZone(secondsFromGMT: 0)!)
 
         #expect(md.contains("audio: \"[[2025-12-08-sprint.m4a]]\""))
         #expect(md.contains("**[12:04] Ali**\nبرای k8s-deployment باید اول تگ deploy رو بزنیم."))
         #expect(md.contains("**[12:18] Speaker 1**\nآره موافقم، staging رو هم چک کنیم."))
     }
 
-    @Test("Surgical update renames speaker in frontmatter and transcript while preserving manual user notes and body horizontal rules")
+    @Test(
+        "Surgical update renames speaker in frontmatter and transcript while preserving manual user notes and body horizontal rules"
+    )
     func surgicalUpdatePreservesManualNotes() throws {
         let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: tmpDir) }

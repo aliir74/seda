@@ -26,7 +26,7 @@ public struct CallAudioMonitor: CallAudioMonitoring {
         "us.zoom.xos",
         "com.tinyspeck.slackmacgap",
         "com.hnc.Discord",
-        "com.microsoft.teams"
+        "com.microsoft.teams",
     ]
 
     public let targetBundlePrefixes: [String]
@@ -41,13 +41,46 @@ public struct CallAudioMonitor: CallAudioMonitoring {
     }
 
     public func activeCallProcesses() -> [ActiveCallProcess] {
-        let processObjects = fetchProcessObjectList()
+        activeCallProcesses(
+            sizeOf: { AudioObjectGetPropertyDataSize($0, &$1, 0, nil, &$2) },
+            read: { AudioObjectGetPropertyData($0, &$1, 0, nil, &$2, $3) })
+    }
+
+    typealias PropertyReader = (AudioObjectID, inout AudioObjectPropertyAddress, inout UInt32, UnsafeMutableRawPointer)
+        -> OSStatus
+
+    func activeCallProcesses(
+        sizeOf: (AudioObjectID, inout AudioObjectPropertyAddress, inout UInt32) -> OSStatus,
+        read: PropertyReader
+    ) -> [ActiveCallProcess] {
+        var address = property(kAudioHardwarePropertyProcessObjectList)
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        var size: UInt32 = 0
+        let stride = UInt32(MemoryLayout<AudioObjectID>.stride)
+        guard sizeOf(system, &address, &size) == noErr, size > 0, size.isMultiple(of: stride) else { return [] }
+        let capacity = size
+        var objects = [AudioObjectID](repeating: kAudioObjectUnknown, count: Int(size / stride))
+        guard read(system, &address, &size, &objects) == noErr, size <= capacity, size.isMultiple(of: stride) else {
+            return []
+        }
+        // Processes may exit between the size query and the read. Only inspect returned IDs.
+        objects.removeSubrange(Int(size / stride)...)
+        return activeCallProcesses(
+            in: objects, running: { isRunningInput(processObject: $0, read: read) },
+            pidFor: { readPID(processObject: $0, read: read) },
+            bundleFor: { readBundleID(processObject: $0, read: read) })
+    }
+
+    func activeCallProcesses(
+        in processObjects: [AudioObjectID], running: (AudioObjectID) -> Bool,
+        pidFor: (AudioObjectID) -> pid_t?, bundleFor: (AudioObjectID) -> String?
+    ) -> [ActiveCallProcess] {
         var active: [ActiveCallProcess] = []
 
         for obj in processObjects {
-            guard isRunningInput(processObject: obj) else { continue }
-            guard let pid = readPID(processObject: obj), pid != ignoredPID else { continue }
-            guard let bundleId = readBundleID(processObject: obj), !bundleId.isEmpty else { continue }
+            guard running(obj) else { continue }
+            guard let pid = pidFor(obj), pid != ignoredPID else { continue }
+            guard let bundleId = bundleFor(obj), !bundleId.isEmpty else { continue }
 
             if matchesTargetBundle(bundleId) {
                 active.append(ActiveCallProcess(pid: pid, bundleId: bundleId))
@@ -64,57 +97,32 @@ public struct CallAudioMonitor: CallAudioMonitoring {
         }
     }
 
-    private func fetchProcessObjectList() -> [AudioObjectID] {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyProcessObjectList,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size) == noErr,
-              size > 0 else {
-            return []
-        }
-        let count = Int(size) / MemoryLayout<AudioObjectID>.size
-        var objects = [AudioObjectID](repeating: kAudioObjectUnknown, count: count)
-        let status = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &objects)
-        guard status == noErr else { return [] }
-        return objects
+    private func property(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(
+            mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
     }
 
-    private func isRunningInput(processObject: AudioObjectID) -> Bool {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioProcessPropertyIsRunningInput,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
+    private func isRunningInput(processObject: AudioObjectID, read: PropertyReader) -> Bool {
+        var address = property(kAudioProcessPropertyIsRunningInput)
         var running: UInt32 = 0
         var size = UInt32(MemoryLayout<UInt32>.size)
-        let status = AudioObjectGetPropertyData(processObject, &address, 0, nil, &size, &running)
+        let status = read(processObject, &address, &size, &running)
         return status == noErr && running != 0
     }
 
-    private func readPID(processObject: AudioObjectID) -> pid_t? {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioProcessPropertyPID,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
+    private func readPID(processObject: AudioObjectID, read: PropertyReader) -> pid_t? {
+        var address = property(kAudioProcessPropertyPID)
         var pid: pid_t = 0
         var size = UInt32(MemoryLayout<pid_t>.size)
-        let status = AudioObjectGetPropertyData(processObject, &address, 0, nil, &size, &pid)
+        let status = read(processObject, &address, &size, &pid)
         return status == noErr ? pid : nil
     }
 
-    private func readBundleID(processObject: AudioObjectID) -> String? {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioProcessPropertyBundleID,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
+    private func readBundleID(processObject: AudioObjectID, read: PropertyReader) -> String? {
+        var address = property(kAudioProcessPropertyBundleID)
         var cfStr: Unmanaged<CFString>?
         var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
-        let status = AudioObjectGetPropertyData(processObject, &address, 0, nil, &size, &cfStr)
+        let status = read(processObject, &address, &size, &cfStr)
         guard status == noErr, let cfStr else { return nil }
         return cfStr.takeRetainedValue() as String
     }

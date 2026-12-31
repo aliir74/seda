@@ -30,13 +30,8 @@ public actor GoogleCalendarService: CalendarEventsProviding {
     public func listCalendars(for accountEmail: String, clientId: String) async throws -> [GoogleCalendarListItem] {
         let clientSecret = (try secrets.get(.googleClientSecret)) ?? ""
         let token = try await oauth.validAccessToken(for: accountEmail, clientId: clientId, clientSecret: clientSecret)
-        var req = URLRequest(url: URL(string: "https://www.googleapis.com/calendar/v3/users/me/calendarList")!)
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-
-        let (data, response) = try await http.data(for: req)
-        guard (200..<300).contains(response.statusCode) else {
-            throw HTTPClientError.statusCode(response.statusCode, String(data: data, encoding: .utf8) ?? "")
-        }
+        let url = URL(string: "https://www.googleapis.com/calendar/v3/users/me/calendarList")!
+        let data = try await calendarData(url, accountEmail: accountEmail, token: token)
         struct ListResp: Decodable { let items: [GoogleCalendarListItem]? }
         return try JSONDecoder().decode(ListResp.self, from: data).items ?? []
     }
@@ -98,6 +93,22 @@ public actor GoogleCalendarService: CalendarEventsProviding {
         }?.element
     }
 
+    private func calendarData(
+        _ url: URL, accountEmail: String, token: String, unauthorizedMessage: String? = nil
+    ) async throws -> Data {
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await http.data(for: request)
+        if response.statusCode == 401 {
+            await oauth.invalidateCachedToken(for: accountEmail, matching: token)
+            if let unauthorizedMessage { throw HTTPClientError.statusCode(401, unauthorizedMessage) }
+        }
+        guard (200..<300).contains(response.statusCode) else {
+            throw HTTPClientError.statusCode(response.statusCode, String(data: data, encoding: .utf8) ?? "")
+        }
+        return data
+    }
+
     private func fetchCalendarEvents(
         accountEmail: String,
         calendarId: String,
@@ -105,27 +116,18 @@ public actor GoogleCalendarService: CalendarEventsProviding {
         timeMax: String,
         accessToken: String
     ) async throws -> [CalendarEventContext] {
-        let encodedCal = calendarId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? calendarId
-        var components = URLComponents(string: "https://www.googleapis.com/calendar/v3/calendars/\(encodedCal)/events")!
-        components.queryItems = [
-            URLQueryItem(name: "singleEvents", value: "true"),
-            URLQueryItem(name: "orderBy", value: "startTime"),
-            URLQueryItem(name: "timeMin", value: timeMin),
-            URLQueryItem(name: "timeMax", value: timeMax)
-        ]
+        let url = URL(string: "https://www.googleapis.com/calendar/v3/calendars")!
+            .appending(component: calendarId)
+            .appending(component: "events")
+            .appending(queryItems: [
+                URLQueryItem(name: "singleEvents", value: "true"),
+                URLQueryItem(name: "orderBy", value: "startTime"),
+                URLQueryItem(name: "timeMin", value: timeMin),
+                URLQueryItem(name: "timeMax", value: timeMax),
+            ])
 
-        var req = URLRequest(url: components.url!)
-        req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
-
-        let (data, response) = try await http.data(for: req)
-        if response.statusCode == 401 {
-            await oauth.invalidateCachedToken(for: accountEmail)
-            throw HTTPClientError.statusCode(401, "Unauthorized")
-        }
-        guard (200..<300).contains(response.statusCode) else {
-            throw HTTPClientError.statusCode(response.statusCode, String(data: data, encoding: .utf8) ?? "")
-        }
-
+        let data = try await calendarData(
+            url, accountEmail: accountEmail, token: accessToken, unauthorizedMessage: "Unauthorized")
         let decoded = try JSONDecoder().decode(GoogleEventsResponse.self, from: data)
         let calName = decoded.summary ?? accountEmail
         let iso = ISO8601DateFormatter()
@@ -139,7 +141,8 @@ public actor GoogleCalendarService: CalendarEventsProviding {
             if item.status == "cancelled" { continue }
             guard let startStr = item.start?.dateTime, let endStr = item.end?.dateTime else { continue }
             guard let startDate = iso.date(from: startStr) ?? isoFallback.date(from: startStr),
-                  let endDate = iso.date(from: endStr) ?? isoFallback.date(from: endStr) else {
+                let endDate = iso.date(from: endStr) ?? isoFallback.date(from: endStr)
+            else {
                 continue
             }
 
@@ -167,7 +170,8 @@ public actor GoogleCalendarService: CalendarEventsProviding {
                     title: item.summary ?? "Untitled Meeting",
                     startDate: startDate,
                     endDate: endDate,
-                    conferenceURL: item.hangoutLink ?? item.conferenceData?.entryPoints?.first(where: { $0.entryPointType == "video" })?.uri,
+                    conferenceURL: item.hangoutLink
+                        ?? item.conferenceData?.entryPoints?.first(where: { $0.entryPointType == "video" })?.uri,
                     attendees: attendees
                 )
             )

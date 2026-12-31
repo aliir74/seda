@@ -3,21 +3,90 @@ import SedaCore
 import ServiceManagement
 import SwiftUI
 
+@MainActor protocol LoginItemService {
+    var status: SMAppService.Status { get }
+    func register() throws
+    func unregister() throws
+}
+
+extension SMAppService: LoginItemService {}
+
+@MainActor protocol FolderSelectionPanel {
+    var canChooseDirectories: Bool { get set }
+    var canChooseFiles: Bool { get set }
+    var allowsMultipleSelection: Bool { get set }
+    var url: URL? { get }
+    func runModal() -> NSApplication.ModalResponse
+}
+
+extension NSOpenPanel: FolderSelectionPanel {}
+
 public struct SettingsView: View {
     @Bindable var appState: AppState
+    private let loginItem: (any LoginItemService)?
 
     @State private var selectedTab: Int
-    @State private var elevenLabsKey: String = ""
-    @State private var llmKey: String = ""
-    @State private var googleClientSecret: String = ""
+    @State private var credentials: [SecretKey: String] = [:]
     @State private var launchAtLogin: Bool = false
 
-    @State private var newRuleName: String = ""
-    @State private var newRuleAccount: String = ""
-    @State private var newRuleRegex: String = ""
-    @State private var newRuleFolder: String = ""
+    @State private var draft = RoutingDraft()
+
+    struct RoutingDraft: Equatable {
+        var name = ""
+        var account = ""
+        var regex = ""
+        var folder = ""
+
+        var canAdd: Bool { !name.isEmpty && !folder.isEmpty }
+
+        @MainActor
+        mutating func add(to state: AppState) {
+            guard canAdd else { return }
+            state.config.routingRules.append(
+                RoutingRule(
+                    name: name, accountEmail: account.isEmpty ? nil : account,
+                    titleRegex: regex.isEmpty ? nil : regex, outputFolder: folder))
+            self = RoutingDraft()
+            state.saveConfig()
+        }
+    }
+
+    static func chooseRuleFolder(
+        _ draft: Binding<RoutingDraft>, choose: @escaping @MainActor () -> String? = folderPicker()
+    ) -> @MainActor () -> Void {
+        {
+            let original = draft.wrappedValue
+            guard let path = choose(), draft.wrappedValue == original else { return }
+            draft.wrappedValue.folder = path
+        }
+    }
+
+    func addRuleAction(_ draft: Binding<RoutingDraft>) -> @MainActor () -> Void {
+        { [appState] in draft.wrappedValue.add(to: appState) }
+    }
+
+    func removeRuleAction(_ id: UUID) -> @MainActor () -> Void {
+        { [appState] in
+            var rules = appState.config.routingRules
+            rules.removeAll { $0.id == id }
+            guard rules.count != appState.config.routingRules.count else { return }
+            appState.config.routingRules = rules
+            appState.saveConfig()
+        }
+    }
 
     public init(appState: AppState, initialTab: Int = 0) {
+        self.init(
+            appState: appState, initialTab: initialTab,
+            loginItem: Self.loginItem(bundled: SedaNotifications.isRunningInsideAppBundle))
+    }
+
+    static func loginItem(bundled: Bool) -> (any LoginItemService)? {
+        bundled ? SMAppService.mainApp : nil
+    }
+
+    init(appState: AppState, initialTab: Int = 0, loginItem: (any LoginItemService)?) {
+        self.loginItem = loginItem
         self.appState = appState
         _selectedTab = State(initialValue: initialTab)
     }
@@ -46,11 +115,14 @@ public struct SettingsView: View {
         .frame(width: 740, height: 500)
         .foregroundStyle(SedaTheme.textPrimary)
         .onAppear {
-            elevenLabsKey = appState.loadSecret(.elevenLabsAPIKey)
-            llmKey = appState.loadSecret(.llmAPIKey(appState.config.llm.provider))
-            googleClientSecret = appState.loadSecret(.googleClientSecret)
-            if isBundledApp {
-                launchAtLogin = SMAppService.mainApp.status == .enabled
+            let providerKey = SecretKey.llmAPIKey(appState.config.llm.provider)
+            credentials = [
+                .elevenLabsAPIKey: appState.loadSecret(.elevenLabsAPIKey),
+                providerKey: appState.loadSecret(providerKey),
+                .googleClientSecret: appState.loadSecret(.googleClientSecret),
+            ]
+            if let loginItem {
+                launchAtLogin = loginItem.status == .enabled
             }
         }
         .onDisappear {
@@ -77,20 +149,33 @@ public struct SettingsView: View {
                 }
             }
             .onChange(of: appState.config.scheduledMeetingStart) { _, _ in appState.saveConfig() }
-            .help("Ask me: a notification with Start recording and Don't record. Start recording: record without asking.")
+            .help(
+                "Ask me: a notification with Start recording and Don't record. Start recording: record without asking.")
 
             Toggle("Show 1-click prompt for ad-hoc calls", isOn: $appState.config.promptAdHocCalls)
                 .onChange(of: appState.config.promptAdHocCalls) { _, _ in appState.saveConfig() }
 
-            if isBundledApp {
-                Toggle("Launch Seda at login", isOn: $launchAtLogin)
-                    .onChange(of: launchAtLogin) { _, enabled in
-                        try? enabled ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
-                    }
+            if let loginItem {
+                Toggle("Launch Seda at login", isOn: Self.loginBinding($launchAtLogin, service: loginItem))
             }
         }
         .formStyle(.grouped)
         .padding()
+    }
+
+    // Loading the service status on appearance must never register or unregister a login item.
+    static func loginBinding(_ enabled: Binding<Bool>, service: any LoginItemService) -> Binding<Bool> {
+        Binding(
+            get: { enabled.wrappedValue },
+            set: { requested in
+                guard requested != enabled.wrappedValue else { return }
+                do {
+                    try requested ? service.register() : service.unregister()
+                    enabled.wrappedValue = requested
+                } catch {
+                    enabled.wrappedValue = service.status == .enabled
+                }
+            })
     }
 
     private var calendarsTab: some View {
@@ -99,14 +184,13 @@ public struct SettingsView: View {
                 TextField("Client ID", text: $appState.config.googleClientId)
                     .onChange(of: appState.config.googleClientId) { _, _ in appState.saveConfig() }
 
-                SecureField("Client Secret", text: $googleClientSecret)
-                    .onChange(of: googleClientSecret) { _, val in
-                        appState.saveSecret(val, for: .googleClientSecret)
-                    }
+                SecureField("Client Secret", text: secretBinding($credentials, for: .googleClientSecret))
 
-                Text("Set Google Cloud OAuth consent screen to \"In production\" to avoid 7-day Testing token expiration.")
-                    .font(.caption)
-                    .foregroundStyle(SedaTheme.textSecondary)
+                Text(
+                    "Set Google Cloud OAuth consent screen to \"In production\" to avoid 7-day Testing token expiration."
+                )
+                .font(.caption)
+                .foregroundStyle(SedaTheme.textSecondary)
             }
 
             Section("Connected Google Accounts") {
@@ -125,19 +209,16 @@ public struct SettingsView: View {
                                 }
                             }
                             Spacer()
-                            Button("Disconnect", role: .destructive) {
-                                appState.disconnectGoogleAccount(account)
-                            }
-                            .controlSize(.small)
+                            Button("Disconnect", role: .destructive, action: disconnectAction(account))
+                                .controlSize(.small)
                         }
                     }
                 }
 
-                Button("+ Connect Google Account") {
-                    appState.connectGoogleAccount()
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(appState.config.googleClientId.isEmpty || googleClientSecret.isEmpty)
+                Button("+ Connect Google Account", action: appState.connectGoogleAccount)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(
+                        appState.config.googleClientId.isEmpty || (credentials[.googleClientSecret] ?? "").isEmpty)
             }
         }
         .formStyle(.grouped)
@@ -152,20 +233,12 @@ public struct SettingsView: View {
                         Text("Output folder")
                             .fontWeight(.medium)
                         Spacer()
-                        Button("Reveal") {
-                            let expanded = (appState.config.defaultOutputFolder as NSString).expandingTildeInPath
-                            NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: expanded)
-                        }
-                        .controlSize(.small)
-                        .disabled(appState.config.defaultOutputFolder.isEmpty)
+                        Button("Reveal", action: revealFolderAction())
+                            .controlSize(.small)
+                            .disabled(appState.config.defaultOutputFolder.isEmpty)
 
-                        Button("Choose…") {
-                            if let path = pickFolder() {
-                                appState.config.defaultOutputFolder = path
-                                appState.saveConfig()
-                            }
-                        }
-                        .controlSize(.small)
+                        Button("Choose…", action: folderAction(\.defaultOutputFolder))
+                            .controlSize(.small)
                     }
 
                     TextField("Output folder path", text: $appState.config.defaultOutputFolder, axis: .vertical)
@@ -183,10 +256,10 @@ public struct SettingsView: View {
                     Text("Delete .m4a after transcription").tag(2)
                 }
 
-                TextField("Post-export shell hook (optional)", text: Binding(
-                    get: { appState.config.postExportHookCommand ?? "" },
-                    set: { appState.config.postExportHookCommand = $0.isEmpty ? nil : $0; appState.saveConfig() }
-                ))
+                TextField(
+                    "Post-export shell hook (optional)",
+                    text: commandBinding(\.postExportHookCommand)
+                )
                 .help("Receives SEDA_MARKDOWN_PATH, SEDA_AUDIO_PATH, SEDA_MEETING_ID, SEDA_CALENDAR, SEDA_TITLE.")
             }
 
@@ -209,10 +282,7 @@ public struct SettingsView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer()
-                        Button(role: .destructive) {
-                            appState.config.routingRules.removeAll { $0.id == rule.id }
-                            appState.saveConfig()
-                        } label: {
+                        Button(role: .destructive, action: removeRuleAction(rule.id)) {
                             Image(systemName: "trash")
                         }
                         .buttonStyle(.plain)
@@ -222,52 +292,33 @@ public struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
                         GridRow {
-                            TextField("", text: $newRuleName, prompt: Text("Rule name (e.g. OVOU)"))
+                            TextField("", text: $draft.name, prompt: Text("Rule name (e.g. OVOU)"))
                                 .labelsHidden()
                                 .textFieldStyle(.roundedBorder)
-                            TextField("", text: $newRuleAccount, prompt: Text("Account email (optional)"))
+                            TextField("", text: $draft.account, prompt: Text("Account email (optional)"))
                                 .labelsHidden()
                                 .textFieldStyle(.roundedBorder)
                         }
                         GridRow {
-                            TextField("", text: $newRuleRegex, prompt: Text("Title regex (optional)"))
+                            TextField("", text: $draft.regex, prompt: Text("Title regex (optional)"))
                                 .labelsHidden()
                                 .textFieldStyle(.roundedBorder)
                             HStack(spacing: 6) {
-                                TextField("", text: $newRuleFolder, prompt: Text("Target folder"))
+                                TextField("", text: $draft.folder, prompt: Text("Target folder"))
                                     .labelsHidden()
                                     .textFieldStyle(.roundedBorder)
-                                Button("Choose…") {
-                                    if let path = pickFolder() {
-                                        newRuleFolder = path
-                                    }
-                                }
-                                .controlSize(.small)
+                                Button("Choose…", action: Self.chooseRuleFolder($draft))
+                                    .controlSize(.small)
                             }
                         }
                     }
 
                     HStack {
                         Spacer()
-                        Button("Add Rule") {
-                            guard !newRuleName.isEmpty, !newRuleFolder.isEmpty else { return }
-                            appState.config.routingRules.append(
-                                RoutingRule(
-                                    name: newRuleName,
-                                    accountEmail: newRuleAccount.isEmpty ? nil : newRuleAccount,
-                                    titleRegex: newRuleRegex.isEmpty ? nil : newRuleRegex,
-                                    outputFolder: newRuleFolder
-                                )
-                            )
-                            newRuleName = ""
-                            newRuleAccount = ""
-                            newRuleRegex = ""
-                            newRuleFolder = ""
-                            appState.saveConfig()
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                        .disabled(newRuleName.isEmpty || newRuleFolder.isEmpty)
+                        Button("Add Rule", action: addRuleAction($draft))
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(!draft.canAdd)
                     }
                 }
                 .padding(.top, 4)
@@ -280,10 +331,7 @@ public struct SettingsView: View {
     private var transcriptionTab: some View {
         Form {
             Section("Speech-to-Text (ElevenLabs Scribe v2)") {
-                SecureField("ElevenLabs API Key", text: $elevenLabsKey)
-                    .onChange(of: elevenLabsKey) { _, val in
-                        appState.saveSecret(val, for: .elevenLabsAPIKey)
-                    }
+                SecureField("ElevenLabs API Key", text: secretBinding($credentials, for: .elevenLabsAPIKey))
                 TextField("Model ID", text: $appState.config.stt.modelId)
                     .onChange(of: appState.config.stt.modelId) { _, _ in appState.saveConfig() }
             }
@@ -294,21 +342,22 @@ public struct SettingsView: View {
                     Text("OpenAI-compatible").tag(LLMProviderKind.openAI)
                     Text("Gemini").tag(LLMProviderKind.gemini)
                 }
-                .onChange(of: appState.config.llm.provider) { _, kind in
-                    llmKey = appState.loadSecret(.llmAPIKey(kind))
+                .onChange(of: appState.config.llm.provider) { previous, kind in
+                    credentials[.llmAPIKey(previous)] = nil
+                    credentials[.llmAPIKey(kind)] = appState.loadSecret(.llmAPIKey(kind))
                     appState.saveConfig()
                 }
 
                 TextField("Model", text: $appState.config.llm.model)
                     .onChange(of: appState.config.llm.model) { _, _ in appState.saveConfig() }
 
-                SecureField("LLM API Key", text: $llmKey)
-                    .onChange(of: llmKey) { _, val in
-                        appState.saveSecret(val, for: .llmAPIKey(appState.config.llm.provider))
-                    }
+                SecureField(
+                    "LLM API Key", text: secretBinding($credentials, for: .llmAPIKey(appState.config.llm.provider)))
 
-                Toggle("Generate AI summary in Obsidian note by default", isOn: $appState.config.llm.enableSummaryByDefault)
-                    .onChange(of: appState.config.llm.enableSummaryByDefault) { _, _ in appState.saveConfig() }
+                Toggle(
+                    "Generate AI summary in Obsidian note by default", isOn: $appState.config.llm.enableSummaryByDefault
+                )
+                .onChange(of: appState.config.llm.enableSummaryByDefault) { _, _ in appState.saveConfig() }
             }
         }
         .formStyle(.grouped)
@@ -329,16 +378,13 @@ public struct SettingsView: View {
                 .onChange(of: appState.config.automation.target) { _, _ in appState.saveConfig() }
 
                 HStack {
-                    TextField("Working folder", text: $appState.config.automation.workingDirectory,
-                              prompt: Text("Folder of the exported note"))
-                        .onChange(of: appState.config.automation.workingDirectory) { _, _ in appState.saveConfig() }
-                    Button("Choose…") {
-                        if let path = pickFolder() {
-                            appState.config.automation.workingDirectory = path
-                            appState.saveConfig()
-                        }
-                    }
-                    .controlSize(.small)
+                    TextField(
+                        "Working folder", text: $appState.config.automation.workingDirectory,
+                        prompt: Text("Folder of the exported note")
+                    )
+                    .onChange(of: appState.config.automation.workingDirectory) { _, _ in appState.saveConfig() }
+                    Button("Choose…", action: folderAction(\.automation.workingDirectory))
+                        .controlSize(.small)
                 }
             }
 
@@ -348,29 +394,55 @@ public struct SettingsView: View {
                     .foregroundStyle(SedaTheme.textPrimary)
                     .frame(minHeight: 70)
                     .onChange(of: appState.config.automation.prompt) { _, _ in appState.saveConfig() }
-                Text("Placeholders: {{transcript_path}} {{audio_path}} {{title}} {{date}} {{attendees}} {{calendar}} {{meeting_id}}. With none, Seda appends the meeting details.")
-                    .font(.caption)
-                    .foregroundStyle(SedaTheme.textSecondary)
+                Text(
+                    "Placeholders: {{transcript_path}} {{audio_path}} {{title}} {{date}} {{attendees}} {{calendar}} {{meeting_id}}. With none, Seda appends the meeting details."
+                )
+                .font(.caption)
+                .foregroundStyle(SedaTheme.textSecondary)
             }
 
             Section("Launch command (advanced)") {
-                TextField("Launch command", text: Binding(
-                    get: { appState.config.automation.launchCommand ?? "" },
-                    set: { appState.config.automation.launchCommand = $0.isEmpty ? nil : $0; appState.saveConfig() }
-                ), prompt: Text(appState.config.automation.target.defaultLaunchCommand))
+                TextField(
+                    "Launch command",
+                    text: commandBinding(\.automation.launchCommand),
+                    prompt: Text(appState.config.automation.target.defaultLaunchCommand)
+                )
                 .font(.system(size: 12, design: .monospaced))
-                Text(appState.config.automation.target.opensTerminal
-                     ? "Runs in a new Terminal window so you can answer the agent. {{cwd}} and {{prompt_file}} are filled in."
-                     : "Runs in the background and should print the new thread's URL. {{cwd}} and {{prompt_file}} are filled in.")
-                    .font(.caption)
-                    .foregroundStyle(SedaTheme.textSecondary)
+                Text(
+                    appState.config.automation.target.opensTerminal
+                        ? "Runs in a new Terminal window so you can answer the agent. {{cwd}} and {{prompt_file}} are filled in."
+                        : "Runs in the background and should print the new thread's URL. {{cwd}} and {{prompt_file}} are filled in."
+                )
+                .font(.caption)
+                .foregroundStyle(SedaTheme.textSecondary)
             }
         }
         .formStyle(.grouped)
         .padding()
     }
 
-    private var audioRetentionBinding: Binding<Int> {
+    // Loading a key on appearance or provider change must never write it back.
+    // A delayed field edit belongs only to the provider that displayed the field.
+    func secretBinding(_ text: Binding<[SecretKey: String]>, for key: SecretKey) -> Binding<String> {
+        Binding(
+            get: { text.wrappedValue[key] ?? "" },
+            set: { [appState] value in
+                if case .llmAPIKey(let provider) = key, provider != appState.config.llm.provider { return }
+                text.wrappedValue[key] = value
+                appState.saveSecret(value, for: key)
+            })
+    }
+
+    func commandBinding(_ key: WritableKeyPath<SedaConfig, String?>) -> Binding<String> {
+        Binding(
+            get: { appState.config[keyPath: key] ?? "" },
+            set: { value in
+                appState.config[keyPath: key] = value.isEmpty ? nil : value
+                appState.saveConfig()
+            })
+    }
+
+    var audioRetentionBinding: Binding<Int> {
         Binding(
             get: {
                 switch appState.config.audioRetentionMode {
@@ -383,15 +455,12 @@ public struct SettingsView: View {
                 switch idx {
                 case 0: appState.config.audioRetentionMode = .nextToTranscript
                 case 1: appState.config.audioRetentionMode = .appSupport(retentionDays: 30)
-                default: appState.config.audioRetentionMode = .deleteAfterTranscription
+                case 2: appState.config.audioRetentionMode = .deleteAfterTranscription
+                default: return
                 }
                 appState.saveConfig()
             }
         )
-    }
-
-    private var isBundledApp: Bool {
-        Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
     }
 
     private func abbreviateHome(_ path: String) -> String {
@@ -402,11 +471,44 @@ public struct SettingsView: View {
         return path
     }
 
-    private func pickFolder() -> String? {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        return panel.runModal() == .OK ? panel.url?.path : nil
+    func disconnectAction(_ account: GoogleAccountConfig) -> @MainActor () -> Void {
+        { [appState] in appState.disconnectGoogleAccount(account) }
+    }
+
+    func revealFolderAction(
+        reveal: @escaping (String?, String) -> Bool = NSWorkspace.shared.selectFile
+    ) -> @MainActor () -> Void {
+        { [appState] in
+            let path = appState.config.defaultOutputFolder
+            guard !path.isEmpty else { return }
+            _ = reveal(nil, (path as NSString).expandingTildeInPath)
+        }
+    }
+
+    func folderAction(
+        _ key: WritableKeyPath<SedaConfig, String>,
+        choose: @escaping @MainActor () -> String? = Self.folderPicker()
+    ) -> @MainActor () -> Void {
+        { [appState] in
+            let original = appState.config[keyPath: key]
+            guard let path = choose(), appState.config[keyPath: key] == original else { return }
+            appState.config[keyPath: key] = path
+            appState.saveConfig()
+        }
+    }
+
+    static let newFolderPanel: @MainActor () -> any FolderSelectionPanel = { NSOpenPanel() }
+
+    static func folderPicker(
+        makePanel: @escaping @MainActor () -> any FolderSelectionPanel = SettingsView.newFolderPanel
+    ) -> @MainActor () -> String? {
+        {
+            var panel = makePanel()
+            panel.canChooseDirectories = true
+            panel.canChooseFiles = false
+            panel.allowsMultipleSelection = false
+            guard panel.runModal() == .OK else { return nil }
+            return panel.url?.path
+        }
     }
 }

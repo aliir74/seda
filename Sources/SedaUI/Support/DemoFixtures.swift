@@ -21,7 +21,7 @@ enum DemoFixtures {
                 Attendee(email: "ali@ovou.com", displayName: "Ali", isSelf: true, responseStatus: "accepted"),
                 Attendee(email: "amir@ovou.com", displayName: "Amir Zare", isSelf: false, responseStatus: "accepted"),
                 Attendee(email: "zahra@ovou.com", displayName: "Zahra", isSelf: false, responseStatus: "accepted"),
-                Attendee(email: "payam@ovou.com", displayName: "Payam", isSelf: false, responseStatus: "accepted")
+                Attendee(email: "payam@ovou.com", displayName: "Payam", isSelf: false, responseStatus: "accepted"),
             ]
         )
 
@@ -65,17 +65,24 @@ enum DemoFixtures {
                         endTime: 778,
                         text: "عالیه، پس بعد از تایید زهرا، promote-production رو استارت می‌زنیم.",
                         channel: 1
-                    )
+                    ),
                 ],
                 durationSeconds: 3480
             ),
             speakerMappings: [
                 SpeakerMapping(speakerId: "ch0_local", displayName: "Ali", confidence: 1.0, source: .deterministic),
-                SpeakerMapping(speakerId: "ch1_speaker_0", displayName: "Amir Zare", confidence: 0.96, source: .llm, reason: "Mentioned production promote"),
-                SpeakerMapping(speakerId: "ch1_speaker_1", displayName: "Zahra", confidence: 0.94, source: .llm, reason: "Referenced by name"),
-                SpeakerMapping(speakerId: "ch1_speaker_2", displayName: "Payam", confidence: 0.84, source: .llm, reason: "Remaining attendee")
+                SpeakerMapping(
+                    speakerId: "ch1_speaker_0", displayName: "Amir Zare", confidence: 0.96, source: .llm,
+                    reason: "Mentioned production promote"),
+                SpeakerMapping(
+                    speakerId: "ch1_speaker_1", displayName: "Zahra", confidence: 0.94, source: .llm,
+                    reason: "Referenced by name"),
+                SpeakerMapping(
+                    speakerId: "ch1_speaker_2", displayName: "Payam", confidence: 0.84, source: .llm,
+                    reason: "Remaining attendee"),
             ],
-            summaryMarkdown: "- **Key Points:** Cut `deploy-2026-12-08` before merging PR #345; verify migration safety first.\n- **Action Items:** Zahra to verify migration and report in `#web-app`."
+            summaryMarkdown:
+                "- **Key Points:** Cut `deploy-2026-12-08` before merging PR #345; verify migration safety first.\n- **Action Items:** Zahra to verify migration and report in `#web-app`."
         )
 
         let quandriEvent = CalendarEventContext(
@@ -88,7 +95,7 @@ enum DemoFixtures {
             endDate: twoDaysAgo.addingTimeInterval(1500),
             attendees: [
                 Attendee(email: "aliirani74@gmail.com", displayName: "Ali", isSelf: true),
-                Attendee(email: "rachel@quandri.io", displayName: "Rachel Ward", isSelf: false)
+                Attendee(email: "rachel@quandri.io", displayName: "Rachel Ward", isSelf: false),
             ]
         )
 
@@ -103,14 +110,23 @@ enum DemoFixtures {
                 engineName: "elevenlabs-scribe-v2",
                 languageCode: "eng",
                 utterances: [
-                    Utterance(speakerId: "ch1_speaker_0", startTime: 18, endTime: 32, text: "Thanks for joining Ali. We wanted to align on your laptop setup and start-date timeline.", channel: 1),
-                    Utterance(speakerId: "ch0_local", startTime: 34, endTime: 48, text: "Sounds good, I am keeping an eye on the work permit update and will keep you posted right away.", channel: 0)
+                    Utterance(
+                        speakerId: "ch1_speaker_0", startTime: 18, endTime: 32,
+                        text:
+                            "Thanks for joining Ali. We wanted to align on your laptop setup and start-date timeline.",
+                        channel: 1),
+                    Utterance(
+                        speakerId: "ch0_local", startTime: 34, endTime: 48,
+                        text:
+                            "Sounds good, I am keeping an eye on the work permit update and will keep you posted right away.",
+                        channel: 0),
                 ],
                 durationSeconds: 1500
             ),
             speakerMappings: [
                 SpeakerMapping(speakerId: "ch0_local", displayName: "Ali", confidence: 1.0, source: .deterministic),
-                SpeakerMapping(speakerId: "ch1_speaker_0", displayName: "Rachel Ward", confidence: 1.0, source: .deterministic)
+                SpeakerMapping(
+                    speakerId: "ch1_speaker_0", displayName: "Rachel Ward", confidence: 1.0, source: .deterministic),
             ]
         )
 
@@ -124,7 +140,7 @@ enum DemoFixtures {
             endDate: threeDaysAgo.addingTimeInterval(1860),
             attendees: [
                 Attendee(email: "ali@ovou.com", displayName: "Ali", isSelf: true),
-                Attendee(email: "payam@ovou.com", displayName: "Payam", isSelf: false)
+                Attendee(email: "payam@ovou.com", displayName: "Payam", isSelf: false),
             ]
         )
 
@@ -139,14 +155,19 @@ enum DemoFixtures {
                 engineName: "elevenlabs-scribe-v2",
                 languageCode: "fas",
                 utterances: [
-                    Utterance(speakerId: "ch0_local", startTime: 10, endTime: 22, text: "این هفته روی delivery metrics و dashboard کار کردیم.", channel: 0),
-                    Utterance(speakerId: "ch1_speaker_0", startTime: 24, endTime: 36, text: "خیلی خوبه، cycle time این اسپرینت چطور بود؟", channel: 1)
+                    Utterance(
+                        speakerId: "ch0_local", startTime: 10, endTime: 22,
+                        text: "این هفته روی delivery metrics و dashboard کار کردیم.", channel: 0),
+                    Utterance(
+                        speakerId: "ch1_speaker_0", startTime: 24, endTime: 36,
+                        text: "خیلی خوبه، cycle time این اسپرینت چطور بود؟", channel: 1),
                 ],
                 durationSeconds: 1860
             ),
             speakerMappings: [
                 SpeakerMapping(speakerId: "ch0_local", displayName: "Ali", confidence: 1.0, source: .deterministic),
-                SpeakerMapping(speakerId: "ch1_speaker_0", displayName: "Payam", confidence: 1.0, source: .deterministic)
+                SpeakerMapping(
+                    speakerId: "ch1_speaker_0", displayName: "Payam", confidence: 1.0, source: .deterministic),
             ]
         )
 

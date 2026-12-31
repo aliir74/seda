@@ -27,19 +27,18 @@ public struct URLSessionHTTPClient: HTTPClient {
         self.session = URLSession(configuration: cfg)
     }
 
+    static func httpResponse(_ response: URLResponse) throws -> HTTPURLResponse {
+        guard let http = response as? HTTPURLResponse else { throw HTTPClientError.nonHTTPResponse }
+        return http
+    }
+
     public func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw HTTPClientError.nonHTTPResponse
-        }
-        return (data, http)
+        return (data, try Self.httpResponse(response))
     }
 
     public func upload(for request: URLRequest, fromFile fileURL: URL) async throws -> (Data, HTTPURLResponse) {
         let (data, response) = try await session.upload(for: request, fromFile: fileURL)
-        guard let http = response as? HTTPURLResponse else {
-            throw HTTPClientError.nonHTTPResponse
-        }
-        return (data, http)
+        return (data, try Self.httpResponse(response))
     }
 }

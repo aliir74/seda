@@ -17,16 +17,16 @@ public struct MeetingSummarizer: Sendable {
         }.joined(separator: "\n")
 
         let systemPrompt = """
-        Write a concise meeting summary in clean Markdown with two short sections:
-        - **Key Points** (3-5 bullets)
-        - **Action Items** (owner + task, or "None")
-        Keep technical terms in English. Match the primary language of the meeting (English or Persian) unless mixed, in which case concise English bullets with original names/terms are preferred. No filler.
-        """
+            Write a concise meeting summary in clean Markdown with two short sections:
+            - **Key Points** (3-5 bullets)
+            - **Action Items** (owner + task, or "None")
+            Keep technical terms in English. Match the primary language of the meeting (English or Persian) unless mixed, in which case concise English bullets with original names/terms are preferred. No filler.
+            """
         let userPrompt = """
-        Meeting: \(meeting.title)
-        Transcript:
-        \(lines)
-        """
+            Meeting: \(meeting.title)
+            Transcript:
+            \(lines)
+            """
         return try await llm.complete(systemPrompt: systemPrompt, userPrompt: userPrompt)
     }
 }

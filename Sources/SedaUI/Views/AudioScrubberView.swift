@@ -1,5 +1,19 @@
 @preconcurrency import AVFoundation
+import SedaCore
 import SwiftUI
+
+@MainActor
+protocol ReviewAudioPlaying: AnyObject {
+    var duration: TimeInterval { get }
+    var currentTime: TimeInterval { get set }
+    var isPlaying: Bool { get }
+    func prepareToPlay() -> Bool
+    func play() -> Bool
+    func pause()
+    func stop()
+}
+
+extension AVAudioPlayer: ReviewAudioPlaying {}
 
 @MainActor
 @Observable
@@ -9,17 +23,24 @@ final class AudioPlayerController {
     var duration: TimeInterval = 0
     var hasAudioFile: Bool = false
 
-    private var player: AVAudioPlayer?
-    private var timer: Timer?
+    private let open: (URL) throws -> any ReviewAudioPlaying
+    private var player: (any ReviewAudioPlaying)?
+    private(set) var timer: Timer?
     private var loadedPath: String?
 
-    func load(audioPath: String?, fallbackDuration: TimeInterval) {
-        if loadedPath == audioPath {
+    init(open: @escaping (URL) throws -> any ReviewAudioPlaying = { try AVAudioPlayer(contentsOf: $0) }) {
+        self.open = open
+    }
+
+    private var meetingID: UUID?
+
+    func load(audioPath: String?, fallbackDuration: TimeInterval, meetingID: UUID? = nil) {
+        if player != nil, loadedPath == audioPath, self.meetingID == meetingID {
             if duration == 0 { duration = fallbackDuration }
             return
         }
         stop()
-        loadedPath = audioPath
+        self.meetingID = meetingID
         duration = fallbackDuration
         currentTime = 0
 
@@ -28,13 +49,35 @@ final class AudioPlayerController {
             return
         }
         do {
-            let p = try AVAudioPlayer(contentsOf: URL(fileURLWithPath: audioPath))
-            p.prepareToPlay()
+            let p = try open(URL(fileURLWithPath: audioPath))
+            _ = p.prepareToPlay()
+            loadedPath = audioPath
             player = p
             duration = p.duration > 0 ? p.duration : fallbackDuration
             hasAudioFile = true
         } catch {
             hasAudioFile = false
+        }
+    }
+
+    // A transcript click or drag can arrive after the Inspector switches meetings.
+    @MainActor struct Controls {
+        let player: AudioPlayerController
+        let meetingID: UUID
+
+        func toggle() {
+            guard player.meetingID == meetingID else { return }
+            player.togglePlayPause()
+        }
+
+        func seek(_ time: TimeInterval) {
+            guard player.meetingID == meetingID else { return }
+            player.seek(to: time)
+        }
+
+        func scrub(x: CGFloat, width: CGFloat) {
+            guard player.meetingID == meetingID else { return }
+            player.scrub(x: x, width: width)
         }
     }
 
@@ -44,17 +87,23 @@ final class AudioPlayerController {
             player.pause()
             isPlaying = false
             timer?.invalidate()
+            timer = nil
         } else {
-            player.play()
-            isPlaying = true
-            startTimer()
+            isPlaying = player.play()
+            if isPlaying { startTimer() }
         }
     }
 
     func seek(to time: TimeInterval) {
-        let clamped = min(max(0, time), max(duration, 1))
+        guard time.isFinite else { return }
+        let clamped = min(max(0, time), max(duration, 0))
         currentTime = clamped
         player?.currentTime = clamped
+    }
+
+    func scrub(x: CGFloat, width: CGFloat) {
+        guard hasAudioFile, width.isFinite, width > 0, x.isFinite else { return }
+        seek(to: min(max(x / width, 0), 1) * duration)
     }
 
     func stop() {
@@ -62,20 +111,25 @@ final class AudioPlayerController {
         timer = nil
         player?.stop()
         player = nil
+        meetingID = nil
+        loadedPath = nil
+        hasAudioFile = false
         isPlaying = false
     }
 
     private func startTimer() {
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, let player = self.player else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] tick in
+            // scheduledTimer runs on the main run loop where we created it.
+            let keepRunning = MainActor.assumeIsolated {
+                guard let self, let player = self.player else { return false }
                 self.currentTime = player.currentTime
-                if !player.isPlaying {
-                    self.isPlaying = false
-                    self.timer?.invalidate()
-                }
+                guard !player.isPlaying else { return true }
+                self.isPlaying = false
+                self.timer = nil
+                return false
             }
+            if !keepRunning { tick.invalidate() }
         }
     }
 }
@@ -92,9 +146,9 @@ struct AudioScrubberView: View {
 
     private var bars: [CGFloat] {
         // Deterministic pleasing waveform silhouette per meeting
-        var value = UInt64(abs(seed.hashValue)) &+ 0x9e3779b97f4a7c15
+        var value = UInt64(seed.hashValue.magnitude) &+ 0x9e37_79b9_7f4a_7c15
         return (0..<64).map { i in
-            value = value &* 6364136223846793005 &+ 1442695040888963407
+            value = value &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
             let norm = Double((value >> 33) & 0xFFFF) / Double(0xFFFF)
             let wave = 0.25 + 0.75 * (0.45 * norm + 0.55 * abs(sin(Double(i) * 0.31)))
             return CGFloat(wave)
@@ -102,10 +156,9 @@ struct AudioScrubberView: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            Button {
-                player.togglePlayPause()
-            } label: {
+        let controls = AudioPlayerController.Controls(player: player, meetingID: seed)
+        return HStack(spacing: 12) {
+            Button(action: controls.toggle) {
                 ZStack {
                     Circle()
                         .fill(player.hasAudioFile ? SedaTheme.indigo : SedaTheme.chipFill)
@@ -119,7 +172,7 @@ struct AudioScrubberView: View {
             .buttonStyle(.plain)
             .disabled(!player.hasAudioFile)
 
-            Text(formatTime(player.currentTime))
+            Text(MeetingTime.minutes.label(player.currentTime))
                 .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                 .foregroundStyle(SedaTheme.textSecondary)
                 .frame(width: 40, alignment: .leading)
@@ -142,15 +195,14 @@ struct AudioScrubberView: View {
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { value in
-                            guard player.hasAudioFile, geo.size.width > 0 else { return }
-                            let ratio = min(max(value.location.x / geo.size.width, 0), 1)
-                            player.seek(to: ratio * player.duration)
+                            controls.scrub(x: value.location.x, width: geo.size.width)
                         }
                 )
             }
+            .id(seed)  // Retire the active drag when the Inspector switches meetings.
             .frame(height: 26)
 
-            Text(formatTime(player.duration))
+            Text(MeetingTime.minutes.label(player.duration))
                 .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                 .foregroundStyle(SedaTheme.textSecondary)
                 .frame(width: 40, alignment: .trailing)
@@ -164,8 +216,4 @@ struct AudioScrubberView: View {
         )
     }
 
-    private func formatTime(_ seconds: TimeInterval) -> String {
-        let s = max(0, Int(seconds))
-        return String(format: "%02d:%02d", s / 60, s % 60)
-    }
 }

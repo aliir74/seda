@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 enum RecordingUpdateError: LocalizedError {
@@ -6,7 +7,8 @@ enum RecordingUpdateError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .busy: return "This recording is still in progress. Wait for it to finish."
-        case .sharedFiles: return "Another recording uses these files. Seda left them unchanged to protect both transcripts."
+        case .sharedFiles:
+            return "Another recording uses these files. Seda left them unchanged to protect both transcripts."
         }
     }
 }
@@ -54,8 +56,20 @@ public actor MeetingPipeline {
         return try await process(meeting: meeting, recordedAudioURL: recordedAudioURL, config: config)
     }
 
-    private func process(meeting: MeetingRecord, recordedAudioURL: URL, config: SedaConfig) async throws -> MeetingRecord {
+    private func process(meeting: MeetingRecord, recordedAudioURL: URL, config: SedaConfig) async throws
+        -> MeetingRecord
+    {
+        try validateRecordingURL(recordedAudioURL)
         var record = meeting
+        let firstExport = record.markdownPath == nil
+        let deleteAfterSave =
+            (firstExport || record.pendingAudioDeletion != nil)
+            && config.audioRetentionMode == .deleteAfterTranscription && !record.pinAudio
+        if !deleteAfterSave {
+            record.pendingAudioDeletion = nil
+        } else if record.pendingAudioDeletion == nil {
+            record.pendingAudioDeletion = Self.audioIdentity(recordedAudioURL)
+        }
         record.status = .transcribing
         record.audioPath = recordedAudioURL.path
         record.lastError = nil
@@ -110,27 +124,44 @@ public actor MeetingPipeline {
             // Apply audio retention mode (default: move .m4a next to transcript in vault)
             let target = try route.availableForRecording(record)
             // Re-transcribing an export edits the original files even if the routing rules changed.
-            let finalAudioURL = try record.markdownPath == nil
-                ? applyAudioRetention(sourceAudioURL: recordedAudioURL, target: target, mode: config.audioRetentionMode, pinAudio: record.pinAudio)
-                : recordedAudioURL
-            record.audioPath = finalAudioURL?.path
-            record.markdownPath = target.markdownURL.path
+            let finalAudioURL =
+                try firstExport ? placeAudio(sourceAudioURL: recordedAudioURL, target: target) : recordedAudioURL
+            record.audioPath = finalAudioURL.path
             record.status = record.unconfirmedSpeakerCount > 0 ? .needsReview : .synced
 
             try exporter.export(
                 meeting: record,
                 to: target.markdownURL,
-                audioWikilink: finalAudioURL != nil ? target.audioWikilink : nil
+                audioWikilink: deleteAfterSave ? nil : target.audioWikilink
             )
+            record.markdownPath = target.markdownURL.path
             try await store.save(record)
+
+            // Keep a retryable recording until both the note and its metadata are durable.
+            if deleteAfterSave {
+                do {
+                    guard let original = record.pendingAudioDeletion, original == Self.audioIdentity(finalAudioURL)
+                    else {
+                        throw CocoaError(.fileReadUnknown)
+                    }
+                    try removeSingleFileIfPresent(finalAudioURL)
+                    record.audioPath = nil
+                    record.pendingAudioDeletion = nil
+                } catch {
+                    notices.append(
+                        "The note was saved, but the recording could not be deleted: \(error.localizedDescription)")
+                    record.notices = notices
+                }
+                record = await Self.saveCleanup(record, store: store)
+            }
 
             if let hook = config.postExportHookCommand?.trimmingCharacters(in: .whitespacesAndNewlines), !hook.isEmpty {
                 let env: [String: String] = [
                     "SEDA_MARKDOWN_PATH": target.markdownURL.path,
-                    "SEDA_AUDIO_PATH": finalAudioURL?.path ?? "",
+                    "SEDA_AUDIO_PATH": record.audioPath ?? "",
                     "SEDA_MEETING_ID": record.id.uuidString,
                     "SEDA_CALENDAR": record.calendarEvent?.calendarName ?? "",
-                    "SEDA_TITLE": record.title
+                    "SEDA_TITLE": record.title,
                 ]
                 _ = try? await hookRunner.run(command: hook, environment: env, timeoutSeconds: 30)
             }
@@ -144,25 +175,38 @@ public actor MeetingPipeline {
         }
     }
 
+    /// The meeting already contains the saved name. Only the note needs a retry.
+    public struct SpeakerNoteExportError: Error {
+        public let saved: MeetingRecord
+        public let underlying: Error
+    }
+
     /// Renames a speaker in the MeetingStore and surgically updates the Obsidian markdown file in place.
     public func renameSpeaker(
         meetingId: UUID,
         speakerId: String,
         newName: String,
-        onlyThisId: Bool = false,
+        onlyThisId: Bool = false, expectedGroup: MeetingRecord.SpeakerEditTarget? = nil,
         config: SedaConfig
     ) async throws -> MeetingRecord? {
         guard inProgress.insert(meetingId).inserted else { throw RecordingUpdateError.busy }
         defer { inProgress.remove(meetingId) }
-        guard let updated = try await store.updateSpeaker(
-            meetingId: meetingId, speakerId: speakerId, newName: newName, onlyThisId: onlyThisId
-        ) else {
+        guard
+            let updated = try await store.updateSpeaker(
+                meetingId: meetingId, speakerId: speakerId, newName: newName, onlyThisId: onlyThisId,
+                expectedGroup: expectedGroup
+            )
+        else {
             return nil
         }
         if let mdPath = updated.markdownPath {
-            let mdURL = URL(fileURLWithPath: mdPath)
-            let target = try router.resolve(meeting: updated, config: config).availableForRecording(updated)
-            try exporter.export(meeting: updated, to: mdURL, audioWikilink: target.audioWikilink)
+            do {
+                let mdURL = URL(fileURLWithPath: mdPath)
+                let target = try router.resolve(meeting: updated, config: config).availableForRecording(updated)
+                try exporter.export(meeting: updated, to: mdURL, audioWikilink: target.audioWikilink)
+            } catch {
+                throw SpeakerNoteExportError(saved: updated, underlying: error)
+            }
         }
         return updated
     }
@@ -175,39 +219,51 @@ public actor MeetingPipeline {
         guard inProgress.insert(meetingId).inserted else { throw RecordingUpdateError.busy }
         defer { inProgress.remove(meetingId) }
         guard let existing = try await store.loadForEditing(id: meetingId),
-              let audioPath = existing.audioPath else {
+            let audioPath = existing.audioPath
+        else {
             throw STTError.emptyAudio
         }
         let audioURL = URL(fileURLWithPath: audioPath)
         return try await process(meeting: existing, recordedAudioURL: audioURL, config: config)
     }
 
-    private func applyAudioRetention(
-        sourceAudioURL: URL,
-        target: ResolvedExportTarget,
-        mode: AudioRetentionMode,
-        pinAudio: Bool
-    ) throws -> URL? {
+    // A retry must never delete a replacement file at the same path.
+    static func audioIdentity(_ url: URL) -> String? {
+        var info = stat()
+        guard (try? withLocalFilePath(url, { lstat($0, &info) })) == 0 else { return nil }
+        let birth = info.st_birthtimespec
+        let modified = info.st_mtimespec
+        return
+            "\(info.st_dev):\(info.st_ino):\(birth.tv_sec):\(birth.tv_nsec):\(modified.tv_sec):\(modified.tv_nsec):\(info.st_size)"
+    }
+
+    // The transcript is already saved. A metadata error must not fail the export or suppress its hook.
+    static func saveCleanup(_ meeting: MeetingRecord, store: MeetingStore) async -> MeetingRecord {
+        do {
+            try await store.save(meeting)
+            return meeting
+        } catch {
+            var updated = meeting
+            updated.notices =
+                (meeting.notices ?? []) + [
+                    "The note was saved, but Seda could not save the recording cleanup status: \(error.localizedDescription)"
+                ]
+            try? await store.save(updated)
+            return updated
+        }
+    }
+
+    private func placeAudio(sourceAudioURL: URL, target: ResolvedExportTarget) throws -> URL {
         let fm = FileManager.default
         guard fm.fileExists(atPath: sourceAudioURL.path) else { throw STTError.emptyAudio }
 
-        switch mode {
-        case .nextToTranscript, .appSupport:
-            guard let dest = target.audioTargetURL else { return sourceAudioURL }
-            if sourceAudioURL.standardizedFileURL == dest.standardizedFileURL {
-                return dest
-            }
-            try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
-            // A destination that appeared after allocation belongs to someone else. Fail safely.
-            try fm.moveItem(at: sourceAudioURL, to: dest)
+        guard let dest = target.audioTargetURL else { return sourceAudioURL }
+        if sourceAudioURL.standardizedFileURL == dest.standardizedFileURL {
             return dest
-
-        case .deleteAfterTranscription:
-            if pinAudio {
-                return sourceAudioURL
-            }
-            try? fm.removeItem(at: sourceAudioURL)
-            return nil
         }
+        try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // A destination that appeared after allocation belongs to someone else. Fail safely.
+        try fm.moveItem(at: sourceAudioURL, to: dest)
+        return dest
     }
 }

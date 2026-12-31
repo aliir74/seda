@@ -4,7 +4,6 @@ import SwiftUI
 struct TranscriptView: View {
     let meeting: MeetingRecord
     let onSeek: (TimeInterval) -> Void
-    let onRenameSpeaker: (String, String) -> Void
 
     var body: some View {
         let utterances = meeting.transcript?.utterances ?? []
@@ -19,9 +18,10 @@ struct TranscriptView: View {
             }
             .frame(maxWidth: .infinity, minHeight: 180)
         } else {
+            let groups = meeting.speakerGroups
             LazyVStack(alignment: .leading, spacing: 18) {
                 ForEach(utterances) { utterance in
-                    utteranceRow(utterance)
+                    utteranceRow(utterance, groups: groups)
                 }
             }
         }
@@ -36,11 +36,20 @@ struct TranscriptView: View {
         }
     }
 
-    private func utteranceRow(_ utterance: Utterance) -> some View {
+    func seekAction(for utterance: Utterance) -> () -> Void {
+        { [onSeek, time = utterance.startTime] in onSeek(time) }
+    }
+
+    static func colorKey(for mapping: SpeakerMapping?, in groups: [SpeakerGroup]) -> String? {
+        guard let mapping else { return nil }
+        return groups.first { $0.mappings.contains(mapping) }?.id
+    }
+
+    private func utteranceRow(_ utterance: Utterance, groups: [SpeakerGroup]) -> some View {
         let mapping = meeting.speakerMappings.first { $0.speakerId == utterance.speakerId }
         let speakerName = meeting.resolvedSpeakerName(for: utterance.speakerId)
         let needsConfirm = mapping?.needsConfirmation ?? false
-        let colorKey = meeting.speakerIdsInGroup(of: utterance.speakerId).first ?? utterance.speakerId
+        let colorKey = Self.colorKey(for: mapping, in: groups) ?? utterance.speakerId
         let accent = SedaTheme.speakerColor(for: colorKey, needsConfirmation: needsConfirm)
         let isRTL = Self.containsPersianOrArabic(utterance.text)
 
@@ -63,10 +72,8 @@ struct TranscriptView: View {
 
                 Spacer()
 
-                Button {
-                    onSeek(utterance.startTime)
-                } label: {
-                    Text(formatTimestamp(utterance.startTime))
+                Button(action: seekAction(for: utterance)) {
+                    Text(MeetingTime.minutes.label(utterance.startTime))
                         .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                         .foregroundStyle(SedaTheme.textSecondary)
                         .padding(.horizontal, 7)
@@ -97,11 +104,6 @@ struct TranscriptView: View {
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .strokeBorder(needsConfirm ? SedaTheme.amberText.opacity(0.45) : SedaTheme.hairline, lineWidth: 1)
         )
-    }
-
-    private func formatTimestamp(_ seconds: TimeInterval) -> String {
-        let s = max(0, Int(seconds))
-        return String(format: "%02d:%02d", s / 60, s % 60)
     }
 
     static func containsPersianOrArabic(_ text: String) -> Bool {

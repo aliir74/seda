@@ -19,29 +19,19 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
     private var expandedFrame: NSRect?
     private let postsNotifications: Bool
     private let defaults: UserDefaults
-    let mover: PanelDragMover
+    private(set) var mover = PanelDragMover()
 
     /// Where the user last dropped the pill: its top-right corner, in screen coordinates.
     static let savedAnchorKey = "RecordingPanelTopRight"
 
-    public init(postsNotifications: Bool = SedaNotifications.isRunningInsideAppBundle, defaults: UserDefaults = .standard) {
+    public init(
+        postsNotifications: Bool = SedaNotifications.isRunningInsideAppBundle, defaults: UserDefaults = .standard
+    ) {
         self.postsNotifications = postsNotifications
         self.defaults = defaults
-        self.mover = PanelDragMover()
-        mover.onDragEnded = { [weak self] frame in
-            guard let self else { return }
-            if expandedFrame == nil {
-                saveAnchor(of: frame)
-            } else if let screen = panel?.screen {
-                defaults.set(frame.midX < screen.visibleFrame.midX, forKey: "RecordingDockLeft")
-                defaults.set(Double(frame.maxY), forKey: "RecordingDockTop")
-                dock()
-            }
-        }
     }
 
-    private func dock() {
-        guard let panel, let visible = panel.screen?.visibleFrame else { return }
+    private func dock(_ panel: NSPanel, visible: NSRect) {
         let left = defaults.bool(forKey: "RecordingDockLeft")
         mover.dockLeft = left
         let top = defaults.object(forKey: "RecordingDockTop") as? Double ?? panel.frame.maxY
@@ -50,12 +40,11 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
         panel.setFrameOrigin(NSPoint(x: x, y: y))
     }
 
-    private func toggleDock(_ state: AppState) {
-        guard let panel else { return }
+    private func toggleDock(_ state: AppState, panel: NSPanel) {
         let previous = expandedFrame
         expandedFrame = previous == nil ? panel.frame : nil
         installControls(in: panel, state: state, compact: previous == nil, anchor: previous ?? panel.frame)
-        if previous == nil { dock() }
+        if previous == nil, let screen = panel.screen { dock(panel, visible: screen.visibleFrame) }
     }
 
     /// Size the window before attaching the new SwiftUI tree. Otherwise the
@@ -86,13 +75,22 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
         panel?.contentView?.acceptsFirstMouse(for: nil) ?? false
     }
 
+    static func recordingIsCurrent(_ appState: AppState) -> @MainActor @Sendable () -> Bool {
+        // Permission can arrive after another meeting has already started.
+        let id = appState.activeMeetingRecord?.id
+        return { [weak appState] in
+            guard let id, let appState, appState.isRecording else { return false }
+            return appState.activeMeetingRecord?.id == id
+        }
+    }
+
     public func recordingDidStart(appState: AppState, title: String) {
         if postsNotifications {
             SedaNotifications.post(
                 identifier: "seda-recording-started",
                 title: "Recording started",
                 body: title,
-                stillRelevant: { [weak appState] in appState?.isRecording == true }
+                stillRelevant: Self.recordingIsCurrent(appState)
             )
         }
         showPanel(appState: appState)
@@ -109,7 +107,7 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
                 body: Self.meetingOverBody(title: title, endedAt: endedAt),
                 categoryIdentifier: SedaNotifications.meetingOverCategory,
                 recordingId: appState.activeMeetingRecord?.id.uuidString,
-                stillRelevant: { [weak appState] in appState?.isRecording == true }
+                stillRelevant: Self.recordingIsCurrent(appState)
             )
         }
         refitPanel()
@@ -130,12 +128,14 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
         guard let panel, let content = panel.contentView else { return }
         content.layoutSubtreeIfNeeded()
         let size = content.fittingSize
-        panel.setFrame(Self.refitFrame(old: panel.frame, newSize: size, visible: panel.screen?.visibleFrame), display: true)
+        panel.setFrame(
+            Self.refitFrame(old: panel.frame, newSize: size, visible: panel.screen?.visibleFrame), display: true)
     }
 
     /// Keeps the top-right corner fixed, then pulls the frame back inside the visible screen.
     static func refitFrame(old: NSRect, newSize: NSSize, visible: NSRect?) -> NSRect {
-        var frame = NSRect(x: old.maxX - newSize.width, y: old.maxY - newSize.height, width: newSize.width, height: newSize.height)
+        var frame = NSRect(
+            x: old.maxX - newSize.width, y: old.maxY - newSize.height, width: newSize.width, height: newSize.height)
         if let visible {
             frame.origin.x = min(max(frame.minX, visible.minX), visible.maxX - frame.width)
             frame.origin.y = min(max(frame.minY, visible.minY), visible.maxY - frame.height)
@@ -148,8 +148,9 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
     }
 
     public func recordingDidStop() {
+        mover.panel = nil
         panel?.orderOut(nil)
-        panel?.contentView = nil // release the hosting view, which holds AppState
+        panel?.contentView = nil  // release the hosting view, which holds AppState
     }
 
     private func showPanel(appState: AppState) {
@@ -157,14 +158,29 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
         self.panel = panel
 
         expandedFrame = nil
-        mover.onClick = { [weak self, weak appState] in
-            if let appState { self?.toggleDock(appState) }
-        }
+        // A gesture may finish after the panel is reused for another recording.
+        mover.panel = nil
+        mover = PanelDragMover()
         mover.panel = panel
+        mover.onClick = { [weak self, weak appState, weak mover] in
+            guard let panel = mover?.panel, let appState else { return }
+            self?.toggleDock(appState, panel: panel)
+        }
+        mover.onDragEnded = { [weak self, weak mover] frame in
+            guard let self, let panel = mover?.panel else { return }
+            if expandedFrame == nil {
+                saveAnchor(of: frame)
+            } else if let screen = panel.screen {
+                defaults.set(frame.midX < screen.visibleFrame.midX, forKey: "RecordingDockLeft")
+                defaults.set(Double(frame.maxY), forKey: "RecordingDockTop")
+                dock(panel, visible: screen.visibleFrame)
+            }
+        }
         installControls(in: panel, state: appState, compact: false, anchor: panel.frame)
         let size = panel.frame.size
-        panel.setFrameOrigin(Self.restoredOrigin(for: size, savedTopRight: savedAnchor, screens: NSScreen.screens.map(\.visibleFrame))
-            ?? Self.defaultOrigin(for: size, on: NSScreen.main))
+        panel.setFrameOrigin(
+            Self.restoredOrigin(for: size, savedTopRight: savedAnchor, screens: NSScreen.screens.map(\.visibleFrame))
+                ?? Self.defaultOrigin(for: size, on: NSScreen.main))
         panel.orderFrontRegardless()
     }
 
@@ -206,8 +222,8 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.hidesOnDeactivate = false
-        panel.canHide = false // Cmd-H on the Inspector must not hide the pill mid-recording
-        panel.worksWhenModal = true // Stop stays clickable while a folder picker is open
+        panel.canHide = false  // Cmd-H on the Inspector must not hide the pill mid-recording
+        panel.worksWhenModal = true  // Stop stays clickable while a folder picker is open
         // No `isMovableByWindowBackground`: the SwiftUI hosting view never lets it drag. `PanelDragMover` moves it.
         panel.becomesKeyOnlyIfNeeded = true
         panel.isOpaque = false
@@ -225,16 +241,19 @@ public final class RecordingIndicatorController: RecordingIndicatorPresenting {
 @Observable
 final class PanelDragMover {
     var dockLeft = false
-    weak var panel: NSWindow?
+    weak var panel: NSPanel?
     var onClick: (() -> Void)?
     var onDragEnded: ((NSRect) -> Void)?
     private var start: (mouse: NSPoint, origin: NSPoint)?
 
     func drag(to mouse: NSPoint) {
         guard let panel else { return }
-        if start == nil { start = (mouse, panel.frame.origin) }
-        guard let start else { return }
-        panel.setFrameOrigin(NSPoint(x: start.origin.x + mouse.x - start.mouse.x, y: start.origin.y + mouse.y - start.mouse.y))
+        guard let start else {
+            self.start = (mouse, panel.frame.origin)
+            return
+        }
+        panel.setFrameOrigin(
+            NSPoint(x: start.origin.x + mouse.x - start.mouse.x, y: start.origin.y + mouse.y - start.mouse.y))
     }
 
     func endDrag() {
@@ -267,17 +286,95 @@ struct AutomationBanner {
     static func destination(_ output: String) -> URL? {
         let line = output.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: line, encodingInvalidCharacters: false),
-              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
-              url.scheme == "https" || (url.scheme == "http" && ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host))
+            let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
+            url.scheme == "https"
+                || (url.scheme == "http" && ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host))
         else { return nil }
         return url
+    }
+}
+
+protocol NotificationDelivery: AnyObject {
+    var delegate: (any UNUserNotificationCenterDelegate)? { get set }
+    func setNotificationCategories(_ categories: Set<UNNotificationCategory>)
+    func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool
+    func add(_ request: UNNotificationRequest) async throws
+}
+
+protocol BannerCenter: NotificationDelivery, Sendable {
+    func authorizationStatus() async -> AccessStatus
+}
+
+protocol NotificationPreferences {
+    var authorizationStatus: UNAuthorizationStatus { get }
+    var alertSetting: UNNotificationSetting { get }
+    var alertStyle: UNAlertStyle { get }
+}
+
+extension UNNotificationSettings: NotificationPreferences {}
+
+extension NotificationPreferences {
+    var accessStatus: AccessStatus {
+        .notifications(authorizationStatus, showsAlerts: alertSetting != .disabled && alertStyle != .none)
+    }
+}
+
+protocol NotificationService: NotificationDelivery {
+    associatedtype Preferences: NotificationPreferences
+    func notificationSettings() async -> Preferences
+}
+
+protocol NotificationProvider {
+    associatedtype Service: NotificationService
+    static func current() -> Service
+}
+
+extension UNUserNotificationCenter: NotificationService, NotificationProvider {}
+
+// Older SDKs do not declare UNUserNotificationCenter Sendable. Resolve the
+// system singleton at each call so only this stateless adapter crosses tasks.
+final class SystemBannerCenter<Provider: NotificationProvider>: BannerCenter {
+    var delegate: (any UNUserNotificationCenterDelegate)? {
+        get { Provider.current().delegate }
+        set { Provider.current().delegate = newValue }
+    }
+
+    func setNotificationCategories(_ categories: Set<UNNotificationCategory>) {
+        Provider.current().setNotificationCategories(categories)
+    }
+
+    func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool {
+        try await Provider.current().requestAuthorization(options: options)
+    }
+
+    func add(_ request: UNNotificationRequest) async throws {
+        try await Provider.current().add(request)
+    }
+
+    func authorizationStatus() async -> AccessStatus {
+        await Provider.current().notificationSettings().accessStatus
     }
 }
 
 /// Local notification helpers. `UNUserNotificationCenter` crashes outside an `.app` bundle, so every call is gated.
 public enum SedaNotifications {
     public static var isRunningInsideAppBundle: Bool {
-        Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
+        isAppBundle(Bundle.main)
+    }
+
+    static func isAppBundle(_ bundle: Bundle) -> Bool {
+        bundle.bundleURL.pathExtension == "app" && bundle.bundleIdentifier != nil
+    }
+
+    static var center: (any BannerCenter)? {
+        center(for: .main, provider: UNUserNotificationCenter.self)
+    }
+
+    static func center<Provider: NotificationProvider>(
+        for bundle: Bundle, provider: Provider.Type
+    ) -> (any BannerCenter)? {
+        guard isAppBundle(bundle) else { return nil }
+        return SystemBannerCenter<Provider>()
     }
 
     /// Lets banners show while Seda itself is frontmost (Inspector or popover open).
@@ -298,6 +395,7 @@ public enum SedaNotifications {
 
     /// Called with the banner's recording id when the user clicks "Stop recording" on the meeting-over banner.
     @MainActor public static var onStopRecordingRequested: (@MainActor (String) -> Void)?
+    @MainActor static var currentAdHocPromptID: (@MainActor () -> String?)?
     /// Called when the user answers a "Meeting starting" or "Call detected" banner.
     @MainActor public static var onRecordingPromptAnswered: (@MainActor (RecordingPromptAnswer) -> Void)?
 
@@ -308,36 +406,50 @@ public enum SedaNotifications {
         recordingId: String?,
         eventId: String? = nil,
         threadURL: String? = nil,
-        open: (URL) -> Void = { NSWorkspace.shared.open($0) }
+        open: (URL) -> Bool = NSWorkspace.shared.open
     ) {
         if actionIdentifier == UNNotificationDefaultActionIdentifier,
-           let threadURL, let url = AutomationBanner.destination(threadURL) {
-            open(url)
+            let threadURL, let url = AutomationBanner.destination(threadURL)
+        {
+            _ = open(url)
             return
         }
         if actionIdentifier == stopRecordingAction, let recordingId {
             onStopRecordingRequested?(recordingId)
             return
         }
-        if let answer = RecordingPromptAnswer(actionIdentifier: actionIdentifier, categoryIdentifier: categoryIdentifier, eventId: eventId) {
+        if categoryIdentifier == adHocCallCategory {
+            guard let eventId, eventId == currentAdHocPromptID?() else { return }
+        }
+        if let answer = RecordingPromptAnswer(
+            actionIdentifier: actionIdentifier, categoryIdentifier: categoryIdentifier, eventId: eventId)
+        {
             onRecordingPromptAnswered?(answer)
         }
     }
 
     @MainActor
     public static func configure() {
-        guard isRunningInsideAppBundle else { return }
-        let center = UNUserNotificationCenter.current()
+        configure(center)
+    }
+
+    @MainActor
+    static func configure(_ center: (any BannerCenter)?) {
+        guard let center else { return }
         center.delegate = foregroundDelegate
+        // This call replaces the whole set, so include every category.
+        center.setNotificationCategories(categories())
+    }
+
+    static func categories() -> Set<UNNotificationCategory> {
         let stop = UNNotificationAction(identifier: stopRecordingAction, title: "Stop recording", options: [])
         let start = UNNotificationAction(identifier: startRecordingAction, title: "Start recording", options: [])
         let skip = UNNotificationAction(identifier: skipRecordingAction, title: "Don't record", options: [])
-        // This call replaces the whole set, so every category must be listed here.
-        center.setNotificationCategories([
+        return [
             UNNotificationCategory(identifier: meetingOverCategory, actions: [stop], intentIdentifiers: []),
             UNNotificationCategory(identifier: meetingStartCategory, actions: [start, skip], intentIdentifiers: []),
-            UNNotificationCategory(identifier: adHocCallCategory, actions: [start, skip], intentIdentifiers: [])
-        ])
+            UNNotificationCategory(identifier: adHocCallCategory, actions: [start, skip], intentIdentifiers: []),
+        ]
     }
 
     /// Share one prompt between Settings and any simultaneous notification posts.
@@ -346,17 +458,28 @@ public enum SedaNotifications {
     @MainActor
     @discardableResult
     public static func requestAuthorization() async -> Bool {
-        guard isRunningInsideAppBundle else { return false }
+        await requestAuthorization(using: center)
+    }
+
+    @MainActor
+    static func requestAuthorization(using center: (any BannerCenter)?) async -> Bool {
+        guard let center else { return false }
+        return await authorize(
+            status: { await center.authorizationStatus() },
+            prompt: { try await center.requestAuthorization(options: [.alert, .sound]) })
+    }
+
+    @MainActor
+    static func authorize(
+        status: @escaping @Sendable () async -> AccessStatus,
+        prompt: @escaping @Sendable () async throws -> Bool
+    ) async -> Bool {
         if let pendingRequest { return await pendingRequest.value }
         let request = Task.detached {
-            switch await AccessStatus.currentNotifications() {
-            case .unrequested:
-                let center = UNUserNotificationCenter.current()
-                return (try? await center.requestAuthorization(options: [.alert, .sound])) == true
-            case .allowed, .quiet:
-                return true
-            default:
-                return false
+            switch await status() {
+            case .unrequested: return (try? await prompt()) == true
+            case .allowed, .quiet: return true
+            default: return false
             }
         }
         pendingRequest = request
@@ -375,26 +498,66 @@ public enum SedaNotifications {
         threadURL: URL? = nil,
         stillRelevant: (@MainActor @Sendable () -> Bool)? = nil
     ) {
-        guard isRunningInsideAppBundle else { return }
-        Task.detached {
-            // Ask first: a post sent while the permission prompt is still pending is dropped.
-            guard await requestAuthorization() else { return }
-            let center = UNUserNotificationCenter.current()
-            if let stillRelevant, !(await stillRelevant()) { return }
-            let content = UNMutableNotificationContent()
-            content.title = title
-            content.body = body
-            if let categoryIdentifier {
-                content.categoryIdentifier = categoryIdentifier
-            }
-            var userInfo: [String: String] = [:]
-            if let recordingId { userInfo[SedaNotifications.recordingIdKey] = recordingId }
-            if let eventId { userInfo[SedaNotifications.eventIdKey] = eventId }
-            if let threadURL { userInfo[threadURLKey] = threadURL.absoluteString }
-            if !userInfo.isEmpty { content.userInfo = userInfo }
-            let request = UNNotificationRequest(identifier: "\(identifier)-\(UUID().uuidString)", content: content, trigger: nil)
-            try? await center.add(request)
+        post(
+            requestBuilder(
+                identifier: identifier, title: title, body: body, categoryIdentifier: categoryIdentifier,
+                recordingId: recordingId, eventId: eventId, threadURL: threadURL, stillRelevant: stillRelevant))
+    }
+
+    static func requestBuilder(
+        identifier: String, title: String, body: String, categoryIdentifier: String? = nil,
+        recordingId: String? = nil, eventId: String? = nil, threadURL: URL? = nil,
+        stillRelevant: (@MainActor @Sendable () -> Bool)? = nil
+    ) -> RequestBuilder {
+        { authorized in
+            await makeRequest(
+                identifier: identifier, title: title, body: body, categoryIdentifier: categoryIdentifier,
+                recordingId: recordingId, eventId: eventId, threadURL: threadURL,
+                authorized: authorized, stillRelevant: stillRelevant)
         }
+    }
+
+    typealias RequestBuilder = @Sendable (Bool) async -> UNNotificationRequest?
+
+    @discardableResult
+    static func post(_ build: @escaping RequestBuilder, using center: (any BannerCenter)? = center) -> Task<
+        Void, Never
+    >? {
+        guard let center else { return nil }
+        return Task.detached {
+            await deliver(
+                build, authorize: { await requestAuthorization(using: center) },
+                add: { request in try await center.add(request) })
+        }
+    }
+
+    static func deliver(
+        _ build: RequestBuilder, authorize: () async -> Bool, add: (UNNotificationRequest) async throws -> Void
+    ) async {
+        guard let request = await build(await authorize()) else { return }
+        try? await add(request)
+    }
+
+    static func makeRequest(
+        identifier: String, title: String, body: String, categoryIdentifier: String? = nil,
+        recordingId: String? = nil, eventId: String? = nil, threadURL: URL? = nil,
+        authorized: Bool, stillRelevant: (@MainActor @Sendable () -> Bool)? = nil
+    ) async -> UNNotificationRequest? {
+        guard authorized else { return nil }
+        if let stillRelevant, !(await stillRelevant()) { return nil }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        if let categoryIdentifier {
+            content.categoryIdentifier = categoryIdentifier
+        }
+        var userInfo: [String: String] = [:]
+        if let recordingId { userInfo[SedaNotifications.recordingIdKey] = recordingId }
+        if let eventId { userInfo[SedaNotifications.eventIdKey] = eventId }
+        if let threadURL { userInfo[threadURLKey] = threadURL.absoluteString }
+        if !userInfo.isEmpty { content.userInfo = userInfo }
+        return UNNotificationRequest(
+            identifier: "\(identifier)-\(UUID().uuidString)", content: content, trigger: nil)
     }
 }
 
@@ -442,17 +605,30 @@ private final class ForegroundBannerDelegate: NSObject, UNUserNotificationCenter
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        let action = response.actionIdentifier
-        let content = response.notification.request.content
-        let category = content.categoryIdentifier
-        let recordingId = content.userInfo[SedaNotifications.recordingIdKey] as? String
-        let eventId = content.userInfo[SedaNotifications.eventIdKey] as? String
-        let threadURL = content.userInfo[SedaNotifications.threadURLKey] as? String
-        await MainActor.run {
-            SedaNotifications.handleResponse(
-                actionIdentifier: action, categoryIdentifier: category, recordingId: recordingId,
-                eventId: eventId, threadURL: threadURL
-            )
-        }
+        let answer = BannerResponse(action: response.actionIdentifier, content: response.notification.request.content)
+        await answer.route()
+    }
+}
+
+// Copy only Sendable values before leaving the notification delegate.
+struct BannerResponse: Sendable {
+    let action: String
+    let category: String
+    let recordingId: String?
+    let eventId: String?
+    let threadURL: String?
+
+    init(action: String, content: UNNotificationContent) {
+        self.action = action
+        category = content.categoryIdentifier
+        recordingId = content.userInfo[SedaNotifications.recordingIdKey] as? String
+        eventId = content.userInfo[SedaNotifications.eventIdKey] as? String
+        threadURL = content.userInfo[SedaNotifications.threadURLKey] as? String
+    }
+
+    @MainActor func route() {
+        SedaNotifications.handleResponse(
+            actionIdentifier: action, categoryIdentifier: category, recordingId: recordingId,
+            eventId: eventId, threadURL: threadURL)
     }
 }

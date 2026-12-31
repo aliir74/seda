@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import SedaCore
 
 private struct MockSTT: STTProvider {
@@ -40,7 +41,9 @@ private final class RecordingHookRunner: PostExportHookRunning, @unchecked Senda
     var lastCommand: String?
     var lastEnv: [String: String]?
 
-    func run(command: String, environment: [String: String], timeoutSeconds: TimeInterval) async throws -> HookExecutionResult {
+    func run(command: String, environment: [String: String], timeoutSeconds: TimeInterval) async throws
+        -> HookExecutionResult
+    {
         lock.withLock {
             lastCommand = command
             lastEnv = environment
@@ -74,6 +77,13 @@ struct MeetingPipelineTests {
         }
         try #require(await stt.waiting)
         await #expect(throws: RecordingUpdateError.busy) {
+            _ = try await pipeline.processCompletedRecording(meeting: original, recordedAudioURL: input, config: config)
+        }
+        await #expect(throws: RecordingUpdateError.busy) {
+            _ = try await pipeline.renameSpeaker(
+                meetingId: original.id, speakerId: "local", newName: "Test", config: config)
+        }
+        await #expect(throws: RecordingUpdateError.busy) {
             try await pipeline.retranscribe(meetingId: original.id, config: config)
         }
         await stt.finish()
@@ -88,11 +98,15 @@ struct MeetingPipelineTests {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = MeetingStore(baseDirectory: dir.appendingPathComponent("store"))
-        let pipeline = MeetingPipeline(store: store, sttProvider: MockSTT(result: TranscriptResult(
-            engineName: "test", utterances: [], durationSeconds: 1)), llmProviderFactory: { _ in nil })
-        let first = MeetingRecord(title: "Sync", startedAt: Date(), status: .synced,
-                                  audioPath: dir.appendingPathComponent("one.m4a").path,
-                                  markdownPath: dir.appendingPathComponent("one.md").path)
+        let pipeline = MeetingPipeline(
+            store: store,
+            sttProvider: MockSTT(
+                result: TranscriptResult(
+                    engineName: "test", utterances: [], durationSeconds: 1)), llmProviderFactory: { _ in nil })
+        let first = MeetingRecord(
+            title: "Sync", startedAt: Date(), status: .synced,
+            audioPath: dir.appendingPathComponent("one.m4a").path,
+            markdownPath: dir.appendingPathComponent("one.md").path)
         var other = MeetingRecord(title: "Sync", startedAt: Date(), status: .synced, markdownPath: first.markdownPath)
         try await store.save(first)
         try await store.save(other)
@@ -139,9 +153,12 @@ struct MeetingPipelineTests {
         ])
         let pipeline = MeetingPipeline(
             store: MeetingStore(baseDirectory: dir.appendingPathComponent("store")),
-            sttProvider: MockSTT(result: TranscriptResult(engineName: "test", utterances: [
-                Utterance(speakerId: "ch0_local", startTime: 0, endTime: 1, text: "hi", channel: 0)
-            ], durationSeconds: 1)), llmProviderFactory: { _ in nil }
+            sttProvider: MockSTT(
+                result: TranscriptResult(
+                    engineName: "test",
+                    utterances: [
+                        Utterance(speakerId: "ch0_local", startTime: 0, endTime: 1, text: "hi", channel: 0)
+                    ], durationSeconds: 1)), llmProviderFactory: { _ in nil }
         )
         var recordings: [MeetingRecord] = []
         for i in 1...3 {
@@ -163,7 +180,8 @@ struct MeetingPipelineTests {
             let text = try String(contentsOf: note, encoding: .utf8)
             #expect(text.contains(take.id.uuidString))
             #expect(text.contains(link))
-            _ = try await pipeline.renameSpeaker(meetingId: take.id, speakerId: "ch0_local", newName: "Test", config: config)
+            _ = try await pipeline.renameSpeaker(
+                meetingId: take.id, speakerId: "ch0_local", newName: "Test", config: config)
             #expect(try String(contentsOf: note, encoding: .utf8).contains(link))
             var changed = config
             changed.routingRules[0].outputFolder = dir.appendingPathComponent("different-vault").path
@@ -203,7 +221,7 @@ struct MeetingPipelineTests {
             attendees: [
                 Attendee(email: "ali@ovou.com", displayName: "Ali", isSelf: true),
                 Attendee(email: "zahra@ovou.com", displayName: "Zahra", isSelf: false),
-                Attendee(email: "payam@ovou.com", displayName: "Payam", isSelf: false)
+                Attendee(email: "payam@ovou.com", displayName: "Payam", isSelf: false),
             ]
         )
         let meeting = MeetingRecord(title: "Sprint Review", startedAt: now, calendarEvent: event)
@@ -213,7 +231,7 @@ struct MeetingPipelineTests {
             languageCode: "fas",
             utterances: [
                 Utterance(speakerId: "ch0_local", startTime: 5, endTime: 10, text: "بچه‌ها شروع کنیم", channel: 0),
-                Utterance(speakerId: "ch1_speaker_0", startTime: 12, endTime: 18, text: "من آماده‌ام", channel: 1)
+                Utterance(speakerId: "ch1_speaker_0", startTime: 12, endTime: 18, text: "من آماده‌ام", channel: 1),
             ],
             durationSeconds: 1800
         )
@@ -239,7 +257,9 @@ struct MeetingPipelineTests {
         let audioPath = try #require(processed.audioPath)
         #expect(FileManager.default.fileExists(atPath: mdPath))
         #expect(FileManager.default.fileExists(atPath: audioPath))
-        #expect(URL(fileURLWithPath: audioPath).deletingLastPathComponent() == URL(fileURLWithPath: mdPath).deletingLastPathComponent())
+        #expect(
+            URL(fileURLWithPath: audioPath).deletingLastPathComponent()
+                == URL(fileURLWithPath: mdPath).deletingLastPathComponent())
         #expect(hook.lastCommand == "echo exported")
         #expect(hook.lastEnv?["SEDA_MARKDOWN_PATH"] == mdPath)
 
@@ -261,5 +281,177 @@ struct MeetingPipelineTests {
         let updatedMD = try String(contentsOf: mdURL, encoding: .utf8)
         #expect(updatedMD.contains("**[00:12] Zahra**\nمن آماده‌ام"))
         #expect(updatedMD.contains("- Keep this line untouched"))
+    }
+}
+
+extension MeetingPipelineTests {
+    @Test("A remote recording cannot replace the local retry path or create a journal")
+    func remoteRecordingRetry() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingStore(baseDirectory: dir.appendingPathComponent("store"))
+        let local = dir.appendingPathComponent("original.m4a")
+        let meeting = MeetingRecord(title: "Retry", startedAt: Date(), status: .failed, audioPath: local.path)
+        try await store.save(meeting)
+        try Data([42]).write(to: local)
+        let config = SedaConfig(defaultOutputFolder: dir.path)
+        let pipeline = MeetingPipeline(
+            store: store,
+            sttProvider: MockSTT(result: TranscriptResult(engineName: "test", utterances: [], durationSeconds: 1)),
+            llmProviderFactory: { _ in nil })
+        var parts = try #require(
+            URLComponents(url: dir.appendingPathComponent("unused/other.m4a"), resolvingAgainstBaseURL: true))
+        parts.host = "example.invalid"
+        let remote = try #require(parts.url)
+        await #expect(throws: CocoaError(.fileWriteInvalidFileName)) {
+            try await pipeline.processCompletedRecording(meeting: meeting, recordedAudioURL: remote, config: config)
+        }
+        let saved = try #require(try await store.load(id: meeting.id))
+        #expect(saved.audioPath == local.path)
+        #expect(saved.status == .failed)
+        #expect(saved.transcript == nil)
+        #expect(throws: CocoaError(.fileWriteInvalidFileName)) {
+            try DualChannelWriter(outputURL: remote)
+        }
+        #expect(!FileManager.default.fileExists(atPath: remote.deletingLastPathComponent().path))
+        let retried = try await pipeline.retranscribe(meetingId: meeting.id, config: config)
+        let path = try #require(retried.audioPath)
+        #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == Data([42]))
+    }
+
+    @Test("Recording cleanup never treats a remote URL as its local path")
+    func cleanupRequiresLocalFileURL() throws {
+        let fm = FileManager.default
+        let file = fm.temporaryDirectory.appendingPathComponent("Seda test #\(UUID().uuidString).m4a")
+        defer { try? fm.removeItem(at: file) }
+        let bytes = Data("temporary recording".utf8)
+        var parts = try #require(URLComponents(url: file, resolvingAgainstBaseURL: true))
+        for (scheme, host) in [("https", "example.invalid"), ("https", "localhost"), ("file", "example.invalid")] {
+            parts.host = host
+            try bytes.write(to: file, options: .withoutOverwriting)
+            parts.scheme = scheme
+            let remote = try #require(parts.url)
+            #expect(MeetingPipeline.audioIdentity(remote) == nil)
+            #expect(throws: CocoaError(.fileWriteInvalidFileName)) {
+                try removeSingleFileIfPresent(remote)
+            }
+            #expect(try Data(contentsOf: file) == bytes)
+            parts.host = "localhost"
+            parts.scheme = "file"
+            let local = try #require(parts.url)
+            let identity = try #require(MeetingPipeline.audioIdentity(file))
+            #expect(MeetingPipeline.audioIdentity(local) == identity)
+            try removeSingleFileIfPresent(local)
+            #expect(!fm.fileExists(atPath: file.path))
+        }
+    }
+
+    @Test(
+        "A completed export survives a restart between audio deletion and the final metadata save",
+        arguments: [RecordingStatus.synced, .needsReview, .transcribing, .failed])
+    func interruptedCleanup(status: RecordingStatus) async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let base = root.appendingPathComponent("store")
+        let audio = root.appendingPathComponent("meeting.m4a")
+        let note = root.appendingPathComponent("meeting.md")
+        try Data("transcript".utf8).write(to: note)
+        try Data("audio".utf8).write(to: audio)
+        var meeting = MeetingRecord(
+            title: "Fixture", startedAt: Date(), status: status,
+            audioPath: audio.path, markdownPath: note.path)
+        meeting.pendingAudioDeletion = MeetingPipeline.audioIdentity(audio)
+        try #require(meeting.pendingAudioDeletion != nil)
+        try await MeetingStore(baseDirectory: base).save(meeting)
+        try removeSingleFileIfPresent(audio)
+        #expect(MeetingPipeline.audioIdentity(audio) == nil)
+        let store = MeetingStore(baseDirectory: base)
+        let loaded = try #require(try await store.load(id: meeting.id))
+        let listed = try #require(try await store.listAll().first)
+        #expect(loaded == listed)
+        #expect(loaded.status == status)
+        #expect(loaded.markdownPath == note.path)
+        if status == .synced || status == .needsReview {
+            #expect(loaded.audioPath == nil)
+            #expect(loaded.pendingAudioDeletion == nil)
+            let pipeline = MeetingPipeline(
+                store: store,
+                sttProvider: MockSTT(
+                    result: TranscriptResult(engineName: "fixture", utterances: [], durationSeconds: 1)),
+                llmProviderFactory: { _ in nil })
+            await #expect(throws: STTError.self) {
+                _ = try await pipeline.retranscribe(meetingId: meeting.id, config: SedaConfig())
+            }
+            #expect(try await store.load(id: meeting.id)?.status == status)
+        } else {
+            #expect(loaded.audioPath == audio.path)
+            #expect(loaded.pendingAudioDeletion == meeting.pendingAudioDeletion)
+        }
+    }
+}
+
+extension MeetingPipelineTests {
+    @Test("Summary and hook use the saved note and final audio location", arguments: [true, false])
+    func summaryAndRetentionHook(delete: Bool) async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let store = MeetingStore(baseDirectory: root.appendingPathComponent("store"))
+        let hook = RecordingHookRunner()
+        let router = VaultRouter(appSupportRecordingsDir: root)
+        let transcript = TranscriptResult(
+            engineName: "test",
+            utterances: [
+                Utterance(speakerId: "ch0_local", startTime: 0, endTime: 1, text: "Test", channel: 0)
+            ], durationSeconds: 1)
+        let pipeline = MeetingPipeline(
+            store: store, router: router, sttProvider: MockSTT(result: transcript),
+            llmProviderFactory: { _ in MockLLM(response: "Fixture summary") }, hookRunner: hook)
+        var config = SedaConfig(
+            defaultOutputFolder: root.path,
+            audioRetentionMode: delete ? .deleteAfterTranscription : .nextToTranscript,
+            postExportHookCommand: "fixture")
+        config.llm.enableSummaryByDefault = true
+        var meeting = MeetingRecord(title: "Summary", startedAt: Date())
+        let target = router.resolve(meeting: meeting, config: config)
+        let audio = target.audioTargetURL ?? root.appendingPathComponent("input.m4a")
+        meeting.audioPath = audio.path
+        try Data("recording".utf8).write(to: audio)
+        let result = try await pipeline.processCompletedRecording(
+            meeting: meeting, recordedAudioURL: audio, config: config)
+        #expect(result.summaryMarkdown == "Fixture summary")
+        #expect(hook.lastCommand == "fixture")
+        #expect(hook.lastEnv?["SEDA_MARKDOWN_PATH"] == target.markdownURL.path)
+        #expect(hook.lastEnv?["SEDA_AUDIO_PATH"] == (delete ? "" : audio.path))
+        #expect(fm.fileExists(atPath: audio.path) == !delete)
+        #expect(try String(contentsOf: target.markdownURL, encoding: .utf8).contains("Fixture summary"))
+    }
+}
+
+extension MeetingPipelineTests {
+    @Test("A missing recording folder is not proof of deletion")
+    func offlinePendingCleanup() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let base = root.appendingPathComponent("store")
+        let store = MeetingStore(baseDirectory: base)
+        var record = MeetingRecord(
+            title: "Offline", startedAt: Date(), status: .synced,
+            audioPath: root.appendingPathComponent("offline/audio.m4a").path,
+            markdownPath: root.appendingPathComponent("meeting.md").path)
+        record.pendingAudioDeletion = "fixture"
+        try await store.save(record)
+        let saved = try #require(try await store.load(id: record.id))
+        #expect(saved.audioPath == record.audioPath)
+        #expect(saved.pendingAudioDeletion == record.pendingAudioDeletion)
+        let blocked = root.appendingPathComponent("blocked")
+        try Data().write(to: blocked)
+        let result = await MeetingPipeline.saveCleanup(record, store: MeetingStore(baseDirectory: blocked))
+        #expect(result.status == .synced)
+        #expect(result.notices?.count == 1)
     }
 }

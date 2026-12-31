@@ -1,6 +1,7 @@
 @preconcurrency import AVFoundation
 import Foundation
 import Testing
+
 @testable import SedaCore
 
 // Regression tests for the Eng Daily (2026-12-09) bugs: the local user was missing (mic channel
@@ -9,13 +10,17 @@ import Testing
 /// Deinterleaved Float32 format; more than 2 channels needs an explicit layout (like the VP tap).
 private func pcmFormat(channels: AVAudioChannelCount, sampleRate: Double) -> AVAudioFormat {
     if channels <= 2 {
-        return AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: channels, interleaved: false)!
+        return AVAudioFormat(
+            commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: channels, interleaved: false)!
     }
     let layout = AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | UInt32(channels))!
-    return AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, interleaved: false, channelLayout: layout)
+    return AVAudioFormat(
+        commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, interleaved: false, channelLayout: layout)
 }
 
-private func sineBuffer(channels: AVAudioChannelCount, sampleRate: Double, frames: AVAudioFrameCount) -> AVAudioPCMBuffer {
+private func sineBuffer(channels: AVAudioChannelCount, sampleRate: Double, frames: AVAudioFrameCount)
+    -> AVAudioPCMBuffer
+{
     let format = pcmFormat(channels: channels, sampleRate: sampleRate)
     let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames)!
     buffer.frameLength = frames
@@ -71,7 +76,7 @@ private let engDaily: CalendarEventContext = {
             Attendee(email: "ali@ovou.com", isSelf: true),
             Attendee(email: "zahra@ovou.com", isSelf: false),
             Attendee(email: "amir.zare@novaan.studio", isSelf: false),
-            Attendee(email: "reza@ovou.com", isSelf: false)
+            Attendee(email: "reza@ovou.com", isSelf: false),
         ]
     )
 }()
@@ -79,11 +84,14 @@ private let engDaily: CalendarEventContext = {
 private let splitTranscript = TranscriptResult(
     engineName: "elevenlabs-scribe-v2",
     utterances: [
-        Utterance(speakerId: "ch1_speaker_1", startTime: 7, endTime: 9, text: "Salam, Zahra. How is everything?", channel: 1),
+        Utterance(
+            speakerId: "ch1_speaker_1", startTime: 7, endTime: 9, text: "Salam, Zahra. How is everything?", channel: 1),
         Utterance(speakerId: "ch1_speaker_0", startTime: 9, endTime: 10, text: "You good?", channel: 1),
         Utterance(speakerId: "ch1_speaker_2", startTime: 370, endTime: 372, text: "This is an old user", channel: 1),
-        Utterance(speakerId: "ch1_speaker_1", startTime: 493, endTime: 495, text: "Zahra, do you mind if you explain-", channel: 1),
-        Utterance(speakerId: "ch1_speaker_2", startTime: 498, endTime: 500, text: "I have two questions.", channel: 1)
+        Utterance(
+            speakerId: "ch1_speaker_1", startTime: 493, endTime: 495, text: "Zahra, do you mind if you explain-",
+            channel: 1),
+        Utterance(speakerId: "ch1_speaker_2", startTime: 498, endTime: 500, text: "I have two questions.", channel: 1),
     ],
     durationSeconds: 1147
 )
@@ -110,7 +118,8 @@ struct SpeakerIdentificationFixTests {
     @Test("Mono mic at the target rate passes through unchanged")
     func monoSameRatePassThrough() {
         let downmixer = MicDownmixer(
-            sourceFormat: AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false)!,
+            sourceFormat: AVAudioFormat(
+                commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false)!,
             targetSampleRate: 48_000
         )
         let buffer = sineBuffer(channels: 1, sampleRate: 48_000, frames: 2048)
@@ -167,11 +176,12 @@ struct SpeakerIdentificationFixTests {
 
     @Test("LLM can give two diarized IDs the same name; they show as one speaker")
     func splitPersonMergesIntoOneGroup() async {
-        let llm = PromptCapturingLLM(response: """
-        {"ch1_speaker_0": {"name": "zahra", "confidence": 0.95, "reason": "Greeted as Zahra"},
-         "ch1_speaker_1": {"name": "amir.zare", "confidence": 0.9, "reason": "Runs the meeting"},
-         "ch1_speaker_2": {"name": "Zahra", "confidence": 0.95, "reason": "Answers 'Zahra, do you mind'"}}
-        """)
+        let llm = PromptCapturingLLM(
+            response: """
+                {"ch1_speaker_0": {"name": "zahra", "confidence": 0.95, "reason": "Greeted as Zahra"},
+                 "ch1_speaker_1": {"name": "amir.zare", "confidence": 0.9, "reason": "Runs the meeting"},
+                 "ch1_speaker_2": {"name": "Zahra", "confidence": 0.95, "reason": "Answers 'Zahra, do you mind'"}}
+                """)
         let result = await SpeakerAttributor().attributeWithDiagnostics(
             transcript: splitTranscript, calendarEvent: engDaily, userDisplayName: "Ali", llm: llm
         )
@@ -213,11 +223,15 @@ struct SpeakerIdentificationFixTests {
     func longTranscriptKeepsEverySpeaker() {
         var utterances: [Utterance] = []
         for i in 0..<2000 {
-            utterances.append(Utterance(speakerId: "ch1_speaker_0", startTime: Double(i), endTime: Double(i) + 1,
-                                        text: String(repeating: "word ", count: 20), channel: 1))
+            utterances.append(
+                Utterance(
+                    speakerId: "ch1_speaker_0", startTime: Double(i), endTime: Double(i) + 1,
+                    text: String(repeating: "word ", count: 20), channel: 1))
         }
-        utterances.append(Utterance(speakerId: "ch1_speaker_9", startTime: 5000, endTime: 5001, text: "late joiner", channel: 1))
-        utterances.append(Utterance(speakerId: "ch0_local", startTime: 5002, endTime: 5003, text: "welcome", channel: 0))
+        utterances.append(
+            Utterance(speakerId: "ch1_speaker_9", startTime: 5000, endTime: 5001, text: "late joiner", channel: 1))
+        utterances.append(
+            Utterance(speakerId: "ch0_local", startTime: 5002, endTime: 5003, text: "welcome", channel: 0))
         let text = SpeakerAttributor.transcriptForPrompt(
             TranscriptResult(engineName: "t", utterances: utterances, durationSeconds: 5003),
             userDisplayName: "Ali"
@@ -239,7 +253,7 @@ struct SpeakerIdentificationFixTests {
             speakerMappings: [
                 SpeakerMapping(speakerId: "ch1_speaker_0", displayName: "zahra", confidence: 1, source: .manual),
                 SpeakerMapping(speakerId: "ch1_speaker_1", displayName: "amir.zare", confidence: 1, source: .manual),
-                SpeakerMapping(speakerId: "ch1_speaker_2", displayName: "Speaker 3", confidence: 0, source: .llm)
+                SpeakerMapping(speakerId: "ch1_speaker_2", displayName: "Speaker 3", confidence: 0, source: .llm),
             ]
         )
         #expect(record.speakerGroups.count == 3)
@@ -264,7 +278,7 @@ struct SpeakerIdentificationFixTests {
             startedAt: Date(),
             speakerMappings: [
                 SpeakerMapping(speakerId: "a", displayName: "zahra", confidence: 0.95, source: .llm),
-                SpeakerMapping(speakerId: "b", displayName: "zahra", confidence: 0.5, source: .llm, reason: "weak")
+                SpeakerMapping(speakerId: "b", displayName: "zahra", confidence: 0.5, source: .llm, reason: "weak"),
             ]
         )
         let group = record.speakerGroups[0]
@@ -311,10 +325,10 @@ struct SpeakerIdentificationFixTests {
     @Test("Records saved before notices/micChannelSilent existed still decode")
     func legacyRecordDecodes() throws {
         let legacy = """
-        {"id":"CA6B40D4-E152-49A8-B48A-1959EBE5B58B","title":"Eng Daily","startedAt":0,"durationSeconds":0,
-         "status":"needsReview","speakerMappings":[],"pinAudio":false,"updatedAt":0,
-         "transcript":{"engineName":"x","utterances":[],"durationSeconds":1}}
-        """
+            {"id":"CA6B40D4-E152-49A8-B48A-1959EBE5B58B","title":"Eng Daily","startedAt":0,"durationSeconds":0,
+             "status":"needsReview","speakerMappings":[],"pinAudio":false,"updatedAt":0,
+             "transcript":{"engineName":"x","utterances":[],"durationSeconds":1}}
+            """
         let record = try JSONDecoder().decode(MeetingRecord.self, from: Data(legacy.utf8))
         #expect(record.notices == nil)
         #expect(record.transcript?.micChannelSilent == nil)
@@ -329,7 +343,7 @@ struct SpeakerIdentificationFixTests {
             startedAt: Date(),
             speakerMappings: [
                 SpeakerMapping(speakerId: "a", displayName: "Lee", confidence: 0.95, source: .llm),
-                SpeakerMapping(speakerId: "b", displayName: "Lee", confidence: 0.95, source: .llm)
+                SpeakerMapping(speakerId: "b", displayName: "Lee", confidence: 0.95, source: .llm),
             ]
         )
         record.renameSpeakerGroup(containing: "b", to: "Jules", onlyThisId: true)
@@ -341,8 +355,9 @@ struct SpeakerIdentificationFixTests {
 
     @Test("R2: one huge utterance cannot push the prompt past the budget")
     func hugeUtteranceStaysInBudget() {
-        let huge = Utterance(speakerId: "ch1_speaker_0", startTime: 0, endTime: 1,
-                             text: String(repeating: "x", count: 70_000), channel: 1)
+        let huge = Utterance(
+            speakerId: "ch1_speaker_0", startTime: 0, endTime: 1,
+            text: String(repeating: "x", count: 70_000), channel: 1)
         let small = Utterance(speakerId: "ch1_speaker_1", startTime: 2, endTime: 3, text: "hello", channel: 1)
         let text = SpeakerAttributor.transcriptForPrompt(
             TranscriptResult(engineName: "t", utterances: [huge, small], durationSeconds: 3),
@@ -365,11 +380,12 @@ struct SpeakerIdentificationFixTests {
 
     @Test("R4: a name off the invite list is never auto-confirmed")
     func offListNameNeedsConfirmation() async {
-        let llm = PromptCapturingLLM(response: """
-        {"ch1_speaker_0": {"name": "Bob", "confidence": 0.99, "reason": "guess"},
-         "ch1_speaker_1": {"name": "amir.zare", "confidence": 0.95, "reason": "runs it"},
-         "ch1_speaker_2": {"name": "ZAHRA@ovou.com", "confidence": 0.95, "reason": "email"}}
-        """)
+        let llm = PromptCapturingLLM(
+            response: """
+                {"ch1_speaker_0": {"name": "Bob", "confidence": 0.99, "reason": "guess"},
+                 "ch1_speaker_1": {"name": "amir.zare", "confidence": 0.95, "reason": "runs it"},
+                 "ch1_speaker_2": {"name": "ZAHRA@ovou.com", "confidence": 0.95, "reason": "email"}}
+                """)
         let result = await SpeakerAttributor().attributeWithDiagnostics(
             transcript: splitTranscript, calendarEvent: engDaily, userDisplayName: "Ali", llm: llm
         )
@@ -397,6 +413,37 @@ struct SpeakerIdentificationFixTests {
         #expect(allChannelZero)
     }
 
+    @Test("Empty meetings produce no speaker group and the first mapping owns the group identity")
+    func speakerGroupIdentity() throws {
+        var record = MeetingRecord(title: "Fixture", startedAt: Date())
+        #expect(record.speakerGroups.isEmpty)
+        let first = SpeakerMapping(speakerId: "b", displayName: "Sam", confidence: 1, source: .manual)
+        let later = SpeakerMapping(speakerId: "a", displayName: "SAM", confidence: 0.4, source: .llm)
+        record.speakerMappings = [first, later]
+        let groups = record.speakerGroups
+        #expect(groups.count == 1)
+        let group = try #require(groups.first)
+        #expect(group.primary == first)
+        #expect(group.id == first.speakerId)
+        #expect(group.displayName == first.displayName)
+        #expect(group.speakerIds == ["b", "a"])
+        #expect(group.confidence == later.confidence)
+        record.speakerMappings = []
+        #expect(record.speakerGroups.isEmpty)
+    }
+
+    @Test("Confidence and reason come from the first weakest mapping, even on a tie")
+    func weakestSpeakerEvidence() {
+        let first = SpeakerMapping(speakerId: "a", displayName: "Sam", confidence: 0.6, source: .llm, reason: "First")
+        let second = SpeakerMapping(speakerId: "b", displayName: "Sam", confidence: 0.6, source: .llm, reason: "Second")
+        let single = SpeakerGroup(mappings: [first])
+        #expect(single.confidence == 0.6)
+        #expect(single.reason == "First")
+        let tied = SpeakerGroup(mappings: [first, second])
+        #expect(tied.confidence == 0.6)
+        #expect(tied.reason == "First")
+    }
+
     // MARK: Gemini review fixes
 
     @Test("G2: one person prints one spelling everywhere, and a merge adopts the existing spelling")
@@ -407,10 +454,12 @@ struct SpeakerIdentificationFixTests {
             speakerMappings: [
                 SpeakerMapping(speakerId: "ch1_speaker_0", displayName: "zahra", confidence: 0.95, source: .llm),
                 SpeakerMapping(speakerId: "ch1_speaker_2", displayName: "Zahra", confidence: 0.95, source: .llm),
-                SpeakerMapping(speakerId: "ch1_speaker_3", displayName: "Speaker 3", confidence: 0, source: .llm)
+                SpeakerMapping(speakerId: "ch1_speaker_3", displayName: "Speaker 3", confidence: 0, source: .llm),
             ]
         )
         #expect(record.resolvedSpeakerName(for: "ch1_speaker_2") == "zahra")
+        #expect(record.resolvedSpeakerName(for: "ch1_speaker_3") == "Speaker 3")
+        #expect(record.resolvedSpeakerName(for: "missing") == "missing")
         record.renameSpeakerGroup(containing: "ch1_speaker_3", to: "ZAHRA")
         #expect(record.speakerMappings[2].displayName == "zahra")
         #expect(record.speakerGroups.count == 1)
@@ -423,7 +472,7 @@ struct SpeakerIdentificationFixTests {
             startedAt: Date(),
             speakerMappings: [
                 SpeakerMapping(speakerId: "ch0_local", displayName: "Ali", confidence: 1, source: .deterministic),
-                SpeakerMapping(speakerId: "ch1_speaker_0", displayName: "Ali", confidence: 0.4, source: .llm)
+                SpeakerMapping(speakerId: "ch1_speaker_0", displayName: "Ali", confidence: 0.4, source: .llm),
             ]
         )
         #expect(record.speakerGroups.count == 2)
@@ -440,8 +489,10 @@ struct SpeakerIdentificationFixTests {
             title: "x",
             startedAt: Date(),
             speakerMappings: [
-                SpeakerMapping(speakerId: "a", displayName: "Zahra", confidence: 0.95, source: .llm, reason: "Greeted as Zahra"),
-                SpeakerMapping(speakerId: "b", displayName: "Zahra", confidence: 0.5, source: .llm, reason: "Uncertain match")
+                SpeakerMapping(
+                    speakerId: "a", displayName: "Zahra", confidence: 0.95, source: .llm, reason: "Greeted as Zahra"),
+                SpeakerMapping(
+                    speakerId: "b", displayName: "Zahra", confidence: 0.5, source: .llm, reason: "Uncertain match"),
             ]
         )
         #expect(record.speakerGroups[0].reason == "Uncertain match")
@@ -483,11 +534,12 @@ struct SpeakerIdentificationFixTests {
 
     @Test("RR3: name and email spellings of one invitee become the same name")
     func inviteeSpellingsCanonicalized() async {
-        let llm = PromptCapturingLLM(response: """
-        {"ch1_speaker_0": {"name": "zahra", "confidence": 0.95, "reason": "a"},
-         "ch1_speaker_1": {"name": "amir.zare@novaan.studio", "confidence": 0.95, "reason": "b"},
-         "ch1_speaker_2": {"name": "ZAHRA@ovou.com", "confidence": 0.95, "reason": "c"}}
-        """)
+        let llm = PromptCapturingLLM(
+            response: """
+                {"ch1_speaker_0": {"name": "zahra", "confidence": 0.95, "reason": "a"},
+                 "ch1_speaker_1": {"name": "amir.zare@novaan.studio", "confidence": 0.95, "reason": "b"},
+                 "ch1_speaker_2": {"name": "ZAHRA@ovou.com", "confidence": 0.95, "reason": "c"}}
+                """)
         let result = await SpeakerAttributor().attributeWithDiagnostics(
             transcript: splitTranscript, calendarEvent: engDaily, userDisplayName: "Ali", llm: llm
         )
@@ -499,11 +551,12 @@ struct SpeakerIdentificationFixTests {
 
     @Test("RR4: 'Unknown' or zero-confidence answers are not guesses")
     func abstentionIsNotAGuess() async {
-        let llm = PromptCapturingLLM(response: """
-        {"ch1_speaker_0": {"name": "Unknown", "confidence": 0.3, "reason": "?"},
-         "ch1_speaker_1": {"name": "zahra", "confidence": 0.0, "reason": "?"},
-         "ch1_speaker_2": {"name": "unsure", "confidence": 0.2, "reason": "?"}}
-        """)
+        let llm = PromptCapturingLLM(
+            response: """
+                {"ch1_speaker_0": {"name": "Unknown", "confidence": 0.3, "reason": "?"},
+                 "ch1_speaker_1": {"name": "zahra", "confidence": 0.0, "reason": "?"},
+                 "ch1_speaker_2": {"name": "unsure", "confidence": 0.2, "reason": "?"}}
+                """)
         let result = await SpeakerAttributor().attributeWithDiagnostics(
             transcript: splitTranscript, calendarEvent: engDaily, userDisplayName: "Ali", llm: llm
         )
@@ -518,8 +571,9 @@ struct SpeakerIdentificationFixTests {
             title: "x",
             startedAt: Date(),
             speakerMappings: [
-                SpeakerMapping(speakerId: "a", displayName: "Lee", confidence: 0.97, source: .llm, reason: "Greeted as Lee"),
-                SpeakerMapping(speakerId: "b", displayName: "Lee", confidence: 0.4, source: .llm)
+                SpeakerMapping(
+                    speakerId: "a", displayName: "Lee", confidence: 0.97, source: .llm, reason: "Greeted as Lee"),
+                SpeakerMapping(speakerId: "b", displayName: "Lee", confidence: 0.4, source: .llm),
             ]
         )
         #expect(record.speakerGroups[0].reason == nil)
@@ -527,11 +581,16 @@ struct SpeakerIdentificationFixTests {
 
     @Test("RR7: one oversized opening line does not hide later short lines")
     func oversizedLineIsSkipped() {
-        var utterances = [Utterance(speakerId: "ch1_speaker_0", startTime: 0, endTime: 1,
-                                    text: String(repeating: "x", count: 60_001), channel: 1)]
+        var utterances = [
+            Utterance(
+                speakerId: "ch1_speaker_0", startTime: 0, endTime: 1,
+                text: String(repeating: "x", count: 60_001), channel: 1)
+        ]
         for i in 1...9 {
-            utterances.append(Utterance(speakerId: "ch1_speaker_1", startTime: Double(i), endTime: Double(i),
-                                        text: i == 9 ? "I'm Jules, by the way" : "ok \(i)", channel: 1))
+            utterances.append(
+                Utterance(
+                    speakerId: "ch1_speaker_1", startTime: Double(i), endTime: Double(i),
+                    text: i == 9 ? "I'm Jules, by the way" : "ok \(i)", channel: 1))
         }
         let text = SpeakerAttributor.transcriptForPrompt(
             TranscriptResult(engineName: "t", utterances: utterances, durationSeconds: 10),
@@ -546,4 +605,3 @@ struct SpeakerIdentificationFixTests {
         #expect(AudioCaptureError.micFormatUnavailable.errorDescription?.contains("0 Hz") == true)
     }
 }
-

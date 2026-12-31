@@ -70,12 +70,16 @@ public struct MarkdownExporter: Sendable {
         // 2. Update summary block if meeting has a summary
         if let summary = meeting.summaryMarkdown?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
             let block = renderSummaryBlock(summary)
-            text = spliceBlock(in: text, startMarker: Self.summaryStart, endMarker: Self.summaryEnd, replacement: block, insertBeforeMarker: Self.transcriptStart)
+            text = spliceBlock(
+                in: text, startMarker: Self.summaryStart, endMarker: Self.summaryEnd, replacement: block,
+                insertBeforeMarker: Self.transcriptStart)
         }
 
         // 3. Update transcript block (preserving all surrounding notes)
         let transcriptBlock = renderTranscriptBlock(meeting: meeting)
-        text = spliceBlock(in: text, startMarker: Self.transcriptStart, endMarker: Self.transcriptEnd, replacement: transcriptBlock, insertBeforeMarker: nil)
+        text = spliceBlock(
+            in: text, startMarker: Self.transcriptStart, endMarker: Self.transcriptEnd, replacement: transcriptBlock,
+            insertBeforeMarker: nil)
 
         if !text.hasSuffix("\n") {
             text.append("\n")
@@ -230,7 +234,8 @@ public struct MarkdownExporter: Sendable {
         insertBeforeMarker: String?
     ) -> String {
         if let startRange = text.range(of: startMarker),
-           let endRange = text.range(of: endMarker, range: startRange.upperBound..<text.endIndex) {
+            let endRange = text.range(of: endMarker, range: startRange.upperBound..<text.endIndex)
+        {
             var copy = text
             copy.replaceSubrange(startRange.lowerBound..<endRange.upperBound, with: replacement)
             return copy
@@ -248,7 +253,8 @@ public struct MarkdownExporter: Sendable {
     }
 
     private func yamlQuote(_ value: String) -> String {
-        let escaped = value
+        let escaped =
+            value
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
             .replacingOccurrences(of: "\n", with: " ")
@@ -256,18 +262,11 @@ public struct MarkdownExporter: Sendable {
     }
 
     public func formatTimestamp(_ seconds: TimeInterval) -> String {
-        let total = max(0, Int(seconds.rounded(.down)))
-        let h = total / 3600
-        let m = (total % 3600) / 60
-        let s = total % 60
-        if h > 0 {
-            return String(format: "%02d:%02d:%02d", h, m, s)
-        }
-        return String(format: "%02d:%02d", m, s)
+        MeetingTime.timestamp.label(seconds)
     }
 
     private func formatDuration(_ seconds: TimeInterval) -> String {
-        let totalMinutes = max(0, Int((seconds / 60.0).rounded()))
+        let totalMinutes = MeetingTime.roundedMinutes(seconds)
         if totalMinutes >= 60 {
             return "\(totalMinutes / 60)h \(totalMinutes % 60)m"
         }

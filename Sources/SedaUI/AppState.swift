@@ -1,8 +1,26 @@
 import AppKit
 import Foundation
-import Observation
 import OSLog
+import Observation
 import SedaCore
+
+@MainActor
+protocol MeetingNoteWorkspace {
+    func urlForApplication(toOpen url: URL) -> URL?
+    func open(_ url: URL) -> Bool
+    func activateFileViewerSelecting(_ urls: [URL])
+}
+
+extension NSWorkspace: MeetingNoteWorkspace {}
+
+@MainActor
+protocol WindowApplication {
+    var windows: [NSWindow] { get }
+    @discardableResult func setActivationPolicy(_ policy: NSApplication.ActivationPolicy) -> Bool
+    func activate(ignoringOtherApps flag: Bool)
+}
+
+extension NSApplication: WindowApplication {}
 
 @MainActor
 @Observable
@@ -25,7 +43,7 @@ public final class AppState {
     public func togglePause() async {
         guard isRecording, let id = activeMeetingRecord?.id else { return }
         let pause = !isPaused
-        if !isDemoMode { await audioEngine.setPaused(pause) }
+        if !isDemoMode { await audioEngine.setPaused(pause, recordingID: id) }
         guard isRecording, activeMeetingRecord?.id == id else { return }
         if pause {
             pausedAt = Date()
@@ -41,7 +59,22 @@ public final class AppState {
     public var activeMeetingTitle: String?
     public var activeMeetingRecord: MeetingRecord?
     public var levelSnapshot: AudioLevelSnapshot = AudioLevelSnapshot()
-    public var adHocPromptBundleId: String?
+    // Two successive calls can use the same app. Each prompt needs its own identity.
+    private struct AdHocPrompt {
+        let bundleId: String
+        let id: String
+
+        init(bundleId: String) {
+            self.bundleId = bundleId
+            id = UUID().uuidString
+        }
+    }
+    private var adHocPrompt: AdHocPrompt?
+    var adHocPromptID: String? { adHocPrompt?.id }
+    public var adHocPromptBundleId: String? {
+        get { adHocPrompt?.bundleId }
+        set { adHocPrompt = newValue.map(AdHocPrompt.init) }
+    }
     let meetingReminder = MeetingReminder()
     public var scheduledPromptEvent: CalendarEventContext? {
         didSet {
@@ -57,19 +90,23 @@ public final class AppState {
     private let store: MeetingStore
     private let audioEngine: any AudioCapturing
     private let oauthClient: GoogleOAuthClient
-    private let calendarService: GoogleCalendarService
-    private let callMonitor: CallAudioMonitor
+    private let calendarService: any CalendarEventsProviding
+    private let callMonitor: any CallAudioMonitoring
     private let detector: MeetingDetector
     private let pipeline: MeetingPipeline
     private let recordingIndicator: any RecordingIndicatorPresenting
     private let automationLauncher: any MeetingAutomationLaunching
 
     private let stagingDirURL: URL
-    private var monitorTask: Task<Void, Never>?
-    private var calendarTask: Task<Void, Never>?
-    private var levelTask: Task<Void, Never>?
+    @ObservationIgnored private var monitorTask: Task<Void, Never>?
+    @ObservationIgnored private var calendarTask: Task<Void, Never>?
+    @ObservationIgnored private var levelTask: Task<Void, Never>?
     private var changingCapture = false
     private static let log = Logger(subsystem: "com.aliirani.seda", category: "Recording")
+
+    static func providerFactory(secrets: any SecretStore) -> @Sendable (SedaConfig) throws -> LLMProvider? {
+        { config in try LLMProviderFactory.make(settings: config.llm, secrets: secrets) }
+    }
 
     public convenience init(isDemoMode: Bool = false) {
         let secrets = FileSecretStore()
@@ -80,9 +117,7 @@ public final class AppState {
         let pipeline = MeetingPipeline(
             store: store,
             sttProvider: stt,
-            llmProviderFactory: { cfg in
-                try LLMProviderFactory.make(settings: cfg.llm, secrets: secrets)
-            }
+            llmProviderFactory: Self.providerFactory(secrets: secrets)
         )
         self.init(
             isDemoMode: isDemoMode,
@@ -109,8 +144,8 @@ public final class AppState {
         store: MeetingStore,
         audioEngine: any AudioCapturing,
         oauthClient: GoogleOAuthClient,
-        calendarService: GoogleCalendarService,
-        callMonitor: CallAudioMonitor,
+        calendarService: any CalendarEventsProviding,
+        callMonitor: any CallAudioMonitoring,
         detector: MeetingDetector,
         pipeline: MeetingPipeline,
         stagingDirectory: URL,
@@ -152,7 +187,7 @@ public final class AppState {
                 audioRetentionMode: .nextToTranscript,
                 googleAccounts: [
                     GoogleAccountConfig(email: "ali@ovou.com", displayName: "OVOU"),
-                    GoogleAccountConfig(email: "aliirani74@gmail.com", displayName: "Personal")
+                    GoogleAccountConfig(email: "aliirani74@gmail.com", displayName: "Personal"),
                 ]
             )
         } else if autoBootstrap {
@@ -165,9 +200,10 @@ public final class AppState {
         return meetings.first { $0.id == id }
     }
 
-    var nextUpcomingEvent: CalendarEventContext? {
-        let now = Date()
-        return upcomingEvents.first { $0.endDate > now }
+    var nextUpcomingEvent: CalendarEventContext? { nextUpcomingEvent(at: Date()) }
+
+    func nextUpcomingEvent(at now: Date) -> CalendarEventContext? {
+        upcomingEvents.first { $0.endDate > now }
     }
 
     func bootstrap() async {
@@ -231,7 +267,9 @@ public final class AppState {
         Task {
             do {
                 let account = try await oauthClient.signInInteractively(clientId: clientId, clientSecret: clientSecret)
-                if let idx = config.googleAccounts.firstIndex(where: { $0.email.caseInsensitiveCompare(account.email) == .orderedSame }) {
+                if let idx = config.googleAccounts.firstIndex(where: {
+                    $0.email.caseInsensitiveCompare(account.email) == .orderedSame
+                }) {
                     config.googleAccounts[idx].needsReauth = false
                 } else {
                     config.googleAccounts.append(account)
@@ -244,10 +282,28 @@ public final class AppState {
         }
     }
 
+    private var calendarRefresh = UUID()
+    private var disconnectedCalendars: Set<String> = []
+
     func disconnectGoogleAccount(_ account: GoogleAccountConfig) {
+        // A queued Disconnect can outlive the row that requested it.
+        guard config.googleAccounts.contains(account) else { return }
+        calendarRefresh = UUID()
+        disconnectedCalendars.insert(account.id)
+        upcomingEvents.removeAll { $0.accountEmail.lowercased() == account.id }
+        if scheduledPromptEvent?.accountEmail.lowercased() == account.id { scheduledPromptEvent = nil }
+        meetingReminder.dismiss(forAccount: account.id)
         config.googleAccounts.removeAll { $0.id == account.id }
         saveSecret("", for: .googleRefreshToken(accountEmail: account.email))
         saveConfig()
+
+        // The invalidated fetch also covered the remaining calendars. Replace it
+        // unless another refresh or disconnect has already superseded this one.
+        guard !config.googleAccounts.isEmpty else { return }
+        Task { [calendarRefresh] in
+            guard self.calendarRefresh == calendarRefresh else { return }
+            await refreshCalendarEvents()
+        }
     }
 
     public func startManualRecording(event: CalendarEventContext? = nil) {
@@ -274,16 +330,18 @@ public final class AppState {
             return
         }
         // Pin the recording now: the stop is async, and a new recording may start before it runs.
-        let recordingId = activeMeetingRecord?.id
-        Task {
-            guard activeMeetingRecord?.id == recordingId, !changingCapture else { return }
-            // A tick between manualStop and clearing the UI could silently consume the next prompt.
-            changingCapture = true
-            Self.log.notice("Stop requested by user")
-            await detector.manualStop()
-            changingCapture = false
-            await endCaptureAndProcess(expectedRecordingId: recordingId)
-        }
+        guard let id = activeMeetingRecord?.id else { return }
+        Task { await stopCapture(recordingId: id) }
+    }
+
+    func stopCapture(recordingId: UUID) async {
+        guard activeMeetingRecord?.id == recordingId, !changingCapture else { return }
+        // A tick between manualStop and clearing the UI could silently consume the next prompt.
+        changingCapture = true
+        Self.log.notice("Stop requested by user")
+        await detector.manualStop()
+        changingCapture = false
+        await endCaptureAndProcess(expectedRecordingId: recordingId)
     }
 
     /// "Start recording" on the meeting-starting prompt. `eventId` comes from a notification banner:
@@ -325,12 +383,29 @@ public final class AppState {
         }
     }
 
-    public func renameSpeaker(meetingId: UUID, speakerId: String, newName: String, onlyThisId: Bool = false) {
+    private(set) var speakerEditMessages: [UUID: String] = [:]
+
+    func reportSpeakerEdit(_ id: UUID, message: String = "Speakers changed. Review the updated list and try again.") {
+        speakerEditMessages[id] = message
+        statusBannerMessage = message
+    }
+
+    private func clearSpeakerEdit(_ id: UUID) {
+        if let message = speakerEditMessages.removeValue(forKey: id), statusBannerMessage == message {
+            statusBannerMessage = nil
+        }
+    }
+
+    public func renameSpeaker(
+        meetingId: UUID, speakerId: String, newName: String, onlyThisId: Bool = false,
+        expectedGroup: MeetingRecord.SpeakerEditTarget? = nil
+    ) {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
         if isDemoMode {
             if let idx = meetings.firstIndex(where: { $0.id == meetingId }) {
+                clearSpeakerEdit(meetingId)
                 meetings[idx].renameSpeakerGroup(containing: speakerId, to: trimmed, onlyThisId: onlyThisId)
             }
             return
@@ -340,12 +415,23 @@ public final class AppState {
         Task {
             do {
                 if let updated = try await pipeline.renameSpeaker(
-                    meetingId: meetingId, speakerId: speakerId, newName: trimmed, onlyThisId: onlyThisId, config: cfg
+                    meetingId: meetingId, speakerId: speakerId, newName: trimmed, onlyThisId: onlyThisId,
+                    expectedGroup: expectedGroup, config: cfg
                 ) {
                     replaceMeetingInList(updated)
+                    clearSpeakerEdit(meetingId)
                 }
+            } catch let stale as MeetingStore.StaleSpeakerEdit {
+                replaceMeetingInList(stale.current)
+                reportSpeakerEdit(meetingId)
+            } catch let failure as MeetingPipeline.SpeakerNoteExportError {
+                Self.log.error(
+                    "Speaker note export failed: \(failure.underlying.localizedDescription, privacy: .private)")
+                replaceMeetingInList(failure.saved)
+                reportSpeakerEdit(
+                    meetingId, message: "Name saved, but the note could not be updated. Save the name again to retry.")
             } catch {
-                statusBannerMessage = "Rename failed: \(error.localizedDescription)"
+                reportSpeakerEdit(meetingId, message: "Rename failed: \(error.localizedDescription)")
             }
         }
     }
@@ -360,35 +446,33 @@ public final class AppState {
             do {
                 let updated = try await pipeline.retranscribe(meetingId: meetingId, config: cfg)
                 replaceMeetingInList(updated)
+                clearSpeakerEdit(meetingId)
             } catch {
                 statusBannerMessage = "Re-transcribe failed: \(error.localizedDescription)"
             }
         }
     }
 
-    func openInObsidian(_ meeting: MeetingRecord) {
-        guard let mdPath = meeting.markdownPath else { return }
-        // Strictly percent-encode `/`, spaces, and Persian characters for `obsidian://open?path=...`
-        var allowed = CharacterSet.alphanumerics
-        allowed.insert(charactersIn: "-._~")
-        if let encoded = mdPath.addingPercentEncoding(withAllowedCharacters: allowed),
-           let url = URL(string: "obsidian://open?path=\(encoded)"),
-           NSWorkspace.shared.urlForApplication(toOpen: url) != nil {
-            NSWorkspace.shared.open(url)
+    func openInObsidian(_ meeting: MeetingRecord, workspace: any MeetingNoteWorkspace = NSWorkspace.shared) {
+        guard let path = meeting.markdownPath else { return }
+        if let url = Self.obsidianOpenURL(for: path), workspace.urlForApplication(toOpen: url) != nil {
+            _ = workspace.open(url)
             return
         }
-        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: mdPath)])
+        workspace.activateFileViewerSelecting([URL(fileURLWithPath: path)])
     }
 
+    @ObservationIgnored lazy var windowApplication: any WindowApplication = NSApplication.shared
+
     public func activateAppForWindow() {
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
+        windowApplication.setActivationPolicy(.regular)
+        windowApplication.activate(ignoringOtherApps: true)
     }
 
     func restoreAccessoryPolicyIfNoWindows() {
-        let visibleTitled = NSApp.windows.filter { $0.isVisible && !$0.title.isEmpty && $0.level == .normal }
-        if visibleTitled.isEmpty {
-            NSApp.setActivationPolicy(.accessory)
+        let hasWindow = windowApplication.windows.contains { $0.isVisible && !$0.title.isEmpty && $0.level == .normal }
+        if !hasWindow {
+            windowApplication.setActivationPolicy(.accessory)
         }
     }
 
@@ -400,10 +484,9 @@ public final class AppState {
     static func obsidianOpenURL(for markdownPath: String) -> URL? {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
-        guard let encoded = markdownPath.addingPercentEncoding(withAllowedCharacters: allowed) else {
-            return nil
+        return markdownPath.addingPercentEncoding(withAllowedCharacters: allowed).flatMap {
+            URL(string: "obsidian://open?path=\($0)")
         }
-        return URL(string: "obsidian://open?path=\(encoded)")
     }
 
     enum CaptureSource { case manual, adHocPrompt, autoStart }
@@ -418,7 +501,7 @@ public final class AppState {
         switch source {
         case .manual: await detector.manualStart(title: title, event: event)
         case .adHocPrompt: await detector.acceptAdHocRecording(title: title)
-        case .autoStart: break // tick already moved the detector to recording
+        case .autoStart: break  // tick already moved the detector to recording
         }
         let stagingDir = stagingDirURL
         var record = MeetingRecord(title: title, startedAt: Date(), status: .recording, calendarEvent: event)
@@ -428,7 +511,7 @@ public final class AppState {
         do {
             // Persist the .recording metadata to disk immediately so crash recovery knows its title & calendar
             try await store.save(record)
-            try await audioEngine.startRecording(to: tempAudioURL)
+            try await audioEngine.startRecording(to: tempAudioURL, recordingID: record.id)
             Self.log.notice("Audio capture started")
             isRecording = true
             activeMeetingTitle = title
@@ -486,8 +569,10 @@ public final class AppState {
 
     private func process(_ meeting: MeetingRecord, audioURL: URL, config: SedaConfig) async {
         do {
-            let processed = try await pipeline.processCompletedRecording(meeting: meeting, recordedAudioURL: audioURL, config: config)
+            let processed = try await pipeline.processCompletedRecording(
+                meeting: meeting, recordedAudioURL: audioURL, config: config)
             replaceMeetingInList(processed)
+            clearSpeakerEdit(processed.id)
             await runMeetingAutomation(for: processed)
         } catch {
             var record = meeting
@@ -535,7 +620,8 @@ public final class AppState {
     /// Fires the "meeting is over" suggestion once per recording, when the event's end time passes.
     func checkScheduledEnd(now: Date) {
         guard isRecording, !scheduledEndPassed,
-              let event = activeMeetingRecord?.calendarEvent, now >= event.endDate else { return }
+            let event = activeMeetingRecord?.calendarEvent, now >= event.endDate
+        else { return }
         // Started inside the grace window after the end: "over" from the first second would only nag.
         if let started = captureStartedAt, started >= event.endDate { return }
         scheduledEndPassed = true
@@ -607,28 +693,49 @@ public final class AppState {
         replaceMeetingInList(record)
     }
 
+    deinit {
+        calendarTask?.cancel()
+        monitorTask?.cancel()
+        levelTask?.cancel()
+    }
+
+    // Hold the state only during a refresh, never across the polling interval.
     private func startBackgroundLoops() {
         calendarTask?.cancel()
-        calendarTask = Task {
+        calendarTask = Task { [weak self] in
             while !Task.isCancelled {
-                await refreshCalendarEvents()
-                try? await Task.sleep(nanoseconds: 120_000_000_000) // 2 minutes
+                await self?.refreshCalendarEvents()
+                try? await Task.sleep(nanoseconds: 120_000_000_000)  // 2 minutes
             }
         }
 
         monitorTask?.cancel()
-        monitorTask = Task {
+        monitorTask = Task { [weak self, callMonitor] in
             while !Task.isCancelled {
-                await pollCalls(now: Date(), activeProcesses: callMonitor.activeCallProcesses())
-                try? await Task.sleep(nanoseconds: 1_000_000_000) // 1 second
+                await self?.pollCalls(now: Date(), activeProcesses: callMonitor.activeCallProcesses())
+                try? await Task.sleep(nanoseconds: 1_000_000_000)  // 1 second
             }
         }
     }
 
+    private var pollingCalls = false
+
     func pollCalls(now: Date, activeProcesses: [ActiveCallProcess]) async {
-        guard !changingCapture else { return }
+        await pollCalls { disconnected in
+            await detector.tick(
+                now: now, activeProcesses: activeProcesses, calendarEvents: upcomingEvents, config: config,
+                disconnectedAccounts: disconnected)
+        }
+    }
+
+    func pollCalls(tick: (Set<String>) async -> [MeetingDetectorAction]) async {
+        guard !changingCapture, !pollingCalls else { return }
+        pollingCalls = true
+        defer { pollingCalls = false }
         let recordingId = activeMeetingRecord?.id
-        let actions = await detector.tick(now: now, activeProcesses: activeProcesses, calendarEvents: upcomingEvents, config: config)
+        let disconnected = disconnectedCalendars
+        disconnectedCalendars.removeAll()
+        let actions = await tick(disconnected)
         guard !changingCapture, recordingId == activeMeetingRecord?.id else { return }
         for action in actions {
             await handleDetectorAction(action)
@@ -638,9 +745,15 @@ public final class AppState {
     func handleDetectorAction(_ action: MeetingDetectorAction) async {
         switch action {
         case .startScheduledRecording(let event):
+            // A disconnect can run while the detector is computing this tick.
+            guard !disconnectedCalendars.contains(event.accountEmail.lowercased()) else {
+                await detector.cancelPendingStart(for: event)
+                return
+            }
             clearRecordingPrompts()
             await beginCapture(title: event.title, event: event, source: .autoStart)
         case .promptScheduledRecording(let event):
+            guard !disconnectedCalendars.contains(event.accountEmail.lowercased()) else { return }
             Self.log.notice("Showing scheduled recording prompt")
             adHocPromptBundleId = nil
             scheduledPromptEvent = event
@@ -648,8 +761,7 @@ public final class AppState {
         case .promptAdHocCall(let bundleId):
             Self.log.notice("Posting ad-hoc recording prompt")
             scheduledPromptEvent = nil
-            adHocPromptBundleId = bundleId
-            postAdHocNotificationIfBundled(bundleId: bundleId)
+            SedaNotifications.post(beginAdHocPrompt(bundleId: bundleId))
         case .expireScheduledPrompt:
             guard let event = scheduledPromptEvent else { return }
             scheduledPromptEvent = nil
@@ -657,7 +769,8 @@ public final class AppState {
         case .clearPrompt:
             clearRecordingPrompts()
         case .stopRecording:
-            Self.log.notice("Auto-stop after \(self.config.hangupSilenceTimeoutSeconds) seconds without a detected call mic")
+            Self.log.notice(
+                "Auto-stop after \(self.config.hangupSilenceTimeoutSeconds) seconds without a detected call mic")
             await endCaptureAndProcess(processInBackground: true)
         }
     }
@@ -675,16 +788,24 @@ public final class AppState {
 
     func refreshCalendarEvents() async {
         guard !config.googleAccounts.isEmpty else { return }
+        let revision = UUID()
+        calendarRefresh = revision
         let now = Date()
         do {
-            upcomingEvents = try await calendarService.fetchEvents(
+            let events = try await calendarService.fetchEvents(
                 from: now.addingTimeInterval(-3600),
                 to: now.addingTimeInterval(43_200),
                 config: config
             )
+            guard calendarRefresh == revision else { return }
+            upcomingEvents = events
         } catch let err as GoogleOAuthError {
+            guard calendarRefresh == revision else { return }
             if case .invalidGrant(let email) = err,
-               let idx = config.googleAccounts.firstIndex(where: { $0.email.caseInsensitiveCompare(email) == .orderedSame }) {
+                let idx = config.googleAccounts.firstIndex(where: {
+                    $0.email.caseInsensitiveCompare(email) == .orderedSame
+                })
+            {
                 config.googleAccounts[idx].needsReauth = true
                 saveConfig()
             }
@@ -703,17 +824,21 @@ public final class AppState {
     }
 
     private func configureNotificationsIfBundled() {
+        SedaNotifications.currentAdHocPromptID = { [weak self] in self?.adHocPromptID }
         SedaNotifications.onRecordingPromptAnswered = { [weak self] answer in self?.handlePromptAnswer(answer) }
         SedaNotifications.configure()
     }
 
-    private func postAdHocNotificationIfBundled(bundleId: String) {
-        SedaNotifications.post(
+    func beginAdHocPrompt(bundleId: String) -> SedaNotifications.RequestBuilder {
+        let prompt = AdHocPrompt(bundleId: bundleId)
+        adHocPrompt = prompt
+        return SedaNotifications.requestBuilder(
             identifier: "seda-adhoc",
             title: "Call detected",
             body: "Start recording this ad-hoc call in Seda? (\(bundleId))",
             categoryIdentifier: SedaNotifications.adHocCallCategory,
-            stillRelevant: { [weak self] in self?.adHocPromptBundleId == bundleId }
+            eventId: prompt.id,
+            stillRelevant: { [weak self] in self?.adHocPromptID == prompt.id }
         )
     }
 }

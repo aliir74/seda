@@ -32,12 +32,10 @@ Build on the same Mac with the same signing identity. You may have to approve ac
 
 ```bash
 # Run unit + UI tests (works with CommandLineTools, no full Xcode needed)
-swift test --disable-xctest --enable-swift-testing
+swift test --disable-xctest --enable-swift-testing --no-parallel
 
-# Run full CI gates locally (type coverage >= 99%, Swift 6 warnings-as-errors, llvm-cov coverage gate)
-python3 scripts/check-type-coverage.py
-swift build -Xswiftc -warnings-as-errors
-./scripts/check-coverage.sh
+# Run local checks on macOS with Xcode (Swift 6.1 or later) and Python 3.9+
+bash .github/check.sh
 
 # Build Seda.app bundle (debug builds use bundle ID com.aliirani.seda.dev;
 # BUILD_CONFIG=release builds the real com.aliirani.seda app)
@@ -47,9 +45,13 @@ swift build -Xswiftc -warnings-as-errors
 open -n .build/Seda.app --args --demo
 ```
 
+The local check runs Swift formatting, the 99% declaration heuristic, theme and microphone source checks, coverage gate tests, a release build with warnings as errors, and the Swift suite. Keychain tests use in-memory operations. The app renders demo previews in a temporary home. Bundle signing runs separately.
+
+Every tracked Swift file in `Sources` must reach 100% of LLVM lines, functions and regions. Missing files and empty metrics fail. Swift does not emit branch counters. The gate checks branches if present.
+
 ## GitHub Branch Protection Ruleset
 
-[ci.yml](.github/workflows/ci.yml) enforces both `Type Coverage (>= 99%)` and `Unit + UI Test Coverage` on every PR and push to `main`. Once pushed to GitHub, apply the matching branch ruleset on `main`:
+[ci.yml](.github/workflows/ci.yml) runs `Type Coverage (>= 99%)`, `Unit + UI Test Coverage` and `quality` on every PR and push to `main`. Once pushed to GitHub, apply the matching branch ruleset on `main`:
 
 ```bash
 ./scripts/setup-github-rules.sh <owner/repo>

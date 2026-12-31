@@ -5,23 +5,72 @@ public struct ReviewWindowView: View {
     @Bindable var appState: AppState
     @State private var searchText: String = ""
     @State private var audioPlayer = AudioPlayerController()
-    @State private var editingSpeaker: SpeakerMapping?
-    @State private var customSpeakerName: String = ""
-    /// nil renames every ID in the chip's group; an ID renames only that part (splits a wrong merge).
-    @State private var renameScopeId: String?
+    @State private var rename = SpeakerRename()
     @State private var showSummary: Bool = true
 
     public init(appState: AppState, initialSearchText: String = "") {
+        self.init(appState: appState, initialSearchText: initialSearchText, showSummary: true)
+    }
+
+    init(appState: AppState, initialSearchText: String, showSummary: Bool) {
+        _showSummary = State(initialValue: showSummary)
         self.appState = appState
         _searchText = State(initialValue: initialSearchText)
     }
 
-    private var filteredMeetings: [MeetingRecord] {
+    // Resolve the row again at click time. The exporter can move files while
+    // the Inspector is open, and a queued action may outlive the selection.
+    @MainActor struct Actions {
+        let state: AppState
+        let id: UUID
+
+        private var current: MeetingRecord? {
+            guard let meeting = state.selectedMeeting, meeting.id == id else { return nil }
+            return meeting
+        }
+
+        func select() {
+            guard state.meetings.contains(where: { $0.id == id }) else { return }
+            state.selectedMeetingId = id
+        }
+
+        func openNote(workspace: any MeetingNoteWorkspace = NSWorkspace.shared) -> () -> Void {
+            {
+                guard let meeting = current, meeting.markdownPath != nil else { return }
+                state.openInObsidian(meeting, workspace: workspace)
+            }
+        }
+
+        func retranscribe(using start: @escaping (UUID) -> Void) -> () -> Void {
+            {
+                guard !state.isDemoMode, current?.audioPath != nil else { return }
+                start(id)
+            }
+        }
+
+        func rename(_ speaker: String, editor: Binding<SpeakerRename>) -> () -> Void {
+            {
+                guard let meeting = current,
+                    let mapping = meeting.speakerMappings.first(where: { $0.speakerId == speaker })
+                else { return }
+                editor.wrappedValue = SpeakerRename(meeting: meeting, mapping: mapping)
+            }
+        }
+
+        func toggleSummary(_ visible: Binding<Bool>) -> () -> Void {
+            {
+                guard current?.summaryMarkdown?.isEmpty == false else { return }
+                withAnimation(.easeInOut(duration: 0.16)) { visible.wrappedValue.toggle() }
+            }
+        }
+    }
+
+    static func filter(_ meetings: [MeetingRecord], searchText: String) -> [MeetingRecord] {
         guard !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return appState.meetings
+            return meetings
         }
         let q = searchText.lowercased()
-        return appState.meetings.filter { m in
+        return meetings.filter { m in
             m.title.lowercased().contains(q)
                 || (m.calendarEvent?.calendarName.lowercased().contains(q) ?? false)
                 || m.resolvedSpeakerNames.contains { $0.lowercased().contains(q) }
@@ -38,6 +87,9 @@ public struct ReviewWindowView: View {
         }
         .background(SedaTheme.windowBackground)
         .frame(minWidth: 820, minHeight: 560)
+        .onChange(of: appState.selectedMeeting?.id) { _, _ in
+            rename = SpeakerRename()
+        }
         .onDisappear {
             audioPlayer.stop()
             appState.restoreAccessoryPolicyIfNoWindows()
@@ -88,11 +140,9 @@ public struct ReviewWindowView: View {
 
             ScrollView {
                 LazyVStack(spacing: 4) {
-                    ForEach(filteredMeetings) { meeting in
+                    ForEach(Self.filter(appState.meetings, searchText: searchText)) { meeting in
                         let isSelected = appState.selectedMeetingId == meeting.id
-                        Button {
-                            appState.selectedMeetingId = meeting.id
-                        } label: {
+                        Button(action: Actions(state: appState, id: meeting.id).select) {
                             sidebarRow(meeting, isSelected: isSelected)
                         }
                         .buttonStyle(.plain)
@@ -129,7 +179,7 @@ public struct ReviewWindowView: View {
                 }
                 Text(meeting.startedAt, format: .dateTime.month(.abbreviated).day())
                 Text("·")
-                Text("\(max(1, Int((meeting.durationSeconds / 60).rounded())))m")
+                Text("\(max(1, MeetingTime.roundedMinutes(meeting.durationSeconds)))m")
             }
             .font(.system(size: 11.5))
             .foregroundStyle(SedaTheme.textSecondary)
@@ -193,8 +243,24 @@ public struct ReviewWindowView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private struct PlaybackSource: Equatable {
+        let id: UUID
+        let path: String?
+        let status: RecordingStatus
+    }
+
+    static func scrubber(for meeting: MeetingRecord, player: AudioPlayerController) -> some View {
+        // The recording can finish at its staging path before the exporter moves it.
+        let source = PlaybackSource(id: meeting.id, path: meeting.audioPath, status: meeting.status)
+        return AudioScrubberView(player: player, seed: meeting.id)
+            .onChange(of: source, initial: true) { _, current in
+                player.load(audioPath: current.path, fallbackDuration: meeting.durationSeconds, meetingID: current.id)
+            }
+    }
+
     private func detailPane(_ meeting: MeetingRecord) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let actions = Actions(state: appState, id: meeting.id)
+        return VStack(alignment: .leading, spacing: 14) {
             // Header
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -205,7 +271,7 @@ public struct ReviewWindowView: View {
                     HStack(spacing: 6) {
                         Text(meeting.startedAt, format: .dateTime.month(.abbreviated).day().hour().minute())
                         Text("·")
-                        Text("\(max(1, Int((meeting.durationSeconds / 60).rounded()))) min")
+                        Text("\(max(1, MeetingTime.roundedMinutes(meeting.durationSeconds))) min")
                         if let engine = meeting.transcript?.engineName {
                             Text("·")
                             Text(engine)
@@ -222,15 +288,15 @@ public struct ReviewWindowView: View {
                 Spacer()
 
                 HStack(spacing: 8) {
-                    Button {
-                        appState.retranscribe(meetingId: meeting.id)
-                    } label: {
+                    Button(action: actions.retranscribe(using: appState.retranscribe(meetingId:))) {
                         Label("Re-transcribe", systemImage: "arrow.clockwise")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(SedaTheme.textPrimary)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
-                            .background(SedaTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .background(
+                                SedaTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                                     .strokeBorder(SedaTheme.hairline, lineWidth: 1)
@@ -240,9 +306,7 @@ public struct ReviewWindowView: View {
                     .opacity((meeting.audioPath == nil || appState.isDemoMode) ? 0.72 : 1)
                     .disabled(meeting.audioPath == nil || appState.isDemoMode)
 
-                    Button {
-                        appState.openInObsidian(meeting)
-                    } label: {
+                    Button(action: actions.openNote()) {
                         Label("Obsidian", systemImage: "arrow.up.right")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(SedaTheme.onAccent)
@@ -258,17 +322,15 @@ public struct ReviewWindowView: View {
             .padding(.top, 10)
 
             // Waveform Scrubber
-            AudioScrubberView(player: audioPlayer, seed: meeting.id)
-                .onAppear {
-                    audioPlayer.load(audioPath: meeting.audioPath, fallbackDuration: meeting.durationSeconds)
-                }
-                .onChange(of: meeting.id) { _, _ in
-                    audioPlayer.load(audioPath: meeting.audioPath, fallbackDuration: meeting.durationSeconds)
-                }
+            Self.scrubber(for: meeting, player: audioPlayer)
 
             // Non-fatal processing problems (silent mic, failed speaker naming)
             if let notices = meeting.notices, !notices.isEmpty {
                 noticesBanner(notices)
+            }
+
+            if let message = appState.speakerEditMessages[meeting.id] {
+                noticesBanner([message])
             }
 
             // Speaker Chips Bar
@@ -279,9 +341,7 @@ public struct ReviewWindowView: View {
             // Modern AI Summary Card
             if let summary = meeting.summaryMarkdown, !summary.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.16)) { showSummary.toggle() }
-                    } label: {
+                    Button(action: actions.toggleSummary($showSummary)) {
                         HStack(spacing: 6) {
                             Image(systemName: "sparkles")
                                 .font(.system(size: 11.5, weight: .semibold))
@@ -319,12 +379,7 @@ public struct ReviewWindowView: View {
             ScrollView {
                 TranscriptView(
                     meeting: meeting,
-                    onSeek: { time in
-                        audioPlayer.seek(to: time)
-                    },
-                    onRenameSpeaker: { spkId, name in
-                        appState.renameSpeaker(meetingId: meeting.id, speakerId: spkId, newName: name)
-                    }
+                    onSeek: AudioPlayerController.Controls(player: audioPlayer, meetingID: meeting.id).seek
                 )
                 .padding(.bottom, 20)
             }
@@ -377,11 +432,7 @@ public struct ReviewWindowView: View {
             return group.displayName
         }()
 
-        return Button {
-            customSpeakerName = mapping.displayName
-            renameScopeId = nil
-            editingSpeaker = mapping
-        } label: {
+        return Button(action: Actions(state: appState, id: meeting.id).rename(mapping.speakerId, editor: $rename)) {
             HStack(spacing: 6) {
                 Circle()
                     .fill(color)
@@ -410,16 +461,17 @@ public struct ReviewWindowView: View {
         }
         .buttonStyle(.plain)
         .popover(
-            isPresented: Binding(
-                get: { editingSpeaker?.speakerId == mapping.speakerId },
-                set: { if !$0 { editingSpeaker = nil } }
-            )
-        ) {
-            speakerRenamePopover(mapping: mapping, meeting: meeting)
-        }
+            isPresented: SpeakerRename.presentation($rename, meeting: meeting, mapping: mapping),
+            content: speakerRenamePopover(mapping: mapping, meeting: meeting))
     }
 
-    func speakerRenamePopover(mapping: SpeakerMapping, meeting: MeetingRecord) -> some View {
+    func speakerRenamePopover(mapping: SpeakerMapping, meeting: MeetingRecord) -> () -> some View {
+        let content = { renameForm(mapping: mapping, meeting: meeting) }
+        return content
+    }
+
+    private func renameForm(mapping: SpeakerMapping, meeting: MeetingRecord) -> some View {
+        let editor = SpeakerRename.editor($rename, meeting: meeting, mapping: mapping)
         let groupIds = meeting.speakerIdsInGroup(of: mapping.speakerId)
         let reason = meeting.speakerGroups.first { $0.speakerIds.contains(mapping.speakerId) }?.reason ?? mapping.reason
         return VStack(alignment: .leading, spacing: 8) {
@@ -438,7 +490,7 @@ public struct ReviewWindowView: View {
             }
 
             if groupIds.count > 1 {
-                Picker("Apply to", selection: $renameScopeId) {
+                Picker("Apply to", selection: editor.partId) {
                     Text("All \(groupIds.count) parts").tag(String?.none)
                     ForEach(groupIds, id: \.self) { spkId in
                         Text(Self.partLabel(spkId, meeting: meeting)).tag(String?.some(spkId))
@@ -451,10 +503,7 @@ public struct ReviewWindowView: View {
 
             if let attendees = meeting.calendarEvent?.attendees, !attendees.isEmpty {
                 ForEach(attendees) { attendee in
-                    Button {
-                        applyRename(meeting: meeting, mapping: mapping, newName: attendee.bestName)
-                        editingSpeaker = nil
-                    } label: {
+                    Button(action: SpeakerRename.saveAction(editor, in: appState, name: attendee.bestName)) {
                         HStack {
                             Text(attendee.bestName)
                             Spacer()
@@ -471,31 +520,89 @@ public struct ReviewWindowView: View {
             }
 
             HStack {
-                TextField("Custom name", text: $customSpeakerName)
+                TextField("Custom name", text: editor.name)
                     .textFieldStyle(.roundedBorder)
-                    .onSubmit {
-                        applyRename(meeting: meeting, mapping: mapping, newName: customSpeakerName)
-                        editingSpeaker = nil
-                    }
-                Button("Save") {
-                    applyRename(meeting: meeting, mapping: mapping, newName: customSpeakerName)
-                    editingSpeaker = nil
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                    .onSubmit(SpeakerRename.saveAction(editor, in: appState))
+                Button("Save", action: SpeakerRename.saveAction(editor, in: appState))
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
             }
         }
         .padding(12)
         .frame(width: 240)
     }
 
-    private func applyRename(meeting: MeetingRecord, mapping: SpeakerMapping, newName: String) {
-        appState.renameSpeaker(
-            meetingId: meeting.id,
-            speakerId: renameScopeId ?? mapping.speakerId,
-            newName: newName,
-            onlyThisId: renameScopeId != nil
-        )
+    // Speaker IDs repeat across meetings. Keep the edit tied to the meeting that opened it.
+    struct SpeakerRename {
+        private let session = UUID()
+        private var meetingId: UUID?
+        private var speakerId: String?
+        private var originalGroup: MeetingRecord.SpeakerEditTarget?
+        var name = ""
+        var partId: String?
+
+        init() {}
+
+        init(meeting: MeetingRecord, mapping: SpeakerMapping) {
+            meetingId = meeting.id
+            speakerId = mapping.speakerId
+            originalGroup = meeting.speakerEditTarget(containing: mapping.speakerId)
+            name = mapping.displayName
+        }
+
+        static func presentation(_ source: Binding<Self>, meeting: MeetingRecord, mapping: SpeakerMapping) -> Binding<
+            Bool
+        > {
+            let edit = editor(source, meeting: meeting, mapping: mapping)
+            return Binding(
+                get: { edit.wrappedValue.meetingId != nil },
+                set: { visible in
+                    if !visible { edit.wrappedValue = Self() }
+                })
+        }
+
+        static func editor(_ source: Binding<Self>, meeting: MeetingRecord, mapping: SpeakerMapping) -> Binding<Self> {
+            // Text fields and attendee buttons can outlive their popover. Even
+            // reopening the same speaker starts a separate edit.
+            let edit = source.wrappedValue
+            guard edit.matches(meeting: meeting, mapping: mapping) else { return .constant(Self()) }
+            let session = edit.session
+            return Binding(
+                get: {
+                    let current = source.wrappedValue
+                    return current.session == session ? current : Self()
+                },
+                set: { updated in
+                    guard source.wrappedValue.session == session else { return }
+                    source.wrappedValue = updated
+                })
+        }
+
+        func matches(meeting: MeetingRecord, mapping: SpeakerMapping) -> Bool {
+            meetingId == meeting.id && speakerId == mapping.speakerId
+        }
+
+        @MainActor
+        static func saveAction(_ editor: Binding<Self>, in state: AppState, name: String? = nil) -> () -> Void {
+            { editor.wrappedValue.save(in: state, name: name) }
+        }
+
+        @MainActor
+        mutating func save(in state: AppState, name override: String? = nil) {
+            defer { self = SpeakerRename() }
+            guard let meetingId, let speakerId, let meeting = state.selectedMeeting, meeting.id == meetingId,
+                let originalGroup, originalGroup.names[partId ?? speakerId] != nil
+            else { return }
+            guard
+                meeting.speakerEditTarget(containing: speakerId) == originalGroup
+            else {
+                state.reportSpeakerEdit(meetingId)
+                return
+            }
+            state.renameSpeaker(
+                meetingId: meetingId, speakerId: partId ?? speakerId,
+                newName: override ?? name, onlyThisId: partId != nil, expectedGroup: originalGroup)
+        }
     }
 
     /// "Only the part from 06:09" for a speaker ID, using its first utterance.
@@ -503,13 +610,17 @@ public struct ReviewWindowView: View {
         guard let first = meeting.transcript?.utterances.first(where: { $0.speakerId == speakerId }) else {
             return "Only \(speakerId)"
         }
-        let total = Int(first.startTime)
+        let stamp = MeetingTime.minutes.label(first.startTime)
         let shortId = speakerId.replacingOccurrences(of: "ch1_", with: "")
-        return String(format: "Only the part from %02d:%02d", total / 60, total % 60) + " (\(shortId))"
+        return "Only the part from \(stamp) (\(shortId))"
     }
 
-    private static func attributedSummary(_ markdown: String) -> AttributedString {
+    static func attributedSummary(
+        _ markdown: String,
+        parse: (String, AttributedString.MarkdownParsingOptions, URL?) throws -> AttributedString =
+            AttributedString.init(markdown:options:baseURL:)
+    ) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: markdown, options: options)) ?? AttributedString(markdown)
+        return (try? parse(markdown, options, nil)) ?? AttributedString(markdown)
     }
 }

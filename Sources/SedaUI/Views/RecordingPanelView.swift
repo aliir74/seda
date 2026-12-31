@@ -1,6 +1,39 @@
 import SedaCore
 import SwiftUI
 
+/// Bind both recording surfaces to the session and pause state shown when drawn.
+@MainActor
+struct RecordingControls {
+    private let state: AppState
+    private let recordingID: UUID?
+    private let paused: Bool
+
+    init(_ state: AppState) {
+        self.state = state
+        recordingID = state.activeMeetingRecord?.id
+        paused = state.isPaused
+    }
+
+    func pauseOrResume() {
+        requestPauseChange()
+    }
+
+    @discardableResult
+    func requestPauseChange() -> Task<Void, Never> {
+        Task {
+            guard let recordingID, state.activeMeetingRecord?.id == recordingID, state.isPaused == paused else {
+                return
+            }
+            await state.togglePause()
+        }
+    }
+
+    func stop() {
+        guard let recordingID else { return }
+        state.stopRecording(ifRecordingId: recordingID.uuidString)
+    }
+}
+
 /// Compact always-on-top pill shown while Seda records: pulsing dot, title, timer, live levels, Stop.
 public struct RecordingPanelView: View {
     @Bindable var appState: AppState
@@ -23,6 +56,7 @@ public struct RecordingPanelView: View {
     }
 
     public var body: some View {
+        let controls = RecordingControls(appState)
         let layout = compact ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 10))
         let left = mover?.dockLeft == true
         let leading: CGFloat = compact ? (left ? 0 : 15) : 23
@@ -58,8 +92,10 @@ public struct RecordingPanelView: View {
                         }
                     }
 
-                    LevelMeter(level: appState.isPaused ? 0 : appState.levelSnapshot.micRMS, color: SedaTheme.indigoText)
-                    LevelMeter(level: appState.isPaused ? 0 : appState.levelSnapshot.systemRMS, color: SedaTheme.mintText)
+                    LevelMeter(
+                        level: appState.isPaused ? 0 : appState.levelSnapshot.micRMS, color: SedaTheme.indigoText)
+                    LevelMeter(
+                        level: appState.isPaused ? 0 : appState.levelSnapshot.systemRMS, color: SedaTheme.mintText)
                 }
             }
             .frame(width: compact ? 28 : nil, height: compact ? 26 : nil)
@@ -67,9 +103,7 @@ public struct RecordingPanelView: View {
             .onTapGesture { mover?.onClick?() }
             .help(compact ? "Expand recording controls" : "Minimize to screen edge")
 
-            Button {
-                Task { await appState.togglePause() }
-            } label: {
+            Button(action: controls.pauseOrResume) {
                 Image(systemName: appState.isPaused ? "play.fill" : "pause.fill")
                     .font(.system(size: 12, weight: .bold))
                     .frame(width: 24, height: 24)
@@ -79,9 +113,7 @@ public struct RecordingPanelView: View {
             .help(appState.isPaused ? "Resume recording" : "Pause recording")
 
             if !compact {
-                Button {
-                    appState.stopRecording()
-                } label: {
+                Button(action: controls.stop) {
                     Image(systemName: "stop.fill")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(SedaTheme.onAccent)
@@ -133,20 +165,18 @@ public struct RecordingPanelView: View {
     }
 
     static func formatElapsed(_ seconds: TimeInterval) -> String {
-        let s = max(0, Int(seconds))
-        let h = s / 3600
-        let m = (s % 3600) / 60
-        let sec = s % 60
-        if h > 0 {
-            return String(format: "%d:%02d:%02d", h, m, sec)
-        }
-        return String(format: "%02d:%02d", m, sec)
+        MeetingTime.elapsed.label(seconds)
     }
 }
 
 private struct RecordingDot: View {
     let animatesPulse: Bool
-    @State private var pulse = false
+    @State private var pulse: Bool
+
+    init(animatesPulse: Bool) {
+        self.animatesPulse = animatesPulse
+        _pulse = State(initialValue: false)
+    }
 
     var body: some View {
         ZStack {
