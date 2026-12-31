@@ -114,6 +114,19 @@ enum SystemAudioCheck {
     }
 }
 
+protocol MicrophoneAuthorization {
+    static func authorizationStatus(for mediaType: AVMediaType) -> AVAuthorizationStatus
+    static func requestAccess(for mediaType: AVMediaType) async -> Bool
+}
+
+extension AVCaptureDevice: MicrophoneAuthorization {}
+
+protocol PermissionAudioTap: SystemAudioTap {
+    init()
+}
+
+extension CoreAudioTapCapture: PermissionAudioTap {}
+
 @MainActor
 @Observable
 final class PermissionChecks {
@@ -132,11 +145,15 @@ final class PermissionChecks {
     private let microphoneStatus: () -> AVAuthorizationStatus
     private let notificationStatus: () async -> AccessStatus
 
+    private let device: any MicrophoneAuthorization.Type
+
     init(
-        microphoneStatus: @escaping () -> AVAuthorizationStatus = { AVCaptureDevice.authorizationStatus(for: .audio) },
-        notificationStatus: @escaping () async -> AccessStatus = { await AccessStatus.currentNotifications() }
+        device: any MicrophoneAuthorization.Type = AVCaptureDevice.self,
+        microphoneStatus: (() -> AVAuthorizationStatus)? = nil,
+        notificationStatus: @escaping () async -> AccessStatus = AccessStatus.currentNotifications
     ) {
-        self.microphoneStatus = microphoneStatus
+        self.device = device
+        self.microphoneStatus = microphoneStatus ?? { device.authorizationStatus(for: .audio) }
         self.notificationStatus = notificationStatus
     }
 
@@ -171,7 +188,11 @@ final class PermissionChecks {
         notifications = result
     }
 
-    func requestMicrophone(prompt: () async -> Void = { _ = await AVCaptureDevice.requestAccess(for: .audio) }) async {
+    func requestMicrophoneAccess() async {
+        await requestMicrophone { _ = await device.requestAccess(for: .audio) }
+    }
+
+    func requestMicrophone(prompt: () async -> Void) async {
         guard let session = liveSession, microphone == .unrequested else { return }
         requestingMicrophone = true
         microphone = .checking
@@ -211,7 +232,11 @@ final class PermissionChecks {
         audioTestID = UUID()
     }
 
-    func runAudioTest(recording: Bool, probe: () async -> AccessStatus = { await SystemAudioCheck.run() }) async {
+    func runSystemAudioTest(recording: Bool, tapType: any PermissionAudioTap.Type = CoreAudioTapCapture.self) async {
+        await runAudioTest(recording: recording) { await SystemAudioCheck.run(tap: tapType.init()) }
+    }
+
+    func runAudioTest(recording: Bool, probe: () async -> AccessStatus) async {
         guard let id = audioTestID else { return }
         let result: AccessStatus = recording || Task.isCancelled ? .unknown : await probe()
         // A recording may have interrupted this probe and a new test may already be running.

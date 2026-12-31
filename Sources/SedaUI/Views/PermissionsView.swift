@@ -26,7 +26,7 @@ enum PermissionAction {
     @MainActor func perform(in state: AppState, checks: PermissionChecks) async {
         guard !state.isDemoMode else { return }
         switch self {
-        case .microphone: await checks.requestMicrophone()
+        case .microphone: await checks.requestMicrophoneAccess()
         case .notifications: await checks.requestNotifications()
         case .audio:
             if !state.isRecording { checks.beginAudioTest() }
@@ -99,7 +99,7 @@ struct PermissionsView: View {
             Task { await refresh() }
         }
         .task(id: checks.testingAudio && !appState.isRecording) {
-            await checks.runAudioTest(recording: appState.isRecording)
+            await checks.runSystemAudioTest(recording: appState.isRecording)
         }
     }
 

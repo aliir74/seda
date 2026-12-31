@@ -392,3 +392,57 @@ extension PermissionsAndBannerTests {
         #expect(SystemAudioCheck.hasSignal([.nan, -0.001]))
     }
 }
+
+extension PermissionsAndBannerTests {
+    @Test("Unknown system authorization values never count as access")
+    func unknownAuthorizationValues() throws {
+        let mic = try #require(AVAuthorizationStatus(rawValue: 999))
+        let alerts = try #require(UNAuthorizationStatus(rawValue: 999))
+        #expect(AccessStatus.microphone(mic) == .unavailable)
+        #expect(AccessStatus.notifications(alerts) == .unavailable)
+    }
+
+    @MainActor @Test("Permission actions request audio only and refresh the final status")
+    func permissionAdapters() async throws {
+        try #require(!SedaNotifications.isRunningInsideAppBundle)
+        enum Device: MicrophoneAuthorization {
+            static let status = OSAllocatedUnfairLock(initialState: AVAuthorizationStatus.notDetermined)
+            static func authorizationStatus(for mediaType: AVMediaType) -> AVAuthorizationStatus {
+                #expect(mediaType == .audio)
+                return status.withLock { $0 }
+            }
+            static func requestAccess(for mediaType: AVMediaType) async -> Bool {
+                #expect(mediaType == .audio)
+                status.withLock { $0 = .denied }
+                return false
+            }
+        }
+        Device.status.withLock { $0 = .notDetermined }
+        let checks = PermissionChecks(device: Device.self)
+        await checks.refresh(demo: false, live: true)
+        #expect(checks.microphone == .unrequested)
+        #expect(checks.notifications == .unavailable)
+        await checks.requestMicrophoneAccess()
+        #expect(checks.microphone == .denied)
+        let notifications = PermissionChecks(microphoneStatus: { .denied }, notificationStatus: { .unrequested })
+        await notifications.refresh(demo: false, live: true)
+        await notifications.requestNotifications()
+        #expect(notifications.notifications == .unrequested)
+        struct BlockedTap: PermissionAudioTap {
+            init() { Issue.record("Created an audio tap during a recording") }
+            func start(onMonoSamples: @escaping @Sendable ([Float]) -> Void) {}
+            func stop() {}
+        }
+        struct SignalTap: PermissionAudioTap {
+            func start(onMonoSamples: @escaping @Sendable ([Float]) -> Void) { onMonoSamples([0.25]) }
+            func stop() {}
+        }
+        checks.beginAudioTest()
+        await checks.runSystemAudioTest(recording: true, tapType: BlockedTap.self)
+        #expect(checks.audio == .unknown)
+        checks.beginAudioTest()
+        await checks.runSystemAudioTest(recording: false, tapType: SignalTap.self)
+        #expect(checks.audio == .detected)
+        #expect(!checks.testingAudio)
+    }
+}

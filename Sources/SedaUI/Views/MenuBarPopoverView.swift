@@ -121,7 +121,7 @@ public struct MenuBarPopoverView: View {
     private var windows: WindowActions {
         WindowActions(
             state: appState, activate: appState.activateAppForWindow,
-            open: { openWindow(id: $0) }, showSettings: { openSettings() })
+            open: openWindow.callAsFunction(id:), showSettings: openSettings.callAsFunction)
     }
 
     private var recordingBanner: some View {
