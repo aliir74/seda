@@ -31,9 +31,13 @@ let package = Package(
             dependencies: ["SedaCore"],
             path: "Tests/SedaCoreTests"
         ),
+        .target(
+            name: "NotificationFixtures",
+            path: "Tests/NotificationFixtures"
+        ),
         .testTarget(
             name: "SedaUITests",
-            dependencies: ["SedaCore", "SedaUI"],
+            dependencies: ["SedaCore", "SedaUI", "NotificationFixtures"],
             path: "Tests/SedaUITests"
         ),
     ]

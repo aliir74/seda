@@ -413,6 +413,25 @@ struct SpeakerIdentificationFixTests {
         #expect(allChannelZero)
     }
 
+    @Test("Empty meetings produce no speaker group and the first mapping owns the group identity")
+    func speakerGroupIdentity() throws {
+        var record = MeetingRecord(title: "Fixture", startedAt: Date())
+        #expect(record.speakerGroups.isEmpty)
+        let first = SpeakerMapping(speakerId: "b", displayName: "Sam", confidence: 1, source: .manual)
+        let later = SpeakerMapping(speakerId: "a", displayName: "SAM", confidence: 0.4, source: .llm)
+        record.speakerMappings = [first, later]
+        let groups = record.speakerGroups
+        #expect(groups.count == 1)
+        let group = try #require(groups.first)
+        #expect(group.primary == first)
+        #expect(group.id == first.speakerId)
+        #expect(group.displayName == first.displayName)
+        #expect(group.speakerIds == ["b", "a"])
+        #expect(group.confidence == later.confidence)
+        record.speakerMappings = []
+        #expect(record.speakerGroups.isEmpty)
+    }
+
     @Test("Confidence and reason come from the first weakest mapping, even on a tie")
     func weakestSpeakerEvidence() {
         let first = SpeakerMapping(speakerId: "a", displayName: "Sam", confidence: 0.6, source: .llm, reason: "First")

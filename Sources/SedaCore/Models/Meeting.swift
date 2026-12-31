@@ -102,8 +102,10 @@ public struct SpeakerMapping: Codable, Sendable, Equatable, Identifiable {
 public struct SpeakerGroup: Sendable, Equatable, Identifiable {
     public let mappings: [SpeakerMapping]
 
+    /// The first mapping supplies the stable group ID and display name.
+    /// - Precondition: A speaker group needs at least one mapping.
     public init(mappings: [SpeakerMapping]) {
-        precondition(!mappings.isEmpty, "SpeakerGroup needs at least one mapping")
+        precondition(!mappings.isEmpty)
         self.mappings = mappings
     }
 

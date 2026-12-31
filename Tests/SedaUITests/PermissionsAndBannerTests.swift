@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import NotificationFixtures
 import SedaCore
 import Testing
 import UserNotifications
@@ -7,7 +8,13 @@ import os
 
 @testable import SedaUI
 
-private final class TestBannerCenter: BannerCenter, @unchecked Sendable {
+private struct TestPreferences: NotificationPreferences {
+    let authorizationStatus: UNAuthorizationStatus
+    var alertSetting: UNNotificationSetting = .enabled
+    var alertStyle: UNAlertStyle = .banner
+}
+
+private final class TestBannerCenter: BannerCenter, NotificationService, @unchecked Sendable {
     // Configuration runs on the main actor before any delivery tasks start.
     weak var delegate: (any UNUserNotificationCenterDelegate)?
     private(set) var registered = Set<String>()
@@ -26,6 +33,7 @@ private final class TestBannerCenter: BannerCenter, @unchecked Sendable {
     }
 
     func authorizationStatus() async -> AccessStatus { status }
+    func notificationSettings() async -> TestPreferences { TestPreferences(authorizationStatus: .notDetermined) }
 
     func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool {
         prompts.withLock { $0.append(options) }
@@ -52,7 +60,11 @@ struct PermissionsAndBannerTests {
         for action in [UNNotificationDismissActionIdentifier, UNNotificationDefaultActionIdentifier] {
             SedaNotifications.handleResponse(
                 actionIdentifier: action, recordingId: nil,
-                threadURL: link, open: { opened.append($0) })
+                threadURL: link,
+                open: {
+                    opened.append($0)
+                    return true
+                })
         }
         #expect(opened == [destination])
         for target in MeetingAutomationTarget.allCases {
@@ -444,5 +456,63 @@ extension PermissionsAndBannerTests {
         await checks.runSystemAudioTest(recording: false, tapType: SignalTap.self)
         #expect(checks.audio == .detected)
         #expect(!checks.testingAudio)
+    }
+}
+
+extension PermissionsAndBannerTests {
+    @MainActor @Test("An app bundle registers categories and routes delegate callbacks through the offline service")
+    func systemBannerAdapter() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).app")
+        let contents = root.appendingPathComponent("Contents")
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let info = ["CFBundleIdentifier": "org.example.fixture", "CFBundlePackageType": "APPL"]
+        try PropertyListEncoder().encode(info).write(to: contents.appendingPathComponent("Info.plist"))
+        let bundle = try #require(Bundle(url: root))
+        enum FixtureProvider: NotificationProvider {
+            static let service = TestBannerCenter(status: .unrequested, allow: true)
+            static func current() -> TestBannerCenter { service }
+        }
+        let service = FixtureProvider.service
+        let adapter = SedaNotifications.center(for: bundle, provider: FixtureProvider.self)
+        let center = try #require(adapter)
+        SedaNotifications.configure(center)
+        let delegate = try #require(center.delegate)
+        #expect(service.registered == Set(SedaNotifications.categories().map(\.identifier)))
+        let options: UNNotificationPresentationOptions = await withCheckedContinuation { continuation in
+            BannerFixture.present(to: delegate) { continuation.resume(returning: $0) }
+        }
+        #expect(options == [.banner, .list, .sound])
+        let build = SedaNotifications.requestBuilder(
+            identifier: "fixture", title: "Ended", body: "Fixture",
+            categoryIdentifier: SedaNotifications.meetingOverCategory, recordingId: "recording")
+        await SedaNotifications.post(build, using: center)?.value
+        #expect(service.prompts.withLock { $0 } == [[.alert, .sound]])
+        #expect(service.deliveries.withLock { $0 } == ["Fixture"])
+        let previous = SedaNotifications.onStopRecordingRequested
+        defer { SedaNotifications.onStopRecordingRequested = previous }
+        var stopped: [String] = []
+        SedaNotifications.onStopRecordingRequested = { stopped.append($0) }
+        let content = UNMutableNotificationContent()
+        content.userInfo = [SedaNotifications.recordingIdKey: "recording"]
+        let request = UNNotificationRequest(identifier: "fixture", content: content, trigger: nil)
+        await withCheckedContinuation { continuation in
+            BannerFixture.respond(to: delegate, action: SedaNotifications.stopRecordingAction, request: request) {
+                continuation.resume()
+            }
+        }
+        #expect(stopped == ["recording"])
+    }
+
+    @Test("System banners need both alert permission and a visible style")
+    func systemBannerPreferences() {
+        for (preferences, expected) in [
+            (TestPreferences(authorizationStatus: .authorized), AccessStatus.allowed),
+            (TestPreferences(authorizationStatus: .authorized, alertSetting: .disabled), .quiet),
+            (TestPreferences(authorizationStatus: .authorized, alertStyle: .none), .quiet),
+            (TestPreferences(authorizationStatus: .denied), .denied),
+        ] {
+            #expect(preferences.accessStatus == expected)
+        }
     }
 }

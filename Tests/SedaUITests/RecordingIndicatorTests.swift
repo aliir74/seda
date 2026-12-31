@@ -369,6 +369,9 @@ struct RecordingIndicatorTests {
         #expect(controller.isPanelVisible)
         #expect(controller.installedContentAcceptsFirstMouse)
         let before = controller.panelFrame
+        let oldMover = controller.mover
+        let oldClick = try #require(controller.mover.onClick)
+        let oldDrop = try #require(controller.mover.onDragEnded)
         controller.mover.onClick?()
         #expect(controller.panelFrame.width < before.width)
         #expect(controller.panelFrame.height > controller.panelFrame.width)
@@ -401,8 +404,22 @@ struct RecordingIndicatorTests {
         #expect(!controller.isPanelVisible)
         #expect(!controller.hasPanelContent)
 
+        oldClick()
+        oldDrop(.zero)
+        #expect(!controller.hasPanelContent)
+        #expect(controller.savedAnchor == nil)
+
         // A recording stopped while docked must reopen expanded on the next start.
         controller.recordingDidStart(appState: state, title: "Panel")
+        let restarted = controller.panelFrame
+        #expect(oldMover.panel == nil)
+        oldMover.drag(to: .zero)
+        oldMover.drag(to: NSPoint(x: 30, y: 40))
+        oldMover.endDrag()
+        oldClick()
+        oldDrop(.zero)
+        #expect(controller.panelFrame == restarted)
+        #expect(controller.savedAnchor == nil)
         controller.mover.onClick?()
         #expect(controller.panelFrame.width < before.width)
         controller.recordingDidStop()

@@ -90,7 +90,7 @@ func sendTestGesture(in window: NSWindow, from start: NSPoint, to end: NSPoint? 
 }
 
 @MainActor
-func gestureWindow<V: View>(_ view: V, size: NSSize) -> NSWindow {
+func gestureWindow<V: View>(_ view: V, size: NSSize) -> NSPanel {
     _ = NSApplication.shared
     let window = RecordingIndicatorController.makePanel()
     let host = FirstClickHostingView(rootView: view)
