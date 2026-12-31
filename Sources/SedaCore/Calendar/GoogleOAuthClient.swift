@@ -117,8 +117,9 @@ public actor GoogleOAuthClient {
         let pkce = PKCEPair.generate()
         let state = UUID().uuidString
         let server = try LoopbackOAuthServer()
-        let port = try await server.start()
         defer { server.stop() }
+        let port = try await server.start()
+        guard !Task.isCancelled else { throw GoogleOAuthError.cancelledOrTimedOut }
 
         let redirectURI = "http://127.0.0.1:\(port)/oauth2callback"
         let authURL = buildAuthorizationURL(clientId: clientId, redirectURI: redirectURI, state: state, pkce: pkce)
@@ -291,12 +292,13 @@ enum OAuthRequestLine: Equatable {
         let parts = String(decoding: data[..<end.lowerBound], as: UTF8.self).split(separator: " ")
         guard parts.count == 3, parts[0] == "GET", parts[2].hasPrefix("HTTP/"),
             parts[1].hasPrefix("/oauth2callback?"),
-            let components = URLComponents(string: String(parts[1]))
+            let items = URLComponents(string: String(parts[1]))?.queryItems
         else { return .rejected }
         var query: [String: String] = [:]
-        for item in components.queryItems ?? [] {
+        for item in items {
             query[item.name] = item.value ?? ""
         }
+        guard let state = query["state"], !state.isEmpty else { return .rejected }
         return .callback(query)
     }
 }
@@ -327,26 +329,43 @@ final class LoopbackOAuthServer: @unchecked Sendable {
     }
 
     func start() async throws -> UInt16 {
-        try await withCheckedThrowingContinuation { cont in
-            listener.stateUpdateHandler = { [weak self] state in
-                switch state {
-                case .ready:
-                    if let port = self?.listener.port?.rawValue {
-                        self?.listener.stateUpdateHandler = nil
-                        cont.resume(returning: port)
-                    }
-                case .failed(let error):
-                    self?.listener.stateUpdateHandler = nil
-                    cont.resume(throwing: GoogleOAuthError.listenerFailed(error.localizedDescription))
-                default:
-                    break
-                }
-            }
-            listener.newConnectionHandler = { [weak self] connection in
-                self?.handle(connection)
-            }
-            listener.start(queue: queue)
+        listener.newConnectionHandler = { [weak self] connection in
+            self?.handle(connection)
         }
+        return try await Self.start(listener, on: queue)
+    }
+
+    static func start(_ listener: NWListener, on queue: DispatchQueue) async throws -> UInt16 {
+        let (states, updates) = AsyncStream<(NWListener.State, UInt16?)>.makeStream()
+        listener.stateUpdateHandler = { [weak listener] state in
+            updates.yield((state, listener?.port?.rawValue))
+        }
+        defer {
+            listener.stateUpdateHandler = nil
+            updates.finish()
+        }
+        listener.start(queue: queue)
+        return try await waitForPort(states)
+    }
+
+    // A cancelled task stops waiting even if Network never sends another state.
+    static func waitForPort(_ states: AsyncStream<(NWListener.State, UInt16?)>) async throws -> UInt16 {
+        for await (state, port) in states {
+            switch state {
+            case .ready:
+                guard let port, port != 0 else {
+                    throw GoogleOAuthError.listenerFailed("No local port assigned")
+                }
+                return port
+            case .failed(let error):
+                throw GoogleOAuthError.listenerFailed(error.localizedDescription)
+            case .cancelled:
+                throw GoogleOAuthError.cancelledOrTimedOut
+            default:
+                continue
+            }
+        }
+        throw GoogleOAuthError.cancelledOrTimedOut
     }
 
     func waitForCallback(timeoutSeconds: TimeInterval) async throws -> [String: String] {

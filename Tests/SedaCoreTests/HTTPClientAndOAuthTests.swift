@@ -28,25 +28,17 @@ struct HTTPClientAndOAuthTests {
         let listener = try NWListener(using: params)
         let queue = DispatchQueue(label: "test.http.loopback")
 
-        let port: UInt16 = try await withCheckedThrowingContinuation { cont in
-            listener.stateUpdateHandler = { state in
-                if case .ready = state, let p = listener.port?.rawValue {
-                    listener.stateUpdateHandler = nil
-                    cont.resume(returning: p)
-                }
+        listener.newConnectionHandler = { conn in
+            conn.start(queue: queue)
+            conn.receive(minimumIncompleteLength: 1, maximumLength: 4096) { _, _, _, _ in
+                let body = #"{"ok":true}"#
+                let resp =
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+                conn.send(content: Data(resp.utf8), completion: .contentProcessed { _ in conn.cancel() })
             }
-            listener.newConnectionHandler = { conn in
-                conn.start(queue: queue)
-                conn.receive(minimumIncompleteLength: 1, maximumLength: 4096) { _, _, _, _ in
-                    let body = #"{"ok":true}"#
-                    let resp =
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
-                    conn.send(content: Data(resp.utf8), completion: .contentProcessed { _ in conn.cancel() })
-                }
-            }
-            listener.start(queue: queue)
         }
         defer { listener.cancel() }
+        let port = try await LoopbackOAuthServer.start(listener, on: queue)
 
         let client = URLSessionHTTPClient(timeoutIntervalForResource: 15)
         let url = URL(string: "http://127.0.0.1:\(port)/ping")!
@@ -315,7 +307,10 @@ extension HTTPClientAndOAuthTests {
         }
         #expect(OAuthRequestLine.parse(line) == .callback(["state": "abc", "code": "x+y"]))
         #expect(OAuthRequestLine.parse(Data(repeating: 65, count: OAuthRequestLine.limit)) == .rejected)
-        for request in ["GET /favicon.ico", "POST /oauth2callback?code=x", "GET /oauth2callback-extra?state=x"] {
+        for request in [
+            "GET /favicon.ico", "GET /oauth2callback?", "POST /oauth2callback?code=x",
+            "GET /oauth2callback-extra?state=x",
+        ] {
             #expect(OAuthRequestLine.parse(Data("\(request) HTTP/1.1\r\n".utf8)) == .rejected)
         }
     }
@@ -445,12 +440,15 @@ extension HTTPClientAndOAuthTests {
         let server = try LoopbackOAuthServer()
         let port = try await server.start()
         defer { server.stop() }
-        for path in ["/favicon.ico", "/oauth2callback?state=first&empty", "/oauth2callback?state=second"] {
+        for path in [
+            "/favicon.ico", "/oauth2callback?", "/oauth2callback?x=1", "/oauth2callback?state=",
+            "/oauth2callback?state=first&empty", "/oauth2callback?state=second",
+        ] {
             let client = connect(port: port)
             defer { client.cancel() }
             try await sendPart("GET \(path) HTTP/1.1\r\n\r\n", to: client)
             let reply = try await readReply(client)
-            let status = path == "/favicon.ico" ? "404 Not Found" : "200 OK"
+            let status = path.hasSuffix("first&empty") || path.hasSuffix("second") ? "200 OK" : "404 Not Found"
             #expect(String(decoding: reply, as: UTF8.self).hasPrefix("HTTP/1.1 " + status))
         }
         let query = try await server.waitForCallback(timeoutSeconds: 2)
@@ -546,5 +544,59 @@ extension HTTPClientAndOAuthTests {
         #expect(throws: KeychainError.unexpectedStatus(errSecAuthFailed)) {
             try store(errSecAuthFailed).delete(key)
         }
+    }
+}
+
+extension HTTPClientAndOAuthTests {
+    @Test("Listener startup ends on failure, cancellation or an unusable port")
+    func listenerStartupStates() async throws {
+        typealias Event = (NWListener.State, UInt16?)
+        func start(_ events: [Event]) async throws -> UInt16 {
+            let (states, updates) = AsyncStream<Event>.makeStream()
+            for event in events { updates.yield(event) }
+            updates.finish()
+            return try await LoopbackOAuthServer.waitForPort(states)
+        }
+        let error = NWError.posix(.EADDRINUSE)
+        let port = try await start([(.setup, nil), (.waiting(error), nil), (.ready, 1234), (.cancelled, nil)])
+        #expect(port == 1234)
+        for missing in [nil, UInt16(0)] {
+            await #expect(throws: GoogleOAuthError.listenerFailed("No local port assigned")) {
+                try await start([(.ready, missing)])
+            }
+        }
+        await #expect(throws: GoogleOAuthError.listenerFailed(error.localizedDescription)) {
+            try await start([(.failed(error), nil)])
+        }
+        await #expect(throws: GoogleOAuthError.cancelledOrTimedOut) {
+            try await start([(.cancelled, nil), (.ready, 1234)])
+        }
+    }
+
+    @Test("Cancelling startup needs no further listener event", .timeLimit(.minutes(1)))
+    func cancelListenerStartup() async {
+        let (states, updates) = AsyncStream<(NWListener.State, UInt16?)>.makeStream()
+        defer { updates.finish() }
+        let startup = Task { try await LoopbackOAuthServer.waitForPort(states) }
+        startup.cancel()
+        await #expect(throws: GoogleOAuthError.cancelledOrTimedOut) { try await startup.value }
+    }
+}
+
+extension HTTPClientAndOAuthTests {
+    @Test("Cancelled sign-in cannot open the browser or exchange a token", .timeLimit(.minutes(1)))
+    func cancelledInteractiveSignIn() async {
+        let http = OAuthMockHTTP { _ in
+            Issue.record("Cancelled sign-in sent a token request")
+            return (Data(), 400)
+        }
+        let client = GoogleOAuthClient(http: http, secrets: ReadOnlySecrets()) { _ in
+            Issue.record("Cancelled sign-in opened the browser")
+        }
+        let signIn = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await client.signInInteractively(clientId: "fixture", clientSecret: "fixture")
+        }
+        await #expect(throws: GoogleOAuthError.cancelledOrTimedOut) { try await signIn.value }
     }
 }
