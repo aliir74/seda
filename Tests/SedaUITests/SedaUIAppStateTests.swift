@@ -138,12 +138,20 @@ private final class NoteWorkspaceSpy: MeetingNoteWorkspace {
     }
 }
 
+private struct IdleCallMonitor: CallAudioMonitoring {
+    var onPoll: @Sendable () -> Void = {}
+    func activeCallProcesses() -> [ActiveCallProcess] {
+        onPoll()
+        return []
+    }
+}
+
 @Suite("AppState unit and interaction tests")
 struct SedaUIAppStateTests {
     @MainActor
     private func recordingFixture(
         in tmp: URL, calendar: (any CalendarEventsProviding)? = nil, detector: MeetingDetector = MeetingDetector(),
-        secretStore: (any SecretStore)? = nil
+        secretStore: (any SecretStore)? = nil, monitor: IdleCallMonitor = IdleCallMonitor(), autoBootstrap: Bool = false
     ) -> (
         AppState, MeetingStore, MockAudioCapture, any SecretStore, ConfigManager, MeetingPipeline
     ) {
@@ -189,11 +197,11 @@ struct SedaUIAppStateTests {
             audioEngine: mockAudio,
             oauthClient: oauth,
             calendarService: calendar ?? cal,
-            callMonitor: CallAudioMonitor(),
+            callMonitor: monitor,
             detector: detector,
             pipeline: pipeline,
             stagingDirectory: tmp.appendingPathComponent("staging"),
-            autoBootstrap: false
+            autoBootstrap: autoBootstrap
         )
         state.config.defaultOutputFolder = tmp.appendingPathComponent("vault").path
         return (state, store, mockAudio, secrets, cfgMgr, pipeline)
@@ -389,7 +397,7 @@ struct SedaUIAppStateTests {
             audioEngine: mockAudio,
             oauthClient: expiredOAuth,
             calendarService: expiredCal,
-            callMonitor: CallAudioMonitor(),
+            callMonitor: IdleCallMonitor(),
             detector: MeetingDetector(),
             pipeline: pipeline,
             stagingDirectory: tmp.appendingPathComponent("staging"),
@@ -423,7 +431,7 @@ struct SedaUIAppStateTests {
             audioEngine: AudioCaptureEngine(),
             oauthClient: oauth,
             calendarService: cal,
-            callMonitor: CallAudioMonitor(),
+            callMonitor: IdleCallMonitor(),
             detector: MeetingDetector(),
             pipeline: pipeline,
             stagingDirectory: tmp.appendingPathComponent("staging"),
@@ -516,7 +524,7 @@ struct SedaUIAppStateTests {
                 audioEngine: MockAudioCapture(),
                 oauthClient: oauth,
                 calendarService: GoogleCalendarService(oauth: oauth, secrets: secrets),
-                callMonitor: CallAudioMonitor(),
+                callMonitor: IdleCallMonitor(),
                 detector: MeetingDetector(),
                 pipeline: MeetingPipeline(store: store, sttProvider: StubSTT(), llmProviderFactory: { _ in nil }),
                 stagingDirectory: tmp.appendingPathComponent("staging"),
@@ -1179,5 +1187,35 @@ extension SedaUIAppStateTests {
         try await expectSavedConfig(state.config, at: tmp.appendingPathComponent("config.json"))
         #expect(draft.name == "Replacement")
         #expect(draft.folder.isEmpty)
+    }
+}
+
+extension SedaUIAppStateTests {
+    @MainActor @Test("A failed launch reports the error and polling releases the app state", .timeLimit(.minutes(1)))
+    func failedBootstrapReleasesState() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let invalid = Data("invalid config".utf8)
+        let file = root.appendingPathComponent("config.json")
+        try invalid.write(to: file)
+        let (polls, signal) = AsyncStream<Void>.makeStream()
+        defer { signal.finish() }
+        var owner: AppState? = recordingFixture(
+            in: root, monitor: IdleCallMonitor { signal.yield() }, autoBootstrap: true
+        ).0
+        let released = { [weak owner] in owner == nil }
+        for await _ in polls { break }
+        #expect(owner?.statusBannerMessage?.isEmpty == false)
+        await owner?.showDemoMeetingPrompt()
+        #expect(owner?.scheduledPromptEvent == nil)
+        #expect(owner?.meetingReminder.panel == nil)
+        #expect(try Data(contentsOf: file) == invalid)
+        owner = nil
+        for _ in 0..<100 {
+            if released() { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(released())
     }
 }

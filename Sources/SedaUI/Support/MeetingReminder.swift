@@ -43,7 +43,11 @@ final class MeetingReminder {
             panel.setFrameTopLeftPoint(NSPoint(x: frame.maxX - panel.frame.width - 16, y: frame.maxY - 16))
         }
         self.panel = panel
-        if SedaNotifications.isRunningInsideAppBundle { panel.orderFrontRegardless() }
+        Self.present(panel, bundled: SedaNotifications.isRunningInsideAppBundle)
+    }
+
+    static func present(_ panel: NSPanel, bundled: Bool) {
+        if bundled { panel.orderFrontRegardless() }
     }
 
     // An expired reminder can outlive the scheduled prompt.

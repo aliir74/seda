@@ -6,8 +6,9 @@ import Testing
 
 @testable import SedaUI
 
-@MainActor func isolatedMeetingState(in tmp: URL, store: MeetingStore, demo: Bool) -> AppState {
-    let secrets = InMemorySecretStore()
+@MainActor func isolatedMeetingState(
+    in tmp: URL, store: MeetingStore, demo: Bool, secrets: InMemorySecretStore = InMemorySecretStore()
+) -> AppState {
     let oauth = GoogleOAuthClient(secrets: secrets)
     return AppState(
         isDemoMode: demo,
@@ -268,5 +269,25 @@ extension RenderPreviewSafetyTests {
         }
         let view = UnavailableBitmapView(frame: NSRect(x: 0, y: 0, width: 40, height: 40))
         #expect(SedaSnapshotRenderer.captureBitmap(of: view) == nil)
+    }
+}
+
+extension RenderPreviewSafetyTests {
+    @MainActor @Test("Demo edits cannot overwrite or delete saved secrets or blank a speaker name")
+    func demoEditsStayIsolated() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let secrets = InMemorySecretStore(initial: [.googleClientSecret: "fixture"])
+        let state = isolatedMeetingState(
+            in: root, store: MeetingStore(baseDirectory: root), demo: true, secrets: secrets)
+        for value in ["replacement", ""] {
+            state.saveSecret(value, for: .googleClientSecret)
+            #expect(try secrets.get(.googleClientSecret) == "fixture")
+            #expect(state.loadSecret(.googleClientSecret).isEmpty)
+        }
+        let meeting = try #require(state.meetings.first { !$0.speakerMappings.isEmpty })
+        let speaker = try #require(meeting.speakerMappings.first)
+        state.renameSpeaker(meetingId: meeting.id, speakerId: speaker.speakerId, newName: "  \n\t")
+        #expect(state.meetings.first { $0.id == meeting.id }?.speakerMappings == meeting.speakerMappings)
+        #expect(!FileManager.default.fileExists(atPath: root.path))
     }
 }

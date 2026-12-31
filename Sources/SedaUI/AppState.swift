@@ -82,16 +82,16 @@ public final class AppState {
     private let audioEngine: any AudioCapturing
     private let oauthClient: GoogleOAuthClient
     private let calendarService: any CalendarEventsProviding
-    private let callMonitor: CallAudioMonitor
+    private let callMonitor: any CallAudioMonitoring
     private let detector: MeetingDetector
     private let pipeline: MeetingPipeline
     private let recordingIndicator: any RecordingIndicatorPresenting
     private let automationLauncher: any MeetingAutomationLaunching
 
     private let stagingDirURL: URL
-    private var monitorTask: Task<Void, Never>?
-    private var calendarTask: Task<Void, Never>?
-    private var levelTask: Task<Void, Never>?
+    @ObservationIgnored private var monitorTask: Task<Void, Never>?
+    @ObservationIgnored private var calendarTask: Task<Void, Never>?
+    @ObservationIgnored private var levelTask: Task<Void, Never>?
     private var changingCapture = false
     private static let log = Logger(subsystem: "com.aliirani.seda", category: "Recording")
 
@@ -134,7 +134,7 @@ public final class AppState {
         audioEngine: any AudioCapturing,
         oauthClient: GoogleOAuthClient,
         calendarService: any CalendarEventsProviding,
-        callMonitor: CallAudioMonitor,
+        callMonitor: any CallAudioMonitoring,
         detector: MeetingDetector,
         pipeline: MeetingPipeline,
         stagingDirectory: URL,
@@ -679,19 +679,26 @@ public final class AppState {
         replaceMeetingInList(record)
     }
 
+    deinit {
+        calendarTask?.cancel()
+        monitorTask?.cancel()
+        levelTask?.cancel()
+    }
+
+    // Hold the state only during a refresh, never across the polling interval.
     private func startBackgroundLoops() {
         calendarTask?.cancel()
-        calendarTask = Task {
+        calendarTask = Task { [weak self] in
             while !Task.isCancelled {
-                await refreshCalendarEvents()
+                await self?.refreshCalendarEvents()
                 try? await Task.sleep(nanoseconds: 120_000_000_000)  // 2 minutes
             }
         }
 
         monitorTask?.cancel()
-        monitorTask = Task {
+        monitorTask = Task { [weak self, callMonitor] in
             while !Task.isCancelled {
-                await pollCalls(now: Date(), activeProcesses: callMonitor.activeCallProcesses())
+                await self?.pollCalls(now: Date(), activeProcesses: callMonitor.activeCallProcesses())
                 try? await Task.sleep(nanoseconds: 1_000_000_000)  // 1 second
             }
         }

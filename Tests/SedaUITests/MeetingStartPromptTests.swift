@@ -404,3 +404,24 @@ extension MeetingStartPromptTests {
         #expect(state.upcomingEvents == cached)
     }
 }
+
+extension MeetingStartPromptTests {
+    @MainActor @Test("Only bundled launches present a reminder and an expired prompt cannot reopen it")
+    func reminderVisibility() async throws {
+        let state = promptDemoState()
+        defer { state.meetingReminder.dismiss() }
+        await state.handleDetectorAction(.promptScheduledRecording(Self.event))
+        let panel = try #require(state.meetingReminder.panel)
+        try #require(!panel.isVisible)
+        panel.alphaValue = 0
+        panel.ignoresMouseEvents = true
+        MeetingReminder.present(panel, bundled: true)
+        #expect(panel.isVisible)
+        #expect(!panel.isKeyWindow)
+        await state.handleDetectorAction(.clearPrompt)
+        #expect(!panel.isVisible)
+        await state.handleDetectorAction(.expireScheduledPrompt)
+        #expect(state.meetingReminder.panel == nil)
+        #expect(!state.isRecording)
+    }
+}
