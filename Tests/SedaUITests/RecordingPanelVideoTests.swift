@@ -23,7 +23,7 @@ func recordingControlsStayVisibleAcrossPulses() async throws {
         try await Task.sleep(for: .milliseconds(300))
         // Calling mover.onClick directly bypasses SwiftUI's gesture transaction.
         let point = NSPoint(x: 20, y: window.frame.height - 21)
-        try sendTestGesture(in: window, from: point)
+        try await sendTestGesture(in: window, from: point)
         try await Task.sleep(for: .milliseconds(200))
         #expect((window.frame.width < expanded.width) == compact)
 
@@ -60,18 +60,33 @@ func recordingControlsStayVisibleAcrossPulses() async throws {
 }
 
 @MainActor
-func sendTestGesture(in window: NSWindow, from start: NSPoint, to end: NSPoint? = nil) throws {
-    var events: [(NSEvent.EventType, NSPoint)] = [(.leftMouseDown, start)]
-    if let end { events.append((.leftMouseDragged, end)) }
-    events.append((.leftMouseUp, end ?? start))
-    for (type, point) in events {
+func sendTestGesture(in window: NSWindow, from start: NSPoint, to end: NSPoint? = nil) async throws {
+    // AppKit pairs the down and up by event number. Give each gesture its own sequence.
+    let number = Int(ProcessInfo.processInfo.systemUptime * 1_000_000)
+    func send(_ type: NSEvent.EventType, at point: NSPoint) throws {
         let event = try #require(
             NSEvent.mouseEvent(
                 with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+                windowNumber: window.windowNumber, context: nil, eventNumber: number, clickCount: 1, pressure: 1
             ))
         window.sendEvent(event)
     }
+    try send(.leftMouseDown, at: start)
+    if let end {
+        // A single jump immediately followed by mouse-up registered as a tap on macOS 15.
+        // Deliver motion across several run-loop turns, including movement past the drag threshold.
+        for step in 1...6 {
+            try await Task.sleep(for: .milliseconds(16))
+            let t = CGFloat(step) / 6
+            try send(
+                .leftMouseDragged,
+                at: NSPoint(
+                    x: start.x + (end.x - start.x) * t,
+                    y: start.y + (end.y - start.y) * t))
+        }
+        try await Task.sleep(for: .milliseconds(16))
+    }
+    try send(.leftMouseUp, at: end ?? start)
 }
 
 @MainActor
@@ -108,10 +123,12 @@ func panelGestures() async throws {
     mover.onDragEnded = { drops.append($0) }
     try await Task.sleep(for: .milliseconds(100))
     let point = NSPoint(x: 20, y: 51)
-    try sendTestGesture(in: window, from: point)
+    try await sendTestGesture(in: window, from: point)
     #expect(clicks == 1)
     #expect(drops.isEmpty)
-    try sendTestGesture(in: window, from: point, to: NSPoint(x: 30, y: 36))
+    try await Task.sleep(for: .milliseconds(16))
+    try await sendTestGesture(in: window, from: point, to: NSPoint(x: 100, y: 51))
+    try await Task.sleep(for: .milliseconds(16))
     #expect(drops == [window.frame])
     #expect(clicks == 1)
     #expect(window.alphaValue == 0)

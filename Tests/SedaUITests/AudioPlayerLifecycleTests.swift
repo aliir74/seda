@@ -277,7 +277,7 @@ extension AudioPlayerLifecycleTests {
         // The 520 pt control has 104 pt before the waveform and 64 pt after it.
         for fraction in [0.25, 0.75] {
             let target = NSPoint(x: 104 + 352 * fraction, y: 27)
-            try sendTestGesture(in: window, from: NSPoint(x: 280, y: 27), to: target)
+            try await sendTestGesture(in: window, from: NSPoint(x: 280, y: 27), to: target)
             #expect(abs(playback.currentTime - 100 * fraction) < 1)
             #expect(player.currentTime == playback.currentTime)
         }
