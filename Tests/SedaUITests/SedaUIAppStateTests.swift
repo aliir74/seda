@@ -1,5 +1,6 @@
 import Foundation
 import SedaCore
+import ServiceManagement
 import SwiftUI
 import Testing
 
@@ -117,7 +118,7 @@ private final class MockAutomationLauncher: MeetingAutomationLaunching, @uncheck
 }
 
 @MainActor
-private final class NoteWorkspaceSpy: MeetingNoteWorkspace {
+final class NoteWorkspaceSpy: MeetingNoteWorkspace {
     var handler: URL?
     var lookups: [URL] = []
     var opened: [URL] = []
@@ -591,17 +592,17 @@ extension SedaUIAppStateTests {
         for (key, name) in [
             (\SedaConfig.defaultOutputFolder, "Meeting notes"), (\SedaConfig.automation.workingDirectory, "Tools"),
         ] {
-            view.folderAction(key, choose: { SettingsView.pickFolder { _ in nil } })()
-            #expect(state.config == expected)
+            let panel = FolderPanelSpy()
             let folder = tmp.appendingPathComponent(name)
-            let select = view.folderAction(key) {
-                SettingsView.pickFolder { panel in
-                    #expect(panel.canChooseDirectories)
-                    #expect(!panel.canChooseFiles)
-                    #expect(!panel.allowsMultipleSelection)
-                    return folder
-                }
-            }
+            panel.url = folder
+            let select = view.folderAction(key, choose: SettingsView.folderPicker { panel })
+            select()
+            #expect(state.config == expected)
+            panel.response = .OK
+            panel.url = nil
+            select()
+            #expect(state.config == expected)
+            panel.url = folder
             select()
             expected[keyPath: key] = folder.path
             #expect(state.config == expected)
@@ -1175,7 +1176,11 @@ extension SedaUIAppStateTests {
             return "outdated"
         }()
         var revealed: [String] = []
-        let reveal = view.revealFolderAction { revealed.append($0) }
+        let reveal = view.revealFolderAction { file, folder in
+            #expect(file == nil)
+            revealed.append(folder)
+            return true
+        }
         state.config.defaultOutputFolder = ""
         reveal()
         state.config.defaultOutputFolder = "~/Notes"
@@ -1217,5 +1222,104 @@ extension SedaUIAppStateTests {
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(released())
+    }
+}
+
+@MainActor private final class FolderPanelSpy: FolderSelectionPanel {
+    var canChooseDirectories = false
+    var canChooseFiles = true
+    var allowsMultipleSelection = true
+    var url: URL?
+    var response: NSApplication.ModalResponse = .cancel
+
+    func runModal() -> NSApplication.ModalResponse {
+        #expect(canChooseDirectories)
+        #expect(!canChooseFiles)
+        #expect(!allowsMultipleSelection)
+        return response
+    }
+}
+
+@MainActor private final class LoginItemSpy: LoginItemService {
+    var value: SMAppService.Status = .enabled
+    var writes: [Bool] = []
+    var reads = 0
+    var status: SMAppService.Status {
+        reads += 1
+        return value
+    }
+    var fails = false
+    func register() throws {
+        writes.append(true)
+        if fails { throw CocoaError(.fileWriteNoPermission) }
+        value = .enabled
+    }
+    func unregister() {
+        writes.append(false)
+        value = .notRegistered
+    }
+}
+
+extension SedaUIAppStateTests {
+    @MainActor @Test("Opening settings never registers an already enabled login item")
+    func openingSettingsReadsLoginItem() async throws {
+        _ = NSApplication.shared
+        // Obtaining the service handle does not read or change its registration.
+        #expect(SettingsView.loginItem(bundled: false) == nil)
+        #expect(SettingsView.loginItem(bundled: true) is SMAppService)
+        let service = LoginItemSpy()
+        let state = AppState(isDemoMode: true)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 740, height: 500),
+            styleMask: .borderless, backing: .buffered, defer: false)
+        defer { window.contentView = nil }
+        window.contentView = NSHostingView(rootView: SettingsView(appState: state, loginItem: service))
+        let deadline = ContinuousClock.now + .seconds(5)
+        while service.reads == 0 && ContinuousClock.now < deadline {
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        // Let SwiftUI deliver any changes caused by the initial status read.
+        for _ in 0..<3 {
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        #expect(service.reads > 0)
+        #expect(service.writes.isEmpty)
+        #expect(!window.isVisible)
+    }
+}
+
+extension SedaUIAppStateTests {
+    @MainActor @Test("Only an explicit toggle writes the login item and a failed change restores its status")
+    func loginItemEdits() {
+        let service = LoginItemSpy()
+        var enabled = true
+        let toggle = SettingsView.loginBinding(Binding(get: { enabled }, set: { enabled = $0 }), service: service)
+        #expect(toggle.wrappedValue)
+        toggle.wrappedValue = true
+        #expect(service.writes.isEmpty)
+        toggle.wrappedValue = false
+        #expect(!toggle.wrappedValue)
+        service.fails = true
+        toggle.wrappedValue = true
+        #expect(!toggle.wrappedValue)
+        service.fails = false
+        toggle.wrappedValue = true
+        #expect(toggle.wrappedValue)
+        #expect(service.writes == [false, true, true])
+    }
+}
+
+extension SedaUIAppStateTests {
+    @MainActor @Test("Folder pickers start with independent, unpresented panels")
+    func freshFolderPanels() throws {
+        _ = NSApplication.shared
+        let first = try #require(SettingsView.newFolderPanel() as? NSOpenPanel)
+        let second = try #require(SettingsView.newFolderPanel() as? NSOpenPanel)
+        #expect(first !== second)
+        #expect(!first.isVisible && !second.isVisible)
     }
 }

@@ -3,8 +3,27 @@ import SedaCore
 import ServiceManagement
 import SwiftUI
 
+@MainActor protocol LoginItemService {
+    var status: SMAppService.Status { get }
+    func register() throws
+    func unregister() throws
+}
+
+extension SMAppService: LoginItemService {}
+
+@MainActor protocol FolderSelectionPanel {
+    var canChooseDirectories: Bool { get set }
+    var canChooseFiles: Bool { get set }
+    var allowsMultipleSelection: Bool { get set }
+    var url: URL? { get }
+    func runModal() -> NSApplication.ModalResponse
+}
+
+extension NSOpenPanel: FolderSelectionPanel {}
+
 public struct SettingsView: View {
     @Bindable var appState: AppState
+    private let loginItem: (any LoginItemService)?
 
     @State private var selectedTab: Int
     @State private var credentials: [SecretKey: String] = [:]
@@ -33,7 +52,7 @@ public struct SettingsView: View {
     }
 
     static func chooseRuleFolder(
-        _ draft: Binding<RoutingDraft>, choose: @escaping @MainActor () -> String? = { pickFolder() }
+        _ draft: Binding<RoutingDraft>, choose: @escaping @MainActor () -> String? = folderPicker()
     ) -> @MainActor () -> Void {
         {
             let original = draft.wrappedValue
@@ -57,6 +76,17 @@ public struct SettingsView: View {
     }
 
     public init(appState: AppState, initialTab: Int = 0) {
+        self.init(
+            appState: appState, initialTab: initialTab,
+            loginItem: Self.loginItem(bundled: SedaNotifications.isRunningInsideAppBundle))
+    }
+
+    static func loginItem(bundled: Bool) -> (any LoginItemService)? {
+        bundled ? SMAppService.mainApp : nil
+    }
+
+    init(appState: AppState, initialTab: Int = 0, loginItem: (any LoginItemService)?) {
+        self.loginItem = loginItem
         self.appState = appState
         _selectedTab = State(initialValue: initialTab)
     }
@@ -91,8 +121,8 @@ public struct SettingsView: View {
                 providerKey: appState.loadSecret(providerKey),
                 .googleClientSecret: appState.loadSecret(.googleClientSecret),
             ]
-            if isBundledApp {
-                launchAtLogin = SMAppService.mainApp.status == .enabled
+            if let loginItem {
+                launchAtLogin = loginItem.status == .enabled
             }
         }
         .onDisappear {
@@ -125,15 +155,27 @@ public struct SettingsView: View {
             Toggle("Show 1-click prompt for ad-hoc calls", isOn: $appState.config.promptAdHocCalls)
                 .onChange(of: appState.config.promptAdHocCalls) { _, _ in appState.saveConfig() }
 
-            if isBundledApp {
-                Toggle("Launch Seda at login", isOn: $launchAtLogin)
-                    .onChange(of: launchAtLogin) { _, enabled in
-                        try? enabled ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
-                    }
+            if let loginItem {
+                Toggle("Launch Seda at login", isOn: Self.loginBinding($launchAtLogin, service: loginItem))
             }
         }
         .formStyle(.grouped)
         .padding()
+    }
+
+    // Loading the service status on appearance must never register or unregister a login item.
+    static func loginBinding(_ enabled: Binding<Bool>, service: any LoginItemService) -> Binding<Bool> {
+        Binding(
+            get: { enabled.wrappedValue },
+            set: { requested in
+                guard requested != enabled.wrappedValue else { return }
+                do {
+                    try requested ? service.register() : service.unregister()
+                    enabled.wrappedValue = requested
+                } catch {
+                    enabled.wrappedValue = service.status == .enabled
+                }
+            })
     }
 
     private var calendarsTab: some View {
@@ -421,10 +463,6 @@ public struct SettingsView: View {
         )
     }
 
-    private var isBundledApp: Bool {
-        Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
-    }
-
     private func abbreviateHome(_ path: String) -> String {
         let home = NSHomeDirectory()
         if path.hasPrefix(home) {
@@ -438,20 +476,18 @@ public struct SettingsView: View {
     }
 
     func revealFolderAction(
-        reveal: @escaping @MainActor (String) -> Void = {
-            NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: $0)
-        }
+        reveal: @escaping (String?, String) -> Bool = NSWorkspace.shared.selectFile
     ) -> @MainActor () -> Void {
         { [appState] in
             let path = appState.config.defaultOutputFolder
             guard !path.isEmpty else { return }
-            reveal((path as NSString).expandingTildeInPath)
+            _ = reveal(nil, (path as NSString).expandingTildeInPath)
         }
     }
 
     func folderAction(
         _ key: WritableKeyPath<SedaConfig, String>,
-        choose: @escaping @MainActor () -> String? = { SettingsView.pickFolder() }
+        choose: @escaping @MainActor () -> String? = Self.folderPicker()
     ) -> @MainActor () -> Void {
         { [appState] in
             let original = appState.config[keyPath: key]
@@ -461,13 +497,18 @@ public struct SettingsView: View {
         }
     }
 
-    static func pickFolder(
-        present: (NSOpenPanel) -> URL? = { panel in panel.runModal() == .OK ? panel.url : nil }
-    ) -> String? {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        return present(panel)?.path
+    static let newFolderPanel: @MainActor () -> any FolderSelectionPanel = { NSOpenPanel() }
+
+    static func folderPicker(
+        makePanel: @escaping @MainActor () -> any FolderSelectionPanel = SettingsView.newFolderPanel
+    ) -> @MainActor () -> String? {
+        {
+            var panel = makePanel()
+            panel.canChooseDirectories = true
+            panel.canChooseFiles = false
+            panel.allowsMultipleSelection = false
+            guard panel.runModal() == .OK else { return nil }
+            return panel.url?.path
+        }
     }
 }

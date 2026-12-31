@@ -135,7 +135,7 @@ extension SpeakerPartLabelTests {
         single.speakerMappings.remove(at: 1)
         single.speakerMappings[0].reason = "Shared mic"
         func popoverHeight(_ record: MeetingRecord) -> CGFloat {
-            let picker = review.speakerRenamePopover(mapping: record.speakerMappings[0], meeting: record)
+            let picker = review.speakerRenamePopover(mapping: record.speakerMappings[0], meeting: record)()
             let host = NSHostingView(rootView: picker)
             host.layoutSubtreeIfNeeded()
             return host.fittingSize.height
@@ -143,6 +143,8 @@ extension SpeakerPartLabelTests {
         let singleHeight = popoverHeight(single)
         #expect(singleHeight > 0)
         #expect(popoverHeight(meeting) > singleHeight)
+        single.speakerMappings[0].reason = nil
+        #expect(popoverHeight(single) < singleHeight)
     }
 }
 
@@ -203,11 +205,12 @@ extension SpeakerPartLabelTests {
         state.meetings = [meeting, other]
         state.selectedMeetingId = other.id
         let actions = ReviewWindowView.Actions(state: state, id: meeting.id)
-        var opened: [String?] = []
+        let workspace = NoteWorkspaceSpy()
+        var opened: [String] { workspace.selections.flatMap { $0.map(\.lastPathComponent) } }
         var started: [UUID] = []
         var visible = true
         var edit = ReviewWindowView.SpeakerRename()
-        let open = actions.openNote { opened.append($0.markdownPath) }
+        let open = actions.openNote(workspace: workspace)
         let start = actions.retranscribe { started.append($0) }
         let toggle = actions.toggleSummary(Binding(get: { visible }, set: { visible = $0 }))
         let rename = actions.rename("one", editor: Binding(get: { edit }, set: { edit = $0 }))
@@ -380,5 +383,41 @@ extension SpeakerPartLabelTests {
         #expect(state.statusBannerMessage == nil)
         #expect(state.speakerEditMessages.isEmpty)
         #expect(try String(contentsOf: note, encoding: .utf8).contains("Alex"))
+    }
+}
+
+extension SpeakerPartLabelTests {
+    @MainActor @Test("Calendar search keeps the recording and exported note available when the summary collapses")
+    func reviewCalendarSearch() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let state = isolatedMeetingState(in: root, store: MeetingStore(baseDirectory: root), demo: false)
+        var record = sample()
+        record.calendarEvent = AppState.demoLiveEvent(endingIn: 300)
+        record.audioPath = root.appendingPathComponent("fixture.m4a").path
+        record.markdownPath = root.appendingPathComponent("fixture.md").path
+        record.summaryMarkdown = "**Decisions** and action items"
+        state.meetings = [record]
+        state.selectedMeetingId = record.id
+        func image(_ query: String, expanded: Bool) throws -> Data {
+            let view = ReviewWindowView(appState: state, initialSearchText: query, showSummary: expanded)
+            let bitmap = try #require(SedaSnapshotRenderer.renderBitmap(view, size: CGSize(width: 960, height: 620)))
+            return try #require(bitmap.tiffRepresentation)
+        }
+        let collapsed = try image("work", expanded: false)
+        #expect(try image("work", expanded: true) != collapsed)
+        #expect(ReviewWindowView.filter([record], searchText: "work") == [record])
+        record.calendarEvent = nil
+        #expect(ReviewWindowView.filter([record], searchText: "work").isEmpty)
+        #expect(state.selectedMeetingId == record.id)
+        #expect(!FileManager.default.fileExists(atPath: root.path))
+    }
+
+    @MainActor @Test("Summary parsing preserves the original text if Markdown decoding fails")
+    func summaryFallback() {
+        let text = "**Decisions**\nNext steps"
+        let parsed = ReviewWindowView.attributedSummary(text)
+        #expect(String(parsed.characters) == "Decisions\nNext steps")
+        let fallback = ReviewWindowView.attributedSummary(text) { _, _, _ in throw CocoaError(.fileReadCorruptFile) }
+        #expect(String(fallback.characters) == text)
     }
 }

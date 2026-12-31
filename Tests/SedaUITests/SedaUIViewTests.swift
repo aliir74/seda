@@ -147,7 +147,7 @@ struct SedaUIViewTests {
             reviewView, size: NSSize(width: 960, height: 620), to: tmp.appendingPathComponent("review-search.png"))
         if let m = searchState.meetings.first, let spk = m.speakerMappings.last {
             SedaSnapshotRenderer.renderView(
-                reviewView.speakerRenamePopover(mapping: spk, meeting: m),
+                reviewView.speakerRenamePopover(mapping: spk, meeting: m)(),
                 size: NSSize(width: 240, height: 260),
                 to: tmp.appendingPathComponent("speaker-popover.png")
             )

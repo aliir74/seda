@@ -9,6 +9,11 @@ public struct ReviewWindowView: View {
     @State private var showSummary: Bool = true
 
     public init(appState: AppState, initialSearchText: String = "") {
+        self.init(appState: appState, initialSearchText: initialSearchText, showSummary: true)
+    }
+
+    init(appState: AppState, initialSearchText: String, showSummary: Bool) {
+        _showSummary = State(initialValue: showSummary)
         self.appState = appState
         _searchText = State(initialValue: initialSearchText)
     }
@@ -29,10 +34,10 @@ public struct ReviewWindowView: View {
             state.selectedMeetingId = id
         }
 
-        func openNote(using open: @escaping (MeetingRecord) -> Void) -> () -> Void {
+        func openNote(workspace: any MeetingNoteWorkspace = NSWorkspace.shared) -> () -> Void {
             {
                 guard let meeting = current, meeting.markdownPath != nil else { return }
-                open(meeting)
+                state.openInObsidian(meeting, workspace: workspace)
             }
         }
 
@@ -60,12 +65,12 @@ public struct ReviewWindowView: View {
         }
     }
 
-    private var filteredMeetings: [MeetingRecord] {
+    static func filter(_ meetings: [MeetingRecord], searchText: String) -> [MeetingRecord] {
         guard !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return appState.meetings
+            return meetings
         }
         let q = searchText.lowercased()
-        return appState.meetings.filter { m in
+        return meetings.filter { m in
             m.title.lowercased().contains(q)
                 || (m.calendarEvent?.calendarName.lowercased().contains(q) ?? false)
                 || m.resolvedSpeakerNames.contains { $0.lowercased().contains(q) }
@@ -135,7 +140,7 @@ public struct ReviewWindowView: View {
 
             ScrollView {
                 LazyVStack(spacing: 4) {
-                    ForEach(filteredMeetings) { meeting in
+                    ForEach(Self.filter(appState.meetings, searchText: searchText)) { meeting in
                         let isSelected = appState.selectedMeetingId == meeting.id
                         Button(action: Actions(state: appState, id: meeting.id).select) {
                             sidebarRow(meeting, isSelected: isSelected)
@@ -301,7 +306,7 @@ public struct ReviewWindowView: View {
                     .opacity((meeting.audioPath == nil || appState.isDemoMode) ? 0.72 : 1)
                     .disabled(meeting.audioPath == nil || appState.isDemoMode)
 
-                    Button(action: actions.openNote { appState.openInObsidian($0) }) {
+                    Button(action: actions.openNote()) {
                         Label("Obsidian", systemImage: "arrow.up.right")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(SedaTheme.onAccent)
@@ -455,12 +460,17 @@ public struct ReviewWindowView: View {
             )
         }
         .buttonStyle(.plain)
-        .popover(isPresented: SpeakerRename.presentation($rename, meeting: meeting, mapping: mapping)) {
-            speakerRenamePopover(mapping: mapping, meeting: meeting)
-        }
+        .popover(
+            isPresented: SpeakerRename.presentation($rename, meeting: meeting, mapping: mapping),
+            content: speakerRenamePopover(mapping: mapping, meeting: meeting))
     }
 
-    func speakerRenamePopover(mapping: SpeakerMapping, meeting: MeetingRecord) -> some View {
+    func speakerRenamePopover(mapping: SpeakerMapping, meeting: MeetingRecord) -> () -> some View {
+        let content = { renameForm(mapping: mapping, meeting: meeting) }
+        return content
+    }
+
+    private func renameForm(mapping: SpeakerMapping, meeting: MeetingRecord) -> some View {
         let editor = SpeakerRename.editor($rename, meeting: meeting, mapping: mapping)
         let groupIds = meeting.speakerIdsInGroup(of: mapping.speakerId)
         let reason = meeting.speakerGroups.first { $0.speakerIds.contains(mapping.speakerId) }?.reason ?? mapping.reason
@@ -605,8 +615,12 @@ public struct ReviewWindowView: View {
         return "Only the part from \(stamp) (\(shortId))"
     }
 
-    private static func attributedSummary(_ markdown: String) -> AttributedString {
+    static func attributedSummary(
+        _ markdown: String,
+        parse: (String, AttributedString.MarkdownParsingOptions, URL?) throws -> AttributedString =
+            AttributedString.init(markdown:options:baseURL:)
+    ) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: markdown, options: options)) ?? AttributedString(markdown)
+        return (try? parse(markdown, options, nil)) ?? AttributedString(markdown)
     }
 }
