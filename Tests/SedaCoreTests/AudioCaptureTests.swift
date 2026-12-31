@@ -203,3 +203,62 @@ extension AudioCaptureTests {
         _ = try await engine.stopRecording()
     }
 }
+
+extension AudioCaptureTests {
+    @Test("The default recording session rejects remote output before starting either audio source")
+    func invalidRecordingDestination() async throws {
+        let engine = AudioCaptureEngine()
+        let url = try #require(URL(string: "https://example.invalid/capture.m4a"))
+        do {
+            try await engine.startRecording(to: url)
+            Issue.record("Accepted a remote recording URL")
+        } catch let error as CocoaError {
+            #expect(error.code == .fileWriteInvalidFileName)
+        }
+        #expect(await !engine.isRecording)
+        #expect(await engine.currentLevels() == AudioLevelSnapshot())
+    }
+
+    @Test("The microphone adapter forwards synthetic PCM in offline mode")
+    func offlineInputTap() async throws {
+        let engine = AVAudioEngine()
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        // Enter manual mode before accessing any nodes. No device input or output.
+        try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4096)
+        try #require(engine.isInManualRenderingMode && engine.manualRenderingMode == .offline)
+        let input = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096))
+        let output = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096))
+        input.frameLength = input.frameCapacity
+        let channel = try #require(input.floatChannelData?[0])
+        channel.update(repeating: 0.25, count: Int(input.frameLength))
+        let configured = engine.inputNode.setManualRenderingInputPCMFormat(format) { _ in input.audioBufferList }
+        try #require(configured)
+        engine.connect(engine.inputNode, to: engine.mainMixerNode, format: format)
+        try #require(engine.micFormat == format)
+        let received = OSAllocatedUnfairLock(initialState: [Float]())
+        engine.installMicTap(format: format) { buffer in
+            guard buffer.frameLength > 0, let samples = buffer.floatChannelData else { return }
+            let sample = samples[0][0]
+            received.withLock { $0.append(sample) }
+        }
+        defer {
+            engine.stop()
+            engine.removeMicTap()
+        }
+        try engine.start()
+        for _ in 0..<8 {
+            try #require(try engine.renderOffline(4096, to: output) == .success)
+        }
+        for _ in 0..<100 {
+            if received.withLock({ !$0.isEmpty }) { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let values = received.withLock { $0 }
+        try #require(!values.isEmpty)
+        #expect(values.allSatisfy { $0 == 0.25 })
+        engine.stop()
+        engine.removeMicTap()
+        // A second installation on the same bus requires removal of the first tap.
+        engine.installMicTap(format: format) { _ in Issue.record("Stopped engine delivered samples") }
+    }
+}
