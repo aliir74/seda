@@ -460,7 +460,7 @@ extension PermissionsAndBannerTests {
 }
 
 extension PermissionsAndBannerTests {
-    @MainActor @Test("An app bundle registers categories and routes delegate callbacks through the offline service")
+    @MainActor @Test("An app bundle registers categories and delivers through the offline service")
     func systemBannerAdapter() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).app")
         let contents = root.appendingPathComponent("Contents")
@@ -479,16 +479,36 @@ extension PermissionsAndBannerTests {
         SedaNotifications.configure(center)
         let delegate = try #require(center.delegate)
         #expect(service.registered == Set(SedaNotifications.categories().map(\.identifier)))
-        let options: UNNotificationPresentationOptions = await withCheckedContinuation { continuation in
-            BannerFixture.present(to: delegate) { continuation.resume(returning: $0) }
-        }
-        #expect(options == [.banner, .list, .sound])
         let build = SedaNotifications.requestBuilder(
             identifier: "fixture", title: "Ended", body: "Fixture",
             categoryIdentifier: SedaNotifications.meetingOverCategory, recordingId: "recording")
         await SedaNotifications.post(build, using: center)?.value
         #expect(service.prompts.withLock { $0 } == [[.alert, .sound]])
         #expect(service.deliveries.withLock { $0 } == ["Fixture"])
+        #expect(delegate === service.delegate)
+    }
+
+    @MainActor @Test("Foreground presentation returns the banner, list and sound options", .timeLimit(.minutes(1)))
+    func foregroundPresentation() async throws {
+        let service = TestBannerCenter(status: .allowed)
+        SedaNotifications.configure(service)
+        let delegate = try #require(service.delegate)
+        // Older SDKs can infer MainActor for an unannotated Objective-C completion.
+        // The delegate may complete on any executor. Only capture the continuation.
+        let (options, onMain): (UNNotificationPresentationOptions, Bool) = await withCheckedContinuation { reply in
+            BannerFixture.present(to: delegate) { @Sendable options in
+                reply.resume(returning: (options, Thread.isMainThread))
+            }
+        }
+        #expect(!onMain)
+        #expect(options == [.banner, .list, .sound])
+    }
+
+    @MainActor @Test("A notification response routes Stop before completing", .timeLimit(.minutes(1)))
+    func foregroundResponse() async throws {
+        let service = TestBannerCenter(status: .allowed)
+        SedaNotifications.configure(service)
+        let delegate = try #require(service.delegate)
         let previous = SedaNotifications.onStopRecordingRequested
         defer { SedaNotifications.onStopRecordingRequested = previous }
         var stopped: [String] = []
@@ -496,11 +516,13 @@ extension PermissionsAndBannerTests {
         let content = UNMutableNotificationContent()
         content.userInfo = [SedaNotifications.recordingIdKey: "recording"]
         let request = UNNotificationRequest(identifier: "fixture", content: content, trigger: nil)
-        await withCheckedContinuation { continuation in
+        let onMain: Bool = await withCheckedContinuation { reply in
             BannerFixture.respond(to: delegate, action: SedaNotifications.stopRecordingAction, request: request) {
-                continuation.resume()
+                @Sendable in
+                reply.resume(returning: Thread.isMainThread)
             }
         }
+        #expect(!onMain)
         #expect(stopped == ["recording"])
     }
 
