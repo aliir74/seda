@@ -254,3 +254,55 @@ extension AudioPlayerLifecycleTests {
         #expect(MeetingTime.roundedMinutes(90) == 2)
     }
 }
+
+extension AudioPlayerLifecycleTests {
+    @Test("Dragging the waveform seeks within the selected meeting")
+    func waveformGesture() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data().write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let playback = Playback()
+        playback.duration = 100
+        let player = AudioPlayerController { _ in playback }
+        defer { player.stop() }
+        let id = UUID()
+        player.load(audioPath: url.path, fallbackDuration: 0, meetingID: id)
+        let window = gestureWindow(
+            AudioScrubberView(player: player, seed: id), size: NSSize(width: 520, height: 54))
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        // The 520 pt control has 104 pt before the waveform and 64 pt after it.
+        for fraction in [0.25, 0.75] {
+            let target = NSPoint(x: 104 + 352 * fraction, y: 27)
+            try sendTestGesture(in: window, from: NSPoint(x: 280, y: 27), to: target)
+            #expect(abs(playback.currentTime - 100 * fraction) < 1)
+            #expect(player.currentTime == playback.currentTime)
+        }
+        #expect(window.alphaValue == 0)
+    }
+}
+
+extension AudioPlayerLifecycleTests {
+    @Test("The playback timer stops on its next tick after its owner is released")
+    func orphanedPlaybackTimer() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data().write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let playback = Playback()
+        playback.canPlay = true
+        var owner: AudioPlayerController? = AudioPlayerController { _ in playback }
+        let released = { [weak owner] in owner == nil }
+        owner?.load(audioPath: url.path, fallbackDuration: 20)
+        owner?.togglePlayPause()
+        let timer = try #require(owner?.timer)
+        defer { timer.invalidate() }
+        try #require(timer.isValid)
+        owner = nil
+        #expect(released())
+        timer.fire()
+        #expect(!timer.isValid)
+    }
+}

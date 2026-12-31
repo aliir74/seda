@@ -25,7 +25,7 @@ final class AudioPlayerController {
 
     private let open: (URL) throws -> any ReviewAudioPlaying
     private var player: (any ReviewAudioPlaying)?
-    private var timer: Timer?
+    private(set) var timer: Timer?
     private var loadedPath: String?
 
     init(open: @escaping (URL) throws -> any ReviewAudioPlaying = { try AVAudioPlayer(contentsOf: $0) }) {

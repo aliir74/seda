@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 
 @testable import SedaUI
@@ -22,14 +23,7 @@ func recordingControlsStayVisibleAcrossPulses() async throws {
         try await Task.sleep(for: .milliseconds(300))
         // Calling mover.onClick directly bypasses SwiftUI's gesture transaction.
         let point = NSPoint(x: 20, y: window.frame.height - 21)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = try #require(
-                NSEvent.mouseEvent(
-                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
-                ))
-            window.sendEvent(event)
-        }
+        try sendTestGesture(in: window, from: point)
         try await Task.sleep(for: .milliseconds(200))
         #expect((window.frame.width < expanded.width) == compact)
 
@@ -63,4 +57,62 @@ func recordingControlsStayVisibleAcrossPulses() async throws {
         let peak = try #require(changes.max())
         #expect(peak < 10)
     }
+}
+
+@MainActor
+func sendTestGesture(in window: NSWindow, from start: NSPoint, to end: NSPoint? = nil) throws {
+    var events: [(NSEvent.EventType, NSPoint)] = [(.leftMouseDown, start)]
+    if let end { events.append((.leftMouseDragged, end)) }
+    events.append((.leftMouseUp, end ?? start))
+    for (type, point) in events {
+        let event = try #require(
+            NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+            ))
+        window.sendEvent(event)
+    }
+}
+
+@MainActor
+func gestureWindow<V: View>(_ view: V, size: NSSize) -> NSWindow {
+    _ = NSApplication.shared
+    let window = RecordingIndicatorController.makePanel()
+    let host = FirstClickHostingView(rootView: view)
+    host.sizingOptions = []
+    window.setContentSize(size)
+    window.contentView = host
+    // SwiftUI accepts gestures only in an ordered window. Keep it invisible and click-through.
+    window.alphaValue = 0
+    window.ignoresMouseEvents = true
+    window.orderBack(nil)
+    host.layoutSubtreeIfNeeded()
+    window.displayIfNeeded()
+    return window
+}
+
+@MainActor @Test("A tap toggles the pill, but a drag only commits the panel position")
+func panelGestures() async throws {
+    let state = AppState(isDemoMode: true)
+    let mover = PanelDragMover()
+    let view = RecordingPanelView(appState: state, animatesPulse: false, mover: mover, compact: true)
+    let window = gestureWindow(view, size: NSSize(width: 40, height: 72))
+    defer {
+        window.orderOut(nil)
+        window.contentView = nil
+    }
+    mover.panel = window
+    var clicks = 0
+    var drops: [NSRect] = []
+    mover.onClick = { clicks += 1 }
+    mover.onDragEnded = { drops.append($0) }
+    try await Task.sleep(for: .milliseconds(100))
+    let point = NSPoint(x: 20, y: 51)
+    try sendTestGesture(in: window, from: point)
+    #expect(clicks == 1)
+    #expect(drops.isEmpty)
+    try sendTestGesture(in: window, from: point, to: NSPoint(x: 30, y: 36))
+    #expect(drops == [window.frame])
+    #expect(clicks == 1)
+    #expect(window.alphaValue == 0)
 }
